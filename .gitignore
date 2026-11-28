@@ -1,0 +1,20 @@
+# Windows download metadata
+*:Zone.Identifier
+
+# Build
+build/
+.gradle/
+out/
+*.class
+node_modules/
+dist/
+
+# Local secrets / generated certs
+deploy/pki/out/
+deploy/compose/edges/*/
+.env
+
+# IDE
+.idea/
+.vscode/
+*.iml

@@ -1,0 +1,1043 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>IIoT 엣지–DMZ–IT 연결·식별자 탐색기</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#E8ECF0; --panel:#FFFFFF; --ink:#16202B; --ink-2:#4A5765; --ink-3:#7D8995;
+  --rule:#D2D9E0; --node:#F6F8FA; --node-stroke:#5E6B78; --zone:#9AA5B1; --line:#3A4654;
+  --sel:#0B63D6; --sel-tint:#E3EDFC; --sel-ink:#0A4A9E; --soft:#EEF2F5;
+  --sans:"IBM Plex Sans KR","Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",system-ui,sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace;
+  --wL:30%; --wM:44%;
+  color-scheme:light;
+  box-sizing:border-box;
+  padding-top:env(safe-area-inset-top,0px);
+  padding-bottom:env(safe-area-inset-bottom,0px);
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#0E1216; --panel:#161B21; --ink:#E2E7EC; --ink-2:#A6B0BA; --ink-3:#74808B;
+    --rule:#29313A; --node:#1C2229; --node-stroke:#8995A1; --zone:#56616C; --line:#AAB5C0;
+    --sel:#5EA1FF; --sel-tint:#16294A; --sel-ink:#AACDFF; --soft:#1F262E;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0E1216; --panel:#161B21; --ink:#E2E7EC; --ink-2:#A6B0BA; --ink-3:#74808B;
+  --rule:#29313A; --node:#1C2229; --node-stroke:#8995A1; --zone:#56616C; --line:#AAB5C0;
+  --sel:#5EA1FF; --sel-tint:#16294A; --sel-ink:#AACDFF; --soft:#1F262E;
+  color-scheme:dark;
+}
+*,*::before,*::after{box-sizing:inherit}
+html{height:100%;scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px/1.6 var(--sans);-webkit-font-smoothing:antialiased}
+.app{height:100%;display:grid;grid-template-rows:auto minmax(0,1fr)}
+
+.topbar{display:flex;align-items:flex-end;justify-content:space-between;gap:12px 24px;padding:14px 20px 12px;flex-wrap:wrap}
+.brand h1{font-size:19px;line-height:1.3;font-weight:600;margin:0;letter-spacing:-.01em}
+.brand p{margin:3px 0 0;font-size:13.5px;color:var(--ink-2)}
+.stepper{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.stepper .keys{font-size:12px;color:var(--ink-3);margin-left:6px}
+button{font:inherit;font-size:13.5px;line-height:1.3;color:var(--ink);background:var(--panel);border:1px solid var(--rule);border-radius:7px;padding:6px 12px;cursor:pointer}
+button:hover{border-color:var(--ink-3)}
+button:focus-visible,.gutter:focus-visible{outline:2px solid var(--sel);outline-offset:2px}
+button.primary{background:var(--ink);color:var(--panel);border-color:var(--ink)}
+button.primary:hover{opacity:.88}
+.counter{font-family:var(--mono);font-size:13px;color:var(--ink-2);min-width:70px;text-align:center}
+
+main{display:grid;grid-template-columns:var(--wL) 10px var(--wM) 10px minmax(260px,1fr);grid-template-rows:minmax(0,1fr);min-height:0;padding:0 12px 12px}
+.panel{background:var(--panel);border:1px solid var(--rule);border-radius:10px;display:flex;flex-direction:column;min-height:0;min-width:0;overflow:hidden}
+.panel-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 14px;border-bottom:1px solid var(--rule);min-height:46px;flex-wrap:wrap}
+.panel-head h2{font-size:15px;font-weight:600;margin:0}
+.hint{font-size:12.5px;color:var(--ink-3)}
+.panel-body{flex:1;min-height:0;overflow:auto;padding:10px 12px 16px}
+.gutter{cursor:col-resize;position:relative;touch-action:none}
+.gutter::after{content:"";position:absolute;left:4px;top:50%;width:2px;height:44px;margin-top:-22px;border-radius:2px;background:var(--rule)}
+.gutter:hover::after,.gutter.drag::after{background:var(--ink-3)}
+.phase-nav{display:flex;gap:4px;flex-wrap:wrap}
+.phase-nav button{padding:3px 8px;font-size:13px;min-width:30px}
+.phase-nav button.on{background:var(--sel-tint);border-color:var(--sel);color:var(--sel-ink)}
+.sheet-toggle{display:none}
+.seq-tabs{display:inline-flex;border:1px solid var(--rule);border-radius:8px;overflow:hidden}
+.seq-tabs button{border:none;border-radius:0;padding:5px 12px;font-size:13.5px;background:transparent}
+.seq-tabs button+button{border-left:1px solid var(--rule)}
+.seq-tabs button.on{background:var(--ink);color:var(--panel)}
+.seq-tabs button:hover{border-color:transparent;background:var(--soft)}
+.seq-tabs button.on:hover{background:var(--ink)}
+
+#block{display:block;width:100%;max-width:640px;height:auto;margin:0 auto}
+#seq{display:block;width:100%;min-width:560px;height:auto}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:12.5px;color:var(--ink-2);padding:8px 4px 0;max-width:640px;margin:0 auto}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.lg-line{stroke:var(--line);stroke-width:1.4}
+.lg-head{fill:none;stroke:var(--line);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.lg-dot{fill:var(--sel)}
+
+svg text{font-family:var(--sans)}
+.zone{fill:none;stroke:var(--zone);stroke-width:1;stroke-dasharray:5 5}
+.zone-label{font-size:15px;font-weight:600;fill:var(--ink-2)}
+.node{cursor:pointer;transition:opacity .18s}
+.node-box{fill:var(--node);stroke:var(--node-stroke);stroke-width:1}
+.node-title{font-size:16px;font-weight:600;fill:var(--ink)}
+.node-row{font-size:14px;fill:var(--ink-2)}
+.node:hover .node-box{stroke:var(--ink)}
+.node:focus{outline:none}
+.node:focus-visible .node-box{stroke:var(--sel);stroke-width:2.5}
+.node.hl .node-box{fill:var(--sel-tint);stroke:var(--sel);stroke-width:2.2}
+.node.hl .node-title{fill:var(--sel-ink)}
+.edge{cursor:pointer;transition:opacity .18s}
+.edge:focus{outline:none}
+.edge-line{stroke:var(--line);stroke-width:1.5}
+.edge:hover .edge-line,.edge:focus-visible .edge-line{stroke:var(--ink);stroke-width:2.2}
+.edge.hl .edge-line{stroke:var(--sel);stroke-width:2.8}
+.edge-hit{fill:none;stroke:transparent;stroke-width:18;pointer-events:stroke}
+.edge-line{fill:none}
+.edge-label{font-size:13px;fill:var(--ink-2);paint-order:stroke;stroke:var(--panel);stroke-width:4px;stroke-linejoin:round}
+.edge.hl .edge-label{fill:var(--sel-ink);font-weight:600}
+.mk-ink{stroke:var(--line)}
+.mk-sel{stroke:var(--sel)}
+.flow-dot{fill:var(--sel);stroke:var(--panel);stroke-width:2}
+.has-sel .node:not(.hl):not(.rel){opacity:.26}
+.has-sel .edge:not(.hl){opacity:.18}
+
+.zone-bracket{stroke:var(--rule);stroke-width:2}
+.zone-tag{font-size:12.5px;fill:var(--ink-3)}
+.ll{cursor:pointer;transition:opacity .18s}
+.ll:focus{outline:none}
+.ll-box{fill:var(--node);stroke:var(--node-stroke);stroke-width:1}
+.ll-code{font-size:14px;font-weight:600;fill:var(--ink)}
+.ll-name{font-size:11.5px;fill:var(--ink-2)}
+.ll:hover .ll-box,.ll:focus-visible .ll-box{stroke:var(--ink)}
+.ll.hl .ll-box{fill:var(--sel-tint);stroke:var(--sel);stroke-width:2}
+.ll.hl .ll-code,.ll.hl .ll-name{fill:var(--sel-ink)}
+.ll-line{stroke:var(--zone);stroke-width:1;stroke-dasharray:3 4;transition:opacity .18s}
+.ll-line.hl{stroke:var(--sel);stroke-dasharray:none;stroke-width:1.3}
+.phase{cursor:pointer;transition:opacity .18s}
+.phase:focus{outline:none}
+.phase-box{fill:var(--soft)}
+.phase:hover .phase-box,.phase:focus-visible .phase-box{fill:var(--rule)}
+.phase-label{font-size:13px;font-weight:600;fill:var(--ink-2)}
+.phase.hl .phase-box{fill:var(--sel-tint)}
+.phase.hl .phase-label{fill:var(--sel-ink)}
+.msg{cursor:pointer;transition:opacity .18s}
+.msg:focus{outline:none}
+.row-bg{fill:transparent}
+.msg:hover .row-bg,.msg:focus-visible .row-bg{fill:var(--soft)}
+.msg.cur .row-bg{fill:var(--sel-tint)}
+.msg-num{font-family:var(--mono);font-size:11px;fill:var(--ink-3)}
+.msg-line{stroke:var(--line);stroke-width:1.3}
+.msg-label{font-size:13px;fill:var(--ink);paint-order:stroke;stroke:var(--panel);stroke-width:5px;stroke-linejoin:round}
+.msg:hover .msg-label,.msg:focus-visible .msg-label{stroke:var(--soft)}
+.msg.cur .msg-label{stroke:var(--sel-tint)}
+.msg.hl .msg-line{stroke:var(--sel);stroke-width:2.2}
+.msg.hl .msg-label{fill:var(--sel-ink);font-weight:600}
+.msg.hl .msg-num{fill:var(--sel-ink)}
+.note-box{fill:var(--panel);stroke:var(--node-stroke);stroke-width:1}
+.note-label{font-size:12.5px;fill:var(--ink-2)}
+.msg.hl .note-box{fill:var(--sel-tint);stroke:var(--sel)}
+.msg.hl .note-label{fill:var(--sel-ink);font-weight:600}
+.has-sel .msg:not(.hl){opacity:.22}
+.has-sel .ll:not(.hl){opacity:.45}
+.has-sel .ll-line:not(.hl){opacity:.35}
+.has-sel .phase:not(.hl){opacity:.5}
+
+#detail{padding:18px 20px 32px}
+.d-chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}
+.chip,.chip-btn{font-size:12px;line-height:1.4;color:var(--ink-2);border:1px solid var(--rule);border-radius:999px;padding:2px 10px;background:transparent}
+.chip-btn:hover{border-color:var(--sel);color:var(--sel-ink)}
+.d-title{font-size:20px;line-height:1.35;font-weight:600;margin:4px 0 8px;letter-spacing:-.01em}
+.lead{color:var(--ink-2);margin:0 0 12px;max-width:62ch}
+.big{margin:4px 0 12px}
+.big code{font-size:14px;padding:3px 8px}
+.facts{display:grid;grid-template-columns:minmax(88px,max-content) 1fr;gap:6px 14px;margin:0 0 4px;font-size:14px}
+.facts dt{color:var(--ink-3)}
+.facts dd{margin:0;min-width:0}
+.facts dd code{display:inline-block;margin:0 4px 3px 0}
+#detail h3{font-size:13.5px;font-weight:600;color:var(--ink-2);margin:18px 0 8px;padding-top:12px;border-top:1px solid var(--rule)}
+#detail ul,#detail ol{margin:0;padding-left:20px;max-width:64ch}
+#detail li{margin:4px 0}
+#detail p{max-width:64ch}
+code{font-family:var(--mono);font-size:12.5px;background:var(--soft);border-radius:4px;padding:1px 5px;overflow-wrap:anywhere}
+.dirbox{border-left:3px solid var(--sel);border-radius:0;background:var(--sel-tint);padding:9px 12px;margin:12px 0 4px;font-size:14px}
+.dirbox.same{border-left-color:var(--ink-3);background:var(--soft)}
+.dirbox b{font-weight:600}
+.ps{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.ps h4{font-size:12.5px;font-weight:600;color:var(--ink-3);margin:0 0 4px}
+.ps ul{list-style:none;padding:0 !important;margin:0}
+.ps li{margin:0 0 4px !important}
+.ttable{width:100%;border-collapse:collapse;font-size:13px}
+.ttable th{text-align:left;font-weight:600;color:var(--ink-3);border-bottom:1px solid var(--rule);padding:4px 6px}
+.ttable td{border-bottom:1px solid var(--rule);padding:5px 6px;vertical-align:top}
+.tablewrap{overflow-x:auto}
+.links{display:flex;flex-wrap:wrap;gap:6px}
+button.link{background:transparent;padding:4px 10px;font-size:13px;border-radius:6px}
+button.link:hover{border-color:var(--sel);color:var(--sel-ink)}
+.steps{display:flex;flex-direction:column;gap:1px}
+button.step{display:grid;grid-template-columns:30px 1fr;gap:8px;text-align:left;border:none;background:transparent;padding:6px 8px;border-radius:6px;width:100%}
+button.step:hover{background:var(--soft)}
+button.step .n{font-family:var(--mono);font-size:12px;color:var(--ink-3);padding-top:1px}
+button.step .t{font-size:13.5px;line-height:1.45}
+button.step .t small{display:block;color:var(--ink-3);font-size:12px}
+.navrow{display:flex;justify-content:space-between;gap:8px;margin-top:20px}
+#detail p.grp{margin:10px 0 4px;font-size:12.5px;font-weight:600;color:var(--ink-3)}
+.principles{padding-left:22px}
+.principles li{margin:8px 0 !important}
+.principles b{font-weight:600;display:block}
+.start{display:flex;flex-wrap:wrap;gap:8px}
+
+@media (max-width: 999px){
+  html,body{height:auto}
+  .app{height:auto;display:block}
+  main{display:block;padding:0 10px calc(46vh + 20px)}
+  body.sheet-collapsed main{padding-bottom:80px}
+  .gutter{display:none}
+  .panel{margin-bottom:12px}
+  .panel-body{overflow:visible}
+  #p-seq .panel-body{overflow-x:auto}
+  #p-detail{position:fixed;left:0;right:0;bottom:0;max-height:46vh;margin:0;border-radius:14px 14px 0 0;z-index:20;padding-bottom:env(safe-area-inset-bottom,0px);border-bottom:none;box-shadow:0 -4px 18px rgba(10,20,30,.14)}
+  #p-detail .panel-body{overflow:auto}
+  #p-detail.collapsed{max-height:calc(48px + env(safe-area-inset-bottom,0px))}
+  #p-detail.collapsed .panel-body{display:none}
+  .sheet-toggle{display:inline-block;padding:4px 10px;font-size:13px}
+  .stepper .keys{display:none}
+  .ps{grid-template-columns:1fr}
+}
+@media (prefers-reduced-motion: reduce){
+  .node,.edge,.ll,.ll-line,.phase,.msg{transition:none}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <h1>IIoT 엣지–DMZ–IT 연결·식별자 탐색기</h1>
+      <p>구성도, 시퀀스, 설명이 서로 연동됩니다. 연결 흐름과 함께 자산 ID·UNS·토픽·인증서 SAN이 주입되는 과정을 따라가 보세요.</p>
+    </div>
+    <nav class="stepper" aria-label="메시지 단계 이동">
+      <button id="bFirst" type="button">처음</button>
+      <button id="bPrev" type="button">이전 단계</button>
+      <span id="counter" class="counter" aria-live="polite">– / 58</span>
+      <button id="bNext" type="button" class="primary">다음 단계</button>
+      <button id="bClear" type="button">선택 해제</button>
+      <span class="keys">← → 이동, Esc 해제</span>
+    </nav>
+  </header>
+  <main id="main">
+    <section class="panel" id="p-block" aria-label="구성도">
+      <div class="panel-head"><h2>구성도</h2><span class="hint">화살표는 연결을 여는 방향</span></div>
+      <div class="panel-body" id="blockBody">
+        <svg id="block" viewBox="0 0 560 1222" role="img" aria-label="L0–L1 PLC, L2 엣지 호스트, L3.5 DMZ, L4 사업부 IT망(UNS·PKI·C13·C16 포함)의 모듈 구성도"></svg>
+        <div class="legend">
+          <span><svg width="34" height="10" aria-hidden="true"><line x1="2" y1="5" x2="30" y2="5" class="lg-line"/><path d="M24 1.5L31 5L24 8.5" class="lg-head"/></svg>연결을 여는 쪽에서 받는 쪽으로</span>
+          <span><svg width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="5" class="lg-dot"/></svg>선택한 메시지의 데이터가 흐르는 방향</span>
+        </div>
+      </div>
+    </section>
+    <div class="gutter" data-g="1" role="separator" aria-orientation="vertical" tabindex="0" aria-label="구성도 패널 폭 조절"></div>
+    <section class="panel" id="p-seq" aria-label="시퀀스">
+      <div class="panel-head"><div class="seq-tabs" id="seqTabs" role="tablist" aria-label="시퀀스 선택"><button type="button" role="tab" data-sq="ops" class="on" aria-selected="true">운영 흐름</button><button type="button" role="tab" data-sq="ids" aria-selected="false">식별자·토픽 흐름</button></div><div class="phase-nav" id="phaseNav"></div></div>
+      <div class="panel-body" id="seqBody">
+        <svg id="seq" viewBox="0 0 744 200" role="img" aria-label="연결 수립, 상향 데이터, Rebirth, 장애 버퍼링, 명령 하향, 결과 상향, 헬스 시퀀스"></svg>
+      </div>
+    </section>
+    <div class="gutter" data-g="2" role="separator" aria-orientation="vertical" tabindex="0" aria-label="시퀀스 패널 폭 조절"></div>
+    <section class="panel" id="p-detail" aria-label="설명">
+      <div class="panel-head"><h2>설명</h2><button id="sheetToggle" class="sheet-toggle" type="button" aria-expanded="true">접기</button></div>
+      <div class="panel-body" id="detail" aria-live="polite"></div>
+    </section>
+  </main>
+</div>
+
+<script>
+(function(){
+'use strict';
+const NS='http://www.w3.org/2000/svg';
+
+/* ---------- 데이터: 노드 ---------- */
+const NODES={
+  kafka:{title:'Kafka 클러스터',zone:'L4 사업부 IT망',box:[28,48,236,120],
+    rows:['KRaft 컨트롤러 3 + 브로커 3','RF=3 · minISR=2','리스너 9093 TLS · ACL'],
+    lead:'사업부 허브의 이벤트 백본입니다. 브리지와 허브 서비스가 모두 클라이언트로 접속하고, Kafka는 누구에게도 먼저 연결하지 않습니다.',
+    facts:[['구성','KRaft 컨트롤러 3 + 브로커 3 이상'],['복제','RF=3, `min.insync.replicas=2`'],['프로듀서','`acks=all`, `enable.idempotence=true`'],['리스너','9093/TCP TLS'],['보존','raw 7일, std 30일']],
+    d:['브로커 1대가 멈춰도 발행·소비가 계속됩니다.','`iiot.cmd.request.*` 쓰기 권한은 C10 명령 서비스만 가집니다.','브리지는 사이트별 토픽만 읽고 쓸 수 있습니다(Kafka ACL).'],
+    topics:[
+      {label:'상향 (브리지가 씀)',list:['iiot.raw.{site}','iiot.device.lifecycle','iiot.device.health','iiot.cmd.result','iiot.device.shadow.reported']},
+      {label:'하향 (브리지가 읽음)',list:['iiot.cmd.request.{site}','iiot.device.shadow.desired.{site}']},
+      {label:'허브 내부',list:['iiot.std.{site}','iiot.dlq.{site}','iiot.device.state (compacted)','iiot.cmd.audit']}
+    ]},
+  hub:{title:'허브 서비스',zone:'L4 사업부 IT망',box:[296,48,236,120],
+    rows:['C09 수집 · C12 상태','C10 명령 (JWS 서명)','C11 레지스트리·섀도'],
+    lead:'Kafka 토픽을 읽고 써서 데이터 표준화, 명령, 섀도, 상태 판정을 처리합니다. 엣지와 직접 통신하지 않습니다.',
+    facts:[['구성','C09 수집, C10 명령, C11 레지스트리·섀도, C12 상태'],['인증','Kafka mTLS 또는 SASL/OAUTHBEARER (서비스별 ID)']],
+    d:['C09 수집: `iiot.raw.*` → 계약 검증 → 자산 매핑(C13) → `iiot.std.{site}`, 실패는 `iiot.dlq.{site}`',
+       'C10 명령: REST Command API, G1 권한·G2 정책(OPA)·G3 승인, KMS/HSM Ed25519로 JWS 서명(개인키 미보유), 킬 스위치·감사',
+       'C11 레지스트리·섀도: 엣지·디바이스 등록, desired 관리, reported 보관(Redis + PostgreSQL)',
+       'C12 상태: lifecycle + health + 수집 품질 → `iiot.device.state`',
+       '명령 서비스는 엣지에 상태를 묻지 않고 `iiot.device.state`만 조회합니다.']},
+  c07:{title:'C07 사이트 브리지',zone:'L3.5 산업용 DMZ',box:[28,240,236,152],
+    rows:['active-standby (Lease)','Primary Host · STATE','MQTT 구독 · seq 검증','Kafka 프로듀서 (상향)','Kafka 컨슈머 (하향)'],
+    lead:'Sparkplug Primary Host로서 MQTT와 Kafka 사이를 양방향으로 중계합니다. 브로커와 Kafka로 가는 두 연결 모두 브리지가 엽니다.',
+    facts:[['기술','Spring Boot 3 · Eclipse Tahu · Spring Kafka'],['HA','active-standby, Kubernetes Lease 리더 선출'],['장애 전환','30초 이내'],['인증','MQTT mTLS (bridge-{G}) / Kafka mTLS 또는 SASL']],
+    d:['액티브 인스턴스만 MQTT 구독과 STATE 발행을 합니다.','active-active를 쓰지 않는 이유: 엣지별 seq 순서 검증이 한 인스턴스에서 순서대로 이뤄져야 하기 때문입니다.','seq 누락을 감지하면 NCMD(Rebirth)를 발행합니다.','Kafka 헤더: `site`, `groupId`, `edgeNodeId`, `deviceId`, `msgType`, `seq`, `brokerRecvTs`, `bridgeId`, `contractVer`','처리량이 한 인스턴스 한계를 넘으면 group_id를 나눠 브리지 쌍을 늘립니다.'],
+    ps:[{to:'사이트 브로커 (MQTT)',pub:['spBv1.0/STATE/bridge-{G}','spBv1.0/{G}/NCMD/+','iiot/v1/{G}/+/cmd/req','iiot/v1/{G}/+/shadow/desired'],sub:['spBv1.0/{G}/#','iiot/v1/{G}/+/cmd/ack','iiot/v1/{G}/+/shadow/reported']},
+        {to:'Kafka',pub:['iiot.raw.{site}','iiot.device.lifecycle','iiot.device.health','iiot.cmd.result','iiot.device.shadow.reported'],sub:['iiot.cmd.request.{site}','iiot.device.shadow.desired.{site}']}],
+    table:{title:'라우팅 규칙',head:['방향','입력','출력'],rows:[
+      ['상향','DBIRTH, DDATA','iiot.raw.{site}'],
+      ['상향','NBIRTH, NDEATH, DBIRTH, DDEATH','iiot.device.lifecycle'],
+      ['상향','NDATA _sys/*','iiot.device.health'],
+      ['상향','…/cmd/ack','iiot.cmd.result'],
+      ['상향','…/shadow/reported','iiot.device.shadow.reported'],
+      ['하향','iiot.cmd.request.{site}','…/{E}/cmd/req'],
+      ['하향','iiot.device.shadow.desired.{site}','…/{E}/shadow/desired (retain)'],
+      ['하향','seq 누락 감지','NCMD Rebirth']]}},
+  c06:{title:'C06 사이트 브로커',zone:'L3.5 산업용 DMZ',box:[296,240,236,152],
+    rows:['MQTT 5 · 8883 mTLS','CRL/OCSP 1시간 반영','토픽 ACL · DCMD 차단','세션 · 구독 테이블','retain · Will'],
+    lead:'OT와 IT 사이에서 세션이 끝나는 지점입니다. 접속을 받기만 하고 어느 쪽으로도 먼저 연결하지 않습니다.',
+    facts:[['기술','MQTT 5 브로커, Sparkplug 3.0 Compliant'],['리스너','8883/TCP, mTLS 클라이언트 인증'],['keepalive','30초'],['규모','엣지 50대 미만 단일 노드, 이상 3노드']],
+    d:['받는 연결: F1(엣지 C03), DMZ 내부(브리지 C07)','폐기된 인증서는 CRL/OCSP로 1시간 이내 반영합니다.','ACL: 엣지는 자기 {E} 토픽만 발행·구독, `spBv1.0/+/DCMD/#`는 모든 주체 deny, 나머지는 기본 거부','retain: STATE, shadow/desired, shadow/reported','Will: 엣지 NDEATH, 브리지 STATE offline']},
+  c05:{title:'C05 헬스·섀도',zone:'L2 엣지 호스트',box:[28,470,236,122],tY:24,rY:50,rS:19,
+    rows:['헬스 메트릭 60초','shadow 적용 · 보고','Docker 소켓 접근 금지'],
+    lead:'헬스 메트릭을 60초마다 발행하고, 섀도 desired를 적용해 reported로 보고합니다.',
+    facts:[['기술','Java 21 · Spring Boot 3'],['네트워크','edge-internal'],['주기','헬스 60초']],
+    d:['헬스: CPU·메모리·디스크 %, 버퍼 적재량·잔여 시간, NTP 시각 오차, PLC 연결 상태, 인증서 잔여 일수 등','호스트·컨테이너 지표는 C15가 기록한 `/run/iiot/host-metrics.json`을 읽기 전용으로 읽습니다.','명령 서명 공개키는 섀도로 바꿀 수 없고, 서명된 배포 번들로만 바뀝니다.'],
+    ps:[{to:'로컬 버스',pub:['local/v1/sys','local/v1/shadow/reported'],sub:['local/v1/shadow/desired','local/v1/conn/{deviceId}']}]},
+  c03:{title:'C03 업링크 에이전트',zone:'L2 엣지 호스트',box:[296,470,236,122],tY:24,rY:50,rS:19,
+    rows:['Sparkplug 변환 (Tahu)','디스크 버퍼 72h+','mTLS 키 = TPM','STATE 감시'],
+    lead:'사이트 브로커와 연결하는 유일한 엣지 모듈입니다. 로컬 JSON과 Sparkplug B 사이의 변환, 버퍼링, 명령 중계를 맡습니다.',
+    facts:[['기술','Java 21 · Spring Boot 3 · Eclipse Tahu'],['네트워크','edge-internal + edge-uplink (C03 전용)'],['인증','mTLS, CN = edge_node_id, 개인키는 TPM'],['버퍼','디스크 FIFO 72시간 이상']],
+    d:['Primary Host STATE를 구독해 offline이면 발행을 멈추고 버퍼링, online이 되면 `is_historical=true`로 재전송합니다.','버퍼 산정 예: 태그 1,000개 × 1초 × 50B × 72시간 ≈ 12.96GB. 90%에 도달하면 헬스 경보','cmd/req·shadow/desired는 로컬 버스로 넘기기만 하고 검증하지 않습니다(C04 책임).','상용 SW나 로컬 버스가 탈취돼도 상위망으로 직접 나갈 수 있는 모듈은 C03뿐입니다.'],
+    ps:[{to:'사이트 브로커 (F1)',pub:['spBv1.0/{G}/NBIRTH/{E}','spBv1.0/{G}/DBIRTH/{E}/{D}','spBv1.0/{G}/DDATA/{E}/{D}','spBv1.0/{G}/NDATA/{E}','iiot/v1/{G}/{E}/cmd/ack','iiot/v1/{G}/{E}/shadow/reported','Will: spBv1.0/{G}/NDEATH/{E}'],sub:['spBv1.0/STATE/bridge-{G}','spBv1.0/{G}/NCMD/{E}','iiot/v1/{G}/{E}/cmd/req','iiot/v1/{G}/{E}/shadow/desired']},
+        {to:'로컬 버스',pub:['local/v1/cmd/req','local/v1/shadow/desired'],sub:['local/v1/raw/{deviceId}','local/v1/birth/{deviceId}','local/v1/conn/{deviceId}','local/v1/sys','local/v1/cmd/ack','local/v1/shadow/reported']}]},
+  c02:{title:'C02 로컬 버스 (Mosquitto)',zone:'L2 엣지 호스트',box:[28,626,504,56],tY:20,rY:40,rS:18,
+    rows:['edge-internal 전용 · 외부 통신 없음'],
+    lead:'엣지 내부 모듈끼리만 메시지를 주고받는 버스입니다. 모든 모듈이 버스로 접속하고, 버스는 외부로 나가는 연결이 없습니다.',
+    facts:[['기술','Mosquitto 컨테이너'],['네트워크','edge-internal (`internal: true`)'],['호스트 포트','게시하지 않음'],['큐잉','재기동 대비 120초분']],
+    d:['`local/v1/cmd/write/*`는 ACL로 C04만 발행할 수 있습니다.','C01(상용 SW 포함)이 탈취돼도 이 버스를 통해 상위망으로 나갈 수 없습니다.'],
+    table:{title:'로컬 버스 토픽',head:['토픽','발행','구독'],rows:[
+      ['local/v1/raw/{deviceId}','C01','C03'],['local/v1/birth/{deviceId}','C01','C03'],['local/v1/conn/{deviceId}','C01','C03, C05'],
+      ['local/v1/cmd/req','C03','C04'],['local/v1/cmd/ack','C04','C03'],['local/v1/cmd/write/{deviceId}','C04','C01 (B형)'],
+      ['local/v1/sys','C05','C03'],['local/v1/shadow/desired','C03','C05'],['local/v1/shadow/reported','C05','C03']]}},
+  c01:{title:'C01 수집 커넥터',zone:'L2 엣지 호스트',box:[28,716,236,104],tY:24,rY:48,rS:20,
+    rows:['S7 · MC · Modbus · OPC UA','PUB local/v1/raw','상용 SW 가능'],
+    lead:'PLC·센서 값을 읽어 로컬 버스에 JSON으로 발행합니다.',
+    facts:[['기술','표준 드라이버 또는 상용 SW'],['네트워크','edge-internal + edge-ot'],['페이로드','{ tag, ts, value, quality } 배열']],
+    d:['상용 SW를 써도 클라우드 연결과 원격 쓰기 기능은 끕니다.','상위망(edge-uplink)에 붙지 않으므로 사이트 브로커로 직접 나갈 수 없습니다.','엣지 1대 수용 한도: PLC 20대, 태그 5,000개'],
+    ps:[{to:'로컬 버스',pub:['local/v1/raw/{deviceId}','local/v1/birth/{deviceId}','local/v1/conn/{deviceId}'],sub:['local/v1/cmd/write/{deviceId} (B형만)']}]},
+  c04:{title:'C04 명령 에이전트',zone:'L2 엣지 호스트',box:[296,716,236,104],tY:24,rY:48,rS:20,
+    rows:['G4 검증 (서명·만료 등)','PLC 핸드셰이크 2초','PUB local/v1/cmd/ack'],
+    lead:'G4 검증을 통과한 명령만 PLC 핸드셰이크로 실행하고 결과 ACK를 만듭니다. 명령 경로에서 유일한 검증 지점입니다.',
+    facts:[['기술','Java 21 · Spring Boot 3 (사내 개발 필수)'],['네트워크','edge-internal + edge-ot'],['HA','L3 명령 대상 설비 담당 엣지는 2대 active-standby']],
+    d:['G4 검증: 서명·kid, 대상 ID, 만료(TTL 10초), 중복 commandId, 로컬 화이트리스트, 로컬 스위치, 사전조건','거부 시 REJECTED + reasonCode(E_SIG, E_TARGET, E_EXPIRED, E_DUP 등)를 보내고 PLC에는 쓰지 않습니다.','상용 SW가 PLC 쓰기를 대행해도 C04를 거친 지시(`local/v1/cmd/write`)만 전달합니다.','로컬 비활성 스위치가 켜지면 모든 명령을 E_LOCAL_DISABLED로 거부합니다(원격 변경 불가).'],
+    ps:[{to:'로컬 버스',pub:['local/v1/cmd/ack','local/v1/cmd/write/{deviceId}'],sub:['local/v1/cmd/req']}]},
+  plc:{title:'L0–L1 PLC · 센서',zone:'L0–L1 설비',box:[28,868,504,46],
+    rows:[],
+    lead:'엣지가 읽고(C01), 검증된 명령만 쓰는(C04) 대상입니다. PLC는 엣지로 먼저 연결하지 않습니다.',
+    facts:[['읽는 쪽','C01 수집 커넥터'],['쓰는 쪽','C04 명령 에이전트 (G4 통과분만)'],['ACK/NAK 대기','2초']],
+    d:['엣지는 설정값 레지스터에 직접 쓰지 않습니다. 명령 전용 영역에 CMD_SEQ·CMD_CODE·CMD_VALUE를 쓰고 CMD_REQ=1로 요청합니다.','PLC가 인터록(G5)을 판단해 CMD_ACK 또는 CMD_NAK + CMD_REASON으로 응답합니다.','안전 PLC 로직과 E-stop 회로는 플랫폼 범위 밖입니다.']}
+};
+const SHORT={c01:'C01 수집',c02:'C02 로컬 버스',c03:'C03 업링크',c04:'C04 명령',c05:'C05 헬스·섀도',c06:'C06 브로커',c07:'C07 브리지',kafka:'Kafka',hub:'허브 서비스',plc:'PLC'};
+
+/* ---------- 데이터: 연결 ---------- */
+const EDGES={
+  f1:{from:'c03',to:'c06',title:'F1 · C03 → 사이트 브로커',zone:'L2 → L3.5',pts:[[414,468],[414,394]],label:{x:424,y:420,t:'F1 · 8883 mTLS'},fw:true,
+    lead:'OT에서 상위로 나가는 엣지 연결은 이것 하나입니다. 데이터, 명령, 관리를 모두 이 연결에 싣습니다.',
+    facts:[['여는 쪽','C03 업링크 (L2)'],['받는 쪽','C06 사이트 브로커 (L3.5)'],['프로토콜','MQTT 5 over TLS'],['포트','8883/TCP'],['인증','X.509 mTLS, CN = edge_node_id, TPM 키'],['컨테이너 네트워크','edge-uplink (C03 전용)'],['keepalive','30초']],
+    d:['STATE, NCMD, cmd/req, shadow/desired는 C03가 연 이 연결의 응답 방향으로 내려옵니다. 방화벽은 ESTABLISHED 세션으로 허용합니다.','DMZ에서 OT로 향하는 방화벽 규칙은 만들지 않습니다.']},
+  dmz:{from:'c07',to:'c06',title:'DMZ 내부 · 브리지 → 사이트 브로커',zone:'L3.5 내부',pts:[[266,316],[294,316]],
+    lead:'브리지도 브로커 입장에서는 일반 MQTT 클라이언트입니다. 브로커는 누구에게도 먼저 연결하지 않습니다.',
+    facts:[['여는 쪽','C07 사이트 브리지'],['받는 쪽','C06 사이트 브로커'],['프로토콜','MQTT 5 over TLS'],['인증','X.509 mTLS (bridge-{G}, 사이트당 1개 ID)']],
+    d:['엣지가 발행한 메시지는 브리지가 구독해 둔 이 연결로 전달됩니다.','액티브 인스턴스만 구독과 STATE 발행을 합니다.']},
+  f4:{from:'c07',to:'kafka',title:'F4 · 브리지 → 사업부 Kafka',zone:'L3.5 → L4',pts:[[196,238],[196,170]],label:{x:206,y:192,t:'F4 · 9093 TLS'},fw:true,
+    lead:'상향 토픽은 produce로 보내고, 하향 토픽은 브리지가 poll로 가져옵니다. 명령이 내려갈 때도 IT에서 DMZ로 새 연결이 생기지 않습니다.',
+    facts:[['여는 쪽','C07 사이트 브리지 (L3.5)'],['받는 쪽','사업부 Kafka (L4)'],['포트','9093/TCP (TLS)'],['인증','mTLS 또는 SASL/OAUTHBEARER (bridge-{site})']],
+    d:['write 권한: `iiot.raw.{site}`, `iiot.device.lifecycle`, `iiot.device.health`, `iiot.cmd.result`, `iiot.device.shadow.reported`','read 권한: `iiot.cmd.request.{site}`, `iiot.device.shadow.desired.{site}`']},
+  hk:{from:'hub',to:'kafka',title:'허브 서비스 → Kafka',zone:'L4 내부',pts:[[294,108],[266,108]],
+    lead:'허브 서비스는 Kafka의 클라이언트입니다. 엣지·브리지와 직접 통신하지 않고 토픽만 읽고 씁니다.',
+    facts:[['여는 쪽','허브 서비스 (C09–C12)'],['받는 쪽','사업부 Kafka'],['인증','Kafka mTLS 또는 SASL/OAUTHBEARER (서비스별 ID)']],
+    d:['C09: `iiot.raw.*` 읽기 → `iiot.std.*`, `iiot.dlq.*` 쓰기','C10: `iiot.cmd.request.*`, `iiot.cmd.audit` 쓰기 / `iiot.cmd.result`, `iiot.device.state` 읽기','C11: `iiot.device.shadow.desired.*` 쓰기 / `iiot.device.shadow.reported` 읽기','C12: lifecycle·health 읽기 → `iiot.device.state` 쓰기']},
+  b05:{from:'c05',to:'c02',title:'C05 → 로컬 버스',zone:'edge-internal',pts:[[146,594],[146,624]],
+    lead:'C05가 로컬 버스로 연 연결입니다.',facts:[['여는 쪽','C05 헬스·섀도'],['받는 쪽','C02 로컬 버스'],['네트워크','edge-internal']],
+    d:['`local/v1/sys`, `local/v1/shadow/reported`를 발행하고 `local/v1/shadow/desired`를 구독합니다.']},
+  b03:{from:'c03',to:'c02',title:'C03 → 로컬 버스',zone:'edge-internal',pts:[[414,594],[414,624]],
+    lead:'C03가 로컬 버스로 연 연결입니다. 엣지 내부의 상향 메시지는 모두 이 연결로 C03에 모입니다.',facts:[['여는 쪽','C03 업링크'],['받는 쪽','C02 로컬 버스'],['네트워크','edge-internal']],
+    d:['구독: raw, birth, conn, sys, cmd/ack, shadow/reported','발행: `local/v1/cmd/req`, `local/v1/shadow/desired`']},
+  b01:{from:'c01',to:'c02',title:'C01 → 로컬 버스',zone:'edge-internal',pts:[[146,714],[146,684]],
+    lead:'C01이 로컬 버스로 연 연결입니다.',facts:[['여는 쪽','C01 수집 커넥터'],['받는 쪽','C02 로컬 버스'],['네트워크','edge-internal']],
+    d:['raw, birth, conn을 발행합니다.','B형(상용 SW가 쓰기 대행)일 때만 `local/v1/cmd/write/{deviceId}`를 구독합니다.']},
+  b04:{from:'c04',to:'c02',title:'C04 → 로컬 버스',zone:'edge-internal',pts:[[414,714],[414,684]],
+    lead:'C04가 로컬 버스로 연 연결입니다.',facts:[['여는 쪽','C04 명령 에이전트'],['받는 쪽','C02 로컬 버스'],['네트워크','edge-internal']],
+    d:['`local/v1/cmd/req`를 구독하고 `local/v1/cmd/ack`를 발행합니다.','`local/v1/cmd/write/*`는 ACL상 C04만 발행할 수 있습니다.']},
+  p01:{from:'c01',to:'plc',title:'C01 → PLC (읽기)',zone:'L2 → L0–L1',pts:[[146,822],[146,866]],label:{x:156,y:854,t:'읽기'},
+    lead:'C01이 설비 프로토콜로 PLC에 접속해 값을 읽습니다.',facts:[['여는 쪽','C01 수집 커넥터'],['받는 쪽','PLC·센서'],['프로토콜','S7, MC, Modbus, OPC UA 등'],['네트워크','edge-ot (PLC 대역·설비별 포트만)']],
+    d:['컨테이너 egress는 DOCKER-USER 체인에서 PLC 대역으로만 제한합니다.']},
+  p04:{from:'c04',to:'plc',title:'C04 → PLC (쓰기)',zone:'L2 → L0–L1',pts:[[414,822],[414,866]],label:{x:424,y:854,t:'쓰기 (G4 통과분)'},
+    lead:'G4 검증을 통과한 명령만 핸드셰이크 방식으로 씁니다.',facts:[['여는 쪽','C04 명령 에이전트'],['받는 쪽','PLC 명령 전용 영역'],['방식','CMD_REQ → ACK/NAK 핸드셰이크'],['응답 대기','2초'],['네트워크','edge-ot']],
+    d:['설정값 레지스터에 직접 쓰지 않습니다.','PLC 인터록(G5)이 최종적으로 수락·거부합니다.']}
+};
+const PAIR={'c03|c06':'f1','c06|c07':'dmz','c07|kafka':'f4','c01|c02':'b01','c02|c03':'b03','c02|c04':'b04','c02|c05':'b05'};
+const connOf=(a,b)=>PAIR[[a,b].sort().join('|')];
+
+/* ---------- 데이터: 단계 ---------- */
+const PHASES=[
+  {id:'p1',no:'①',title:'연결 수립',lead:'모든 연결은 아래에서 위로 열립니다. 위쪽(브리지)이 먼저 준비돼야 엣지가 데이터를 보냅니다.',
+    d:['브리지가 Kafka와 사이트 브로커에 먼저 접속하고 STATE online을 retain으로 발행합니다.','엣지 모듈(C01·C03·C04·C05)은 각자 로컬 버스에 접속해 필요한 토픽을 구독합니다.','C03는 F1로 사이트 브로커에 접속해 STATE·NCMD·cmd/req·shadow/desired를 구독합니다.','STATE online을 확인한 뒤에야 NBIRTH·DBIRTH를 발행합니다.','Will 등록: 브리지는 STATE offline, C03는 NDEATH']},
+  {id:'p2',no:'②',title:'상향 데이터 (수집 주기마다)',lead:'PLC 값이 JSON → Sparkplug B → Kafka 레코드로 바뀌며 올라갑니다.',
+    d:['DDATA는 QoS 0, retain false, 변경분(RBE)만 보냅니다.','유실 방지는 QoS가 아니라 seq 감시, STATE 기반 버퍼링, is_historical 재전송으로 보장합니다.','표준 자산 ID는 엣지가 아니라 허브(C09·C13)가 붙입니다. 데이터 표준이 바뀌어도 엣지 설정은 그대로입니다.']},
+  {id:'p3',no:'③',title:'seq 누락 → Rebirth',lead:'브리지가 seq 끊김을 보면 엣지에 메트릭 정의 전체를 다시 보내라고 요청합니다.',
+    d:['NCMD는 Node Control/Rebirth 용도로만 씁니다.','NCMD도 C03가 열어 둔 F1 연결의 응답 방향으로 내려옵니다.','DCMD는 모든 주체에 대해 ACL로 차단합니다. 상용 SW가 DCMD로 PLC에 바로 쓰는 경로(G4 우회)를 막기 위해서입니다.']},
+  {id:'p4',no:'④',title:'브리지 장애 → 엣지 버퍼링',lead:'브리지가 멈춰도 엣지는 데이터를 잃지 않고 디스크에 쌓았다가 다시 보냅니다.',
+    d:['브로커가 브리지의 Will(STATE offline)을 발행하면 C03는 발행을 멈추고 버퍼링합니다.','standby 브리지가 30초 이내 승격해 STATE online을 다시 발행합니다.','C03는 버퍼를 쌓인 순서대로 `is_historical=true`로 재전송합니다.','버퍼 용량 90%에서 헬스 경보, 남은 시간은 `_sys/buffer_remain_h`로 봅니다.']},
+  {id:'p5',no:'⑤',title:'명령 하향',lead:'명령은 IT에서 OT로 내려가지만 새로 열리는 연결은 하나도 없습니다.',
+    d:['C10이 G1–G3을 거쳐 Ed25519 JWS로 서명해 Kafka에 넣습니다.','브리지가 poll로 가져와 cmd/req로 발행하고, 브로커는 구독 중인 C03에 전달합니다.','C03는 검증 없이 로컬 버스로 넘기고, C04가 G4 검증 후 PLC 핸드셰이크로 실행합니다.','브리지나 브로커가 탈취돼도 서명을 만들 수 없어 위조 명령은 전부 거부됩니다(S12).','TTL 10초: 늦게 도착한 명령은 E_EXPIRED로 거부합니다.']},
+  {id:'p6',no:'⑥',title:'결과 상향 (ACK)',lead:'실행 결과는 상향 데이터와 같은 경로로 올라갑니다. 거부도 ACK로 돌아옵니다.',
+    d:['stage: RECEIVED → EXECUTED → VERIFIED (또는 REJECTED, EXPIRED)','허브는 RECEIVED ACK를 2초 기다립니다.','reasonCode 예: E_SIG, E_TARGET, E_EXPIRED, E_DUP, E_PLC_REJECT, E_PLC_TIMEOUT','ACK 발신자는 1단계에서 mTLS ID와 토픽 ACL로 보증하고, 2단계에서 TPM 서명을 더합니다.']},
+  {id:'p7',no:'⑦',title:'헬스 (60초 주기)',lead:'C05가 60초마다 엣지 상태를 보내고, 허브가 장비 상태를 판정합니다.',
+    d:['헬스는 Sparkplug NDATA의 `_sys/*` 메트릭으로 보냅니다.','주요 메트릭: cpu·mem·disk %, buffer_bytes, buffer_remain_h, clock_offset_ms, plc_conn, cert_days_left','OFFLINE 판정: NDEATH 수신 또는 헬스 180초 무수신','시각 오차가 100ms를 넘으면 경보합니다.']}
+];
+const PH=Object.fromEntries(PHASES.map(p=>[p.id,p]));
+
+/* ---------- 데이터: 시퀀스 항목 (m=메시지, n=내부 처리) ---------- */
+const ITEMS=[
+  {ph:'p1',k:'m',from:'c07',to:'kafka',lbl:'TLS 연결 (F4)',d:['브리지가 사업부 Kafka 9093/TCP로 TLS 연결을 엽니다.','이 연결 하나로 상향 토픽 produce와 하향 토픽 poll을 모두 처리합니다.']},
+  {ph:'p1',k:'m',from:'c07',to:'c06',lbl:'CONNECT · Will=offline',topic:['spBv1.0/STATE/bridge-{G}'],qos:'Will: QoS 1, retain',d:['브리지가 사이트 브로커에 mTLS로 접속합니다.','연결이 끊기면 브로커가 대신 STATE offline을 발행하도록 Will로 등록합니다.']},
+  {ph:'p1',k:'m',from:'c07',to:'c06',lbl:'SUB spBv1.0/{G}/# 외',topic:['spBv1.0/{G}/#','iiot/v1/{G}/+/cmd/ack','iiot/v1/{G}/+/shadow/reported'],d:['사이트 내 모든 엣지의 Sparkplug 메시지와 ACK·reported를 받기 위해 구독합니다.','구독은 브리지가 연 연결 위로 보내는 패킷일 뿐, 새 연결이 아닙니다.']},
+  {ph:'p1',k:'m',from:'c07',to:'c06',lbl:'PUB STATE online',topic:['spBv1.0/STATE/bridge-{G}'],qos:'QoS 1, retain true',d:['Primary Host가 준비됐음을 알립니다.','retain이라 나중에 접속하는 엣지도 구독 즉시 받습니다.']},
+  {ph:'p1',k:'m',from:'c03',to:'c02',lbl:'SUB raw·birth·sys·ack',topic:['local/v1/raw/+','local/v1/birth/+','local/v1/conn/+','local/v1/sys','local/v1/cmd/ack','local/v1/shadow/reported'],d:['C03가 로컬 버스에 접속해 엣지 내부의 상향 토픽을 모두 구독합니다.']},
+  {ph:'p1',k:'m',from:'c04',to:'c02',lbl:'SUB local/v1/cmd/req',topic:['local/v1/cmd/req'],d:['C03가 넘겨줄 명령 원문(JWS)을 받기 위해 구독합니다.']},
+  {ph:'p1',k:'m',from:'c05',to:'c02',lbl:'SUB shadow/desired',topic:['local/v1/shadow/desired'],d:['섀도 desired를 받아 설정에 적용하기 위해 구독합니다.']},
+  {ph:'p1',k:'m',from:'c01',to:'c02',lbl:'PUB birth/{dev}',topic:['local/v1/birth/{deviceId}'],d:['장치별 태그 목록·타입·단위를 알립니다.','C03가 DBIRTH를 만들 때 쓰는 원천 정보입니다.']},
+  {ph:'p1',k:'m',from:'c02',to:'c03',lbl:'birth 전달',topic:['local/v1/birth/{deviceId}']},
+  {ph:'p1',k:'m',from:'c03',to:'c06',lbl:'CONNECT mTLS · Will=NDEATH',topic:['spBv1.0/{G}/NDEATH/{E}'],qos:'Will: QoS 1',d:['OT에서 상위로 나가는 유일한 연결(F1)을 엽니다.','클라이언트 인증서 CN = edge_node_id, 개인키는 TPM에서 생성해 반출하지 않습니다.','연결이 끊기면 브로커가 NDEATH를 대신 발행합니다.']},
+  {ph:'p1',k:'m',from:'c03',to:'c06',lbl:'SUB STATE·NCMD·cmd·shadow',topic:['spBv1.0/STATE/bridge-{G}','spBv1.0/{G}/NCMD/{E}','iiot/v1/{G}/{E}/cmd/req','iiot/v1/{G}/{E}/shadow/desired'],d:['이 구독 덕분에 하향 메시지가 인바운드 포트 없이 내려옵니다.','ACL상 자기 {E} 토픽만 구독할 수 있습니다.']},
+  {ph:'p1',k:'m',from:'c06',to:'c03',lbl:'STATE online (retain)',topic:['spBv1.0/STATE/bridge-{G}'],qos:'QoS 1, retain true',d:['retain된 STATE가 구독 즉시 전달됩니다.','online을 확인해야 C03가 BIRTH와 DATA 발행을 시작합니다.']},
+  {ph:'p1',k:'m',from:'c03',to:'c06',lbl:'NBIRTH · DBIRTH',topic:['spBv1.0/{G}/NBIRTH/{E}','spBv1.0/{G}/DBIRTH/{E}/{D}'],qos:'QoS 0, retain false',d:['NBIRTH: 노드 메트릭 정의(`_sys/*` 포함)와 bdSeq','DBIRTH: 장치 메트릭 전체 정의, alias 부여, engUnit 포함']},
+  {ph:'p1',k:'m',from:'c06',to:'c07',lbl:'NBIRTH · DBIRTH'},
+  {ph:'p1',k:'m',from:'c07',to:'kafka',lbl:'lifecycle · raw',topic:['iiot.device.lifecycle','iiot.raw.{site}'],d:['BIRTH는 lifecycle과 raw 두 토픽에 모두 발행합니다.']},
+
+  {ph:'p2',k:'n',on:'c01',rel:'plc',conn:'p01',flow:'rev',lbl:'PLC 읽기',d:['edge-ot 네트워크로 S7·MC·Modbus·OPC UA 등 설비 프로토콜을 폴링합니다.','C01이 PLC로 연 연결이고, 값은 응답으로 돌아옵니다.']},
+  {ph:'p2',k:'m',from:'c01',to:'c02',lbl:'PUB raw/{dev}',topic:['local/v1/raw/{deviceId}'],d:['페이로드: `[{ tag, ts, value, quality }]` JSON 배열']},
+  {ph:'p2',k:'m',from:'c02',to:'c03',lbl:'raw 전달',topic:['local/v1/raw/{deviceId}']},
+  {ph:'p2',k:'n',on:'c03',lbl:'Sparkplug 변환 · seq+1',d:['JSON을 Sparkplug B(Protobuf)로 바꿉니다. DATA는 BIRTH에서 부여한 alias를 씁니다.','변경분(RBE)만 담고 메시지마다 seq를 1씩 올립니다.','메시지 크기는 256KB 이하로 유지합니다.']},
+  {ph:'p2',k:'m',from:'c03',to:'c06',lbl:'DDATA (seq=n)',topic:['spBv1.0/{G}/DDATA/{E}/{D}'],ex:'spBv1.0/HHI-D01-P03/DDATA/WELD-EDGE-012/PLC-03',qos:'QoS 0, retain false',d:['유실 방지는 QoS가 아니라 seq 감시와 STATE 기반 버퍼링으로 보장합니다.']},
+  {ph:'p2',k:'m',from:'c06',to:'c07',lbl:'DDATA 전달'},
+  {ph:'p2',k:'n',on:'c07',lbl:'seq 검증',d:['엣지별 seq가 끊김 없이 이어지는지 확인합니다.','누락이 보이면 ③ Rebirth를 요청합니다.']},
+  {ph:'p2',k:'m',from:'c07',to:'kafka',lbl:'iiot.raw.{site}',topic:['iiot.raw.{site}'],d:['페이로드 원본에 Kafka 헤더를 붙입니다: site, groupId, edgeNodeId, deviceId, msgType, seq, brokerRecvTs, bridgeId, contractVer','프로듀서는 `acks=all`, idempotence를 씁니다.']},
+  {ph:'p2',k:'n',on:'kafka',rel:'hub',conn:'hk',flow:'both',lbl:'C09 → iiot.std',d:['C09가 `iiot.raw.*`를 읽어 계약 검증·자산 매핑(C13) 후 `iiot.std.{site}`로 발행합니다.','검증 실패 건은 `iiot.dlq.{site}`로 보냅니다.']},
+
+  {ph:'p3',k:'n',on:'c07',lbl:'seq 누락 감지',d:['예: seq=41 다음에 43이 도착']},
+  {ph:'p3',k:'m',from:'c07',to:'c06',lbl:'PUB NCMD Rebirth',topic:['spBv1.0/{G}/NCMD/{E}'],qos:'QoS 0',d:['메트릭 `Node Control/Rebirth = true` 한 가지 용도로만 씁니다.']},
+  {ph:'p3',k:'m',from:'c06',to:'c03',lbl:'NCMD 전달',d:['C03가 구독해 둔 자기 NCMD 토픽으로 내려옵니다.']},
+  {ph:'p3',k:'m',from:'c03',to:'c06',lbl:'NBIRTH · DBIRTH 재발행',topic:['spBv1.0/{G}/NBIRTH/{E}','spBv1.0/{G}/DBIRTH/{E}/{D}'],d:['메트릭 정의 전체를 다시 보내 seq와 alias 기준을 맞춥니다.']},
+  {ph:'p3',k:'m',from:'c06',to:'c07',lbl:'BIRTH 전달'},
+
+  {ph:'p4',k:'m',from:'c06',to:'c03',lbl:'STATE offline (Will)',topic:['spBv1.0/STATE/bridge-{G}'],d:['브리지 연결이 끊기면 브로커가 등록된 Will을 대신 발행합니다.']},
+  {ph:'p4',k:'n',on:'c03',lbl:'발행 중단 · 디스크 버퍼링',d:['디스크 FIFO 버퍼에 72시간 이상 보관합니다.','용량 90%에서 헬스 경보, 남은 시간은 `_sys/buffer_remain_h`']},
+  {ph:'p4',k:'n',on:'c07',lbl:'standby 승격 (≤30초)',d:['Kubernetes Lease로 새 리더를 뽑습니다.','리더가 된 인스턴스만 MQTT 구독과 STATE 발행을 합니다.']},
+  {ph:'p4',k:'m',from:'c07',to:'c06',lbl:'구독 · STATE online',topic:['spBv1.0/STATE/bridge-{G}'],qos:'QoS 1, retain true',d:['새 액티브 브리지가 구독을 걸고 STATE online을 다시 발행합니다.']},
+  {ph:'p4',k:'m',from:'c06',to:'c03',lbl:'STATE online'},
+  {ph:'p4',k:'m',from:'c03',to:'c06',lbl:'DDATA is_historical',topic:['spBv1.0/{G}/DDATA/{E}/{D}'],d:['버퍼를 쌓인 순서대로 재전송하고 `is_historical=true`로 표시합니다.']},
+  {ph:'p4',k:'m',from:'c06',to:'c07',lbl:'이력 DDATA 전달'},
+  {ph:'p4',k:'m',from:'c07',to:'kafka',lbl:'iiot.raw.{site}',topic:['iiot.raw.{site}'],d:['이력도 같은 토픽에 들어가고, 소비자는 is_historical로 구분합니다.']},
+
+  {ph:'p5',k:'n',on:'kafka',rel:'hub',conn:'hk',flow:'fwd',lbl:'C10 서명 · 발행',d:['G1 권한, G2 정책(OPA), G3 승인을 거친 뒤 KMS/HSM의 Ed25519로 JWS 서명합니다.','`iiot.cmd.request.*` 쓰기 권한은 C10만 가집니다.']},
+  {ph:'p5',k:'m',from:'c07',to:'kafka',lbl:'poll',d:['브리지가 컨슈머로서 가져갑니다. Kafka가 브리지로 밀어 넣지 않습니다.']},
+  {ph:'p5',k:'m',from:'kafka',to:'c07',lbl:'cmd.request.{site}',topic:['iiot.cmd.request.{site}'],d:['poll 응답으로 받는 레코드입니다. 브리지는 자기 사이트 토픽만 읽을 수 있습니다.']},
+  {ph:'p5',k:'m',from:'c07',to:'c06',lbl:'PUB cmd/req',topic:['iiot/v1/{G}/{E}/cmd/req'],ex:'iiot/v1/HHI-D01-P03/WELD-EDGE-012/cmd/req',qos:'QoS 1, retain false',d:['JWS compact 문자열을 그대로 싣습니다. 브리지는 서명을 만들거나 고칠 수 없습니다.','Sparkplug DCMD는 쓰지 않습니다(ACL 전면 차단).']},
+  {ph:'p5',k:'m',from:'c06',to:'c03',lbl:'cmd/req 전달',d:['C03가 구독해 둔 자기 cmd/req 토픽으로 내려옵니다.']},
+  {ph:'p5',k:'m',from:'c03',to:'c02',lbl:'PUB local/v1/cmd/req',topic:['local/v1/cmd/req'],d:['원문 그대로 넘깁니다. C03는 명령을 검증하지 않습니다.']},
+  {ph:'p5',k:'m',from:'c02',to:'c04',lbl:'cmd/req 전달',topic:['local/v1/cmd/req']},
+  {ph:'p5',k:'n',on:'c04',lbl:'G4 검증',d:['서명·kid, 대상 ID, 만료(TTL 10초), 중복 commandId, 로컬 화이트리스트, 로컬 스위치, 사전조건','하나라도 실패하면 REJECTED + reasonCode를 보내고 PLC에는 쓰지 않습니다.']},
+  {ph:'p5',k:'n',on:'c04',rel:'plc',conn:'p04',flow:'both',lbl:'PLC 핸드셰이크 (≤2초)',d:['명령 전용 영역에 CMD_SEQ·CMD_CODE·CMD_VALUE를 쓰고 CMD_REQ=1','PLC 인터록(G5) 판단 후 CMD_ACK, 또는 CMD_NAK + CMD_REASON','2초 안에 응답이 없으면 E_PLC_TIMEOUT']},
+
+  {ph:'p6',k:'m',from:'c04',to:'c02',lbl:'PUB cmd/ack',topic:['local/v1/cmd/ack'],d:['stage를 RECEIVED → EXECUTED → VERIFIED 순으로 발행합니다(거부 시 REJECTED).','필드 예: commandId, stage, reasonCode, readbackValue, edgeTs, plcTs']},
+  {ph:'p6',k:'m',from:'c02',to:'c03',lbl:'cmd/ack 전달',topic:['local/v1/cmd/ack']},
+  {ph:'p6',k:'m',from:'c03',to:'c06',lbl:'PUB cmd/ack',topic:['iiot/v1/{G}/{E}/cmd/ack'],qos:'QoS 1, retain false'},
+  {ph:'p6',k:'m',from:'c06',to:'c07',lbl:'cmd/ack 전달'},
+  {ph:'p6',k:'m',from:'c07',to:'kafka',lbl:'iiot.cmd.result',topic:['iiot.cmd.result']},
+  {ph:'p6',k:'n',on:'kafka',rel:'hub',conn:'hk',flow:'rev',lbl:'C10 수신 · 감사',d:['C10이 결과를 명령 상태에 반영하고 `iiot.cmd.audit`에 감사 이벤트를 남깁니다.']},
+
+  {ph:'p7',k:'m',from:'c05',to:'c02',lbl:'PUB local/v1/sys',topic:['local/v1/sys'],d:['60초 주기 헬스 메트릭입니다.']},
+  {ph:'p7',k:'m',from:'c02',to:'c03',lbl:'sys 전달',topic:['local/v1/sys']},
+  {ph:'p7',k:'m',from:'c03',to:'c06',lbl:'NDATA _sys/*',topic:['spBv1.0/{G}/NDATA/{E}'],qos:'QoS 0',d:['예: `_sys/cpu_pct`, `_sys/buffer_remain_h`, `_sys/clock_offset_ms`, `_sys/cert_days_left`']},
+  {ph:'p7',k:'m',from:'c06',to:'c07',lbl:'NDATA 전달'},
+  {ph:'p7',k:'m',from:'c07',to:'kafka',lbl:'iiot.device.health',topic:['iiot.device.health']},
+  {ph:'p7',k:'n',on:'kafka',rel:'hub',conn:'hk',flow:'both',lbl:'C12 상태 판정',d:['lifecycle + health + 수집 품질로 상태를 판정해 `iiot.device.state`(compacted)에 씁니다.','OFFLINE: NDEATH 수신 또는 헬스 180초 무수신']}
+];
+ITEMS.forEach(it=>{ if(it.k==='m') it.conn=connOf(it.from,it.to); });
+
+
+/* ===================== 확장: 자산 ID · UNS · 토픽 · 인증서 SAN ===================== */
+const SHIFT=292;
+['kafka','hub','c07','c06','c05','c03','c02','c01','c04','plc'].forEach(id=>{NODES[id].box[1]+=SHIFT;});
+Object.keys(EDGES).forEach(k=>{const e=EDGES[k];e.pts=e.pts.map(p=>[p[0],p[1]+SHIFT]);if(e.label)e.label.y+=SHIFT;});
+
+/* 기존 노드 보강 */
+NODES.hub.rows=['C09 수집 · 자산 ID 주입','C10 명령 (JWS 서명)','C11 등록 · C12 상태'];
+NODES.hub.d.unshift('C09는 `metric_binding`(C13)으로 장비 키를 자산 키 `AST-000731 / WELD_CURRENT`로 바꿔 `iiot.std`에 씁니다. 엣지는 자산 ID를 보내지 않습니다.','C11은 site·edge·device 등록값의 원본입니다. PKI 서명과 엣지 `.env` 생성이 이 값을 기준으로 합니다.');
+NODES.c03.facts.push(['토픽 값 원천','{G}·{E}: 인증서 SAN, {D}: 로컬 토픽']);
+NODES.c03.d.push('인증서 SAN 예: `URI:urn:iiot:HHI-D01-P03:WELD-EDGE-012`. 기동 시 파싱해 토픽을 조립합니다.','브로커 주소는 `.env`의 `IIOT_BROKER_URL`(C11 `site.broker_endpoint`)로 받습니다.','토픽 규칙은 공통 계약 라이브러리(C03·C07·TCK 공용)에 있고, 엣지 설정으로 바꿀 수 없습니다.');
+NODES.c06.d.push('ACL은 엣지 인증서 값(CN, SAN 또는 OU)으로 {G}·{E}를 판단합니다. SAN 값을 ACL 변수로 쓰는 기능은 제품별 확인이 필요합니다.','서버 인증서 SAN: `DNS:mqtt.p03.local`. 엣지가 접속 주소와 대조해 진짜 서버인지 검증합니다.');
+NODES.kafka.topics[2].list.push('iiot.uns.state (compacted)');
+Object.assign(SHORT,{uns:'UNS 브로커',pki:'PKI',c16:'C16 UNS 퍼블리셔',c13:'C13 레지스트리'});
+NODES.c07.table.codeCols=[1,2];
+NODES.c02.table.codeCols=[0];
+
+/* 신규 노드 */
+Object.assign(NODES,{
+  uns:{title:'UNS 브로커 (EMQX)',zone:'L4 사업부 IT망',box:[28,48,236,104],tY:24,rY:50,rS:19,
+    rows:['ISA-95 토픽 · JSON · retain','읽기 전용 (발행은 C16만)','Keycloak JWT · ACL'],
+    lead:'사업부 L4의 읽기 전용 MQTT 브로커입니다. C16만 발행하고, MES·대시보드·AI 에이전트는 구독만 합니다.',
+    facts:[['제품','EMQX (JWT `acl` 클레임은 v5.5.0 이상)'],['토픽','ISA-95 경로 + JSON 페이로드, 상태형은 retain'],['인증','Keycloak client credentials로 발급한 JWT'],['retained 규모 예','자산 2,000 × 메트릭 15 + `_meta` 2,000 ≈ 3.2만 건, 약 6.4MB (상한 10만 건)']],
+    d:['단일 작성자: C16만 publish·retain합니다.','최소 구독 단위는 사이트입니다. 전사 `#` 구독은 금지합니다.','MQTT는 구독 필터만 검사하므로, 보안 등급은 메트릭 단위 ACL이 아니라 토픽 루트로 분리합니다.','명령은 UNS로 받지 않습니다. 쓰기를 열면 서명 검증(G4)을 우회하는 경로가 생깁니다.','소비자 준수: 구독 시 retained로 초기값을 받고, `ts`·`stale`로 신선도를 판정합니다. `hhi/_uns/D01/status`가 OFFLINE이면 해당 사업부 UNS를 신뢰하지 않습니다.'],
+    tables:[
+      {title:'ACL 규칙 (사업부 D01 예시)',head:['주체','토픽','권한'],codeCols:[1],rows:[
+        ['C16 uns-pub-D01','hhi/ulsan-p03/#','publish, retain 허용'],
+        ['C16 uns-pub-D01','hhi/_uns/D01/status','publish (LWT)'],
+        ['MES','hhi/ulsan-p03/hull-assembly/#','subscribe'],
+        ['대시보드','hhi/ulsan-p03/#','subscribe'],
+        ['운영 모니터링','hhi/+/+/+/+/_meta, hhi/_uns/#','subscribe'],
+        ['모든 소비자','eq #, eq hhi/#','deny subscribe'],
+        ['C16 제외 전원','#','deny publish'],
+        ['그 외','전체','deny (기본 거부)']]},
+      {title:'보안 등급별 토픽 루트',head:['등급','루트','구독 승인'],codeCols:[1],rows:[
+        ['public','hhi/…','사이트 범위 내 승인된 소비자'],
+        ['internal','int/hhi/…','개별 승인'],
+        ['restricted','UNS 미발행','Kafka iiot.std에서 개별 승인']]},
+      {title:'retain 정책',head:['항목','정책'],rows:[
+        ['대상','상태형 메트릭 값, `_meta`, `_uns/…/status`'],
+        ['비대상','이벤트형(알람 발생, 작업 완료)은 retain=false'],
+        ['갱신 조건','ts가 더 최신일 때만, `isHistorical` 제외'],
+        ['무변화 재발행','10분 주기 (30,000건 ÷ 600초 = 50 msg/s)'],
+        ['만료','Message Expiry 30분 (`_meta`는 만료 없음)'],
+        ['신선도','장치 OFFLINE·stale 시 `q:"BAD"`, `stale:true`로 재발행'],
+        ['삭제','빈 payload retain + Kafka tombstone을 함께 처리'],
+        ['복구','C16 기동 시 `iiot.uns.state` 재생 → retained 재적재']]}]},
+  pki:{title:'사내 PKI (CA)',zone:'L4 사업부 IT망',box:[296,48,236,104],tY:24,rY:50,rS:19,
+    rows:['CN = edge_node_id','SAN URI = urn:iiot:{G}:{E}','C11 등록값 대조 후 서명'],
+    lead:'엣지 인증서에 CN과 SAN URI를 기입해 서명합니다. 이 값이 C03의 토픽 조립과 브로커 ACL의 공통 원천이 됩니다.',
+    facts:[['Subject','CN = WELD-EDGE-012'],['SAN','`URI:urn:iiot:HHI-D01-P03:WELD-EDGE-012`'],['유효기간','1년, 만료 30일 전 자동 갱신, 7일 전 경보'],['폐기 반영','CRL/OCSP 1시간 이내']],
+    d:['SAN(Subject Alternative Name)은 X.509 v3 확장 필드입니다. 식별자를 여러 개, 유형(DNS, IP, URI, email)을 정해 담습니다.','쉽게 말해 인증서 발급 시 "이 엣지는 HHI-D01-P03 그룹의 WELD-EDGE-012"라는 정보를 기입하는 것입니다.','설정 파일과 달리 PKI가 서명한 값이라 엣지에서 고칠 수 없습니다.','CSR의 값을 그대로 쓰지 않고 C11 등록값과 대조한 뒤 기입합니다. 대조하지 않으면 다른 그룹을 사칭할 수 있습니다.','브로커 서버 인증서에도 SAN `DNS:mqtt.p03.local`을 넣습니다. 엣지 SAN은 "나는 누구", 서버 SAN은 "이 주소의 진짜 서버"를 증명합니다.','엣지 ↔ PKI 발급·갱신 경로는 스펙 F 표에 아직 없습니다(보완 필요).'],
+    tables:[
+      {title:'CN과 SAN 비교',head:['구분','CN','SAN'],rows:[
+        ['위치','Subject(DN)의 한 항목','X.509 v3 확장 필드'],
+        ['값 개수','1개','여러 개'],
+        ['형식','자유 문자열','DNS, IP, URI, email 등 유형 지정'],
+        ['위상','레거시 (호스트 검증에 무시됨)','표준 식별자 위치 (RFC 5280)']]},
+      {title:'group_id 전달 방식 비교',head:['방식','장점','단점'],rows:[
+        ['인증서 SAN URI (권장)','원천이 하나, ACL에서 {G}까지 검사 가능','group_id 분할 시 재발급 필요'],
+        ['DN의 OU (`OU=HHI-D01-P03`)','브로커 지원 범위가 넓음','SAN보다 표현력이 낮음'],
+        ['`.env`의 `IIOT_GROUP_ID`','변경이 쉬움','등록값과 어긋날 위험, 어긋나면 ACL 거부']]}]},
+  c16:{title:'C16 UNS 퍼블리셔',zone:'L4 사업부 IT망',box:[28,188,236,116],
+    rows:['자산 ID → UNS 경로','uns_policy · 신선도 판정','Kafka 먼저, MQTT 다음'],
+    lead:'자산 키(asset_id + metric_id)를 사람이 읽는 ISA-95 경로로 바꾸고, 발행 정책과 신선도를 적용해 Kafka와 UNS 브로커에 씁니다.',
+    facts:[['입력','`iiot.std.{site}`, `iiot.device.state`'],['참조','C13 `asset_node`·`std_metric`(캐시), `uns_policy`'],['출력','`iiot.uns.state`(compacted), UNS 브로커 MQTT'],['LWT','`hhi/_uns/D01/status` = OFFLINE'],['개발·운영','플랫폼 개발·운영 조직']],
+    d:['경로 조립: assetId → 부모 체인 → slug 연결 + `uns_name`. 계층은 사업부 복제본을 메모리에 캐시하고 변경 이벤트로 갱신합니다.','과거 데이터: `isHistorical=true`이거나 ts가 마지막 발행보다 이전이면 retain을 갱신하지 않습니다. 72h 버퍼 재전송분이 현재값을 덮지 않게 합니다.','발행 억제: 변화량 1.0 A 미만이고 1초 이내면 생략합니다.','신선도: 장치 OFFLINE이면 해당 자산 전 메트릭을 `q:"BAD"`, `stale:true`로 재발행합니다.','경로 변경: 자산 이동 시 구 경로에 빈 retain을 발행해 지운 뒤 신 경로로 발행합니다.','미매핑: 계층·정책이 없으면 발행을 보류하고 `uns_unmapped_total` 지표와 알람을 올립니다.','출력 예: `{"v":245.0,"unit":"A","q":"GOOD","ts":1795400006080,"assetId":"AST-000731","stale":false}`'],
+    ps:[{to:'UNS 브로커',pub:['hhi/{site}/{area}/{line}/{asset}/{metric}','hhi/…/{asset}/_meta','hhi/_uns/D01/status (LWT)'],sub:[]},{to:'Kafka',pub:['iiot.uns.state'],sub:['iiot.std.{site}','iiot.device.state']}],
+    tables:[{title:'발행 정책 uns_policy (예시)',head:['metric_id','deadband','최소 간격','retain','등급'],codeCols:[0],rows:[
+      ['WELD_CURRENT','1.0 A','1,000ms','Y','internal'],['RUN_STATE','—','0','Y','public']]}]},
+  c13:{title:'C13 자산·태그 레지스트리',zone:'L4 사업부 IT망',box:[296,188,236,116],
+    rows:['metric_binding (유효기간)','asset_node (5단 계층)','std_metric (메트릭 사전)'],
+    lead:'장비 키를 자산 키로, 자산 키를 UNS 경로로 바꾸는 매핑의 원본입니다. 원본은 그룹(데이터표준 담당 조직), 사업부는 읽기 전용 복제입니다.',
+    facts:[['기술','Spring Boot 3, PostgreSQL'],['배치','그룹 원본 + 사업부 복제, 2+ 인스턴스'],['자산 ID 예','`AST-000731` (위치·조직 코드 미포함, 불변)']],
+    d:['`metric_binding`: (edge_node_id, device_id, source_metric, valid_from) → (asset_id, metric_id). N:1 관계, 유효기간이 있어 과거 데이터는 해당 시점 바인딩으로 매핑합니다.','`asset_node`: 깊이 5단 고정(enterprise/site/area/line/asset). slug는 영소문자·숫자·하이픈만, 변경 금지. 한글 표시명은 별도 컬럼, 사업부는 경로가 아닌 속성 컬럼입니다.','`std_metric`: metric_id → uns_name·type·unit·kind(state/event)','소유: `asset_node`·`std_metric`은 데이터표준 담당 조직, `uns_policy`는 데이터표준 담당 조직(발행 여부·주기)과 정보보안 조직(등급)','자산 ID에 사이트 코드를 넣으면(예: `A-HHI-P03-RB0007`) 자산 이동·사업부 재편 때 불변 원칙과 충돌합니다. 그래서 `AST-000731` 형식으로 통일했습니다.'],
+    tables:[
+      {title:'metric_binding (예시)',head:['장비 키 (edge / device / 태그)','자산 키','유효기간'],codeCols:[0,1],rows:[
+        ['WELD-EDGE-012 / PLC-03 / weld/current','AST-000731 / WELD_CURRENT','2026-03-01 ~'],
+        ['WELD-EDGE-007 / PLC-03 / weld/current','AST-000731 / WELD_CURRENT','~ 2026-02-28 (엣지 교체 전)']]},
+      {title:'asset_node (예시)',head:['node_id','parent','level','slug'],codeCols:[0,3],rows:[
+        ['E-HHI','—','enterprise','hhi'],['S-P03','E-HHI','site','ulsan-p03'],['AR-HULL','S-P03','area','hull-assembly'],['LN-WELD2','AR-HULL','line','weld-line-2'],['AST-000731','LN-WELD2','asset','robot-07']]},
+      {title:'std_metric (예시)',head:['metric_id','uns_name','type','unit','kind'],codeCols:[0,1],rows:[
+        ['WELD_CURRENT','current','float','A','state'],['WELD_VOLTAGE','voltage','float','V','state'],['RUN_STATE','run-state','enum','—','state']]}]}
+});
+
+/* 신규 연결 */
+Object.assign(EDGES,{
+  cu:{from:'c16',to:'uns',title:'C16 → UNS 브로커',zone:'L4 내부',pts:[[146,186],[146,154]],
+    lead:'C16이 UNS 브로커로 연 MQTT 연결입니다. UNS 토픽은 이 연결로만 발행됩니다.',
+    facts:[['여는 쪽','C16 UNS 퍼블리셔'],['받는 쪽','UNS 브로커 (EMQX)'],['QoS·retain','QoS 1, 상태형 retain=true'],['LWT','`hhi/_uns/D01/status` = OFFLINE']],
+    d:['C16의 publish 범위는 자기 사업부 사이트로 한정합니다. 다른 사업부 경로를 덮어쓰지 못하게 하기 위해서입니다.']},
+  ck:{from:'c16',to:'kafka',title:'C16 → Kafka',zone:'L4 내부',pts:[[100,306],[100,338]],
+    lead:'C16이 Kafka 클라이언트로 연 연결입니다.',
+    facts:[['읽기','`iiot.std.{site}`, `iiot.device.state`'],['쓰기','`iiot.uns.state` (compacted, key = UNS 경로)']],
+    d:['기록 순서: Kafka에 먼저 쓰고 MQTT에 발행합니다. compacted 토픽이 원본, 브로커 retained는 사본입니다.']},
+  c13e:{from:'c16',to:'c13',title:'C16 → C13 (계층·사전 조회)',zone:'L4 내부',pts:[[266,246],[294,246]],
+    lead:'C16이 자산 계층과 메트릭 사전을 읽는 연결입니다.',
+    facts:[['조회 대상','`asset_node`, `std_metric`, `uns_policy`'],['방식','사업부 복제본 캐시 + 변경 이벤트 갱신']],
+    d:['자산 키 → UNS 경로는 1:1, 현재 시점 기준입니다.']},
+  h13:{from:'hub',to:'c13',title:'허브(C09·C10) → C13',zone:'L4 내부',pts:[[414,338],[414,306]],
+    lead:'허브가 C13을 조회하는 연결입니다. 장비 키와 자산 키 사이의 변환이 모두 여기서 일어납니다.',
+    facts:[['C09','장비 키 → 자산 키 (상향 데이터)'],['C10','자산 키 → 장비 키 역조회 (명령)']],
+    d:['조회 키에 ts를 넣어 그 시점에 유효한 바인딩을 씁니다.']},
+  pk:{from:'pki',to:'hub',title:'PKI → C11 (등록값 대조)',zone:'L4 내부',pts:[[534,100],[543,100],[543,400],[534,400]],
+    lead:'PKI가 인증서에 서명하기 전에 C11 등록값을 조회하는 연결입니다.',
+    facts:[['여는 쪽','사내 PKI'],['받는 쪽','C11 레지스트리 (허브)'],['대조 항목','CN = edge_node_id, SAN의 group_id']],
+    d:['등록되지 않았거나 다른 그룹의 값이면 서명하지 않습니다.']}
+});
+Object.assign(PAIR,{'hub|pki':'pk','hub|kafka':'hk','c13|hub':'h13','c16|kafka':'ck','c13|c16':'c13e','c16|uns':'cu'});
+
+/* 식별자·토픽 흐름 단계 */
+const ID_PHASES=[
+  {id:'i1',no:'①',title:'식별자 등록 · 인증서 발급 (온보딩)',lead:'모든 식별자의 원본은 C11 등록값입니다. 엣지 ID는 PKI가 인증서에 기입해 위변조를 막습니다.',
+    d:['C11: site(group_id, broker_endpoint), edge_node, device 등록','PKI: CSR의 SAN을 C11과 대조한 뒤 `urn:iiot:{G}:{E}`로 기입·서명','`.env`에는 사이트 공통 값(레지스트리, 브로커 주소)만 넣고, 엣지 ID는 넣지 않습니다.','group_id를 나누면 인증서를 재발급해야 합니다. 1년 주기 자동 갱신과 묶으면 부담이 작습니다.']},
+  {id:'i2',no:'②',title:'엣지 토픽 조립 · 접속 (런타임)',lead:'토픽 규칙은 계약 라이브러리, 값은 인증서와 로컬 토픽, 조립은 C03가 합니다.',
+    d:['{G}·{E}: 인증서 SAN','{D}: 로컬 토픽 `local/v1/raw/{deviceId}`','message_type: C03 상태 머신(BIRTH, DATA, DEATH)','토픽·인증서·ACL이 한 원천에서 나오므로 서로 어긋나지 않습니다.']},
+  {id:'i3',no:'③',title:'자산 ID 주입 (C09 + C13)',lead:'장비 키가 자산 키로 바뀌는 곳은 허브의 C09뿐입니다. 엣지는 자산 ID를 모릅니다.',
+    d:['`metric_binding`: 장비 키 → 자산 키, N:1, 유효기간','엣지 교체·태그명 변경은 바인딩만 바꾸고 자산 ID는 그대로입니다.','Kafka 토픽명은 운반 단위(사이트별 분할)이고, 데이터의 의미는 메시지 key가 식별합니다.']},
+  {id:'i4',no:'④',title:'UNS 경로 주입 (C16)',lead:'자산 키를 ISA-95 경로로 바꿔 읽기 전용 UNS로 내보냅니다.',
+    d:['경로: `{기업}/{사이트}/{구역}/{라인}/{자산}/{메트릭}`, 계층 5단 고정 + 메트릭','물리(ISA-95)·자산 기준으로 잡아 사업부 재편이나 엣지 교체에도 경로가 유지됩니다.','등급별 루트 분리: public `hhi/…`, internal `int/hhi/…`, restricted는 UNS 미발행','retain: 상태형만, 무변화 10분 재발행, Message Expiry 30분']},
+  {id:'i5',no:'⑤',title:'명령 역방향 (자산 키 → 장비 키)',lead:'명령은 UNS를 거치지 않습니다. C10이 C13을 역조회해 장비 토픽으로 내려보냅니다.',
+    d:['UNS 토픽 쓰기를 열면 서명 검증(G4)을 우회하는 경로가 생깁니다.','자산 ID가 불변이라 `write_policy`와 시계열 이력이 엣지 교체 후에도 유지됩니다.']}
+];
+const ID_ITEMS=[
+  {ph:'i1',k:'n',on:'hub',lbl:'C11 등록: site·edge·device',d:['site: group_id `HHI-D01-P03`, broker_endpoint `mqtts://mqtt.p03.local:8883`','edge_node: `WELD-EDGE-012`','device: `(WELD-EDGE-012, PLC-03)`','이후 모든 식별자가 이 등록값에서 나옵니다.']},
+  {ph:'i1',k:'n',on:'c03',lbl:'TPM 키 생성 · CSR 작성',d:['개인키는 TPM 안에서 만들고 반출하지 않습니다.','CSR에 CN과 SAN URI를 요청값으로 넣습니다.']},
+  {ph:'i1',k:'n',on:'pki',lbl:'CSR 접수 (온보딩)',d:['엣지 ↔ PKI 발급·갱신 경로는 스펙에 아직 정의돼 있지 않습니다(F 표 보완 필요).','기준: 유효기간 1년, 만료 30일 전 자동 갱신, 7일 전 경보']},
+  {ph:'i1',k:'m',from:'pki',to:'hub',lbl:'등록값 조회',d:['CSR의 CN·SAN을 C11 등록값과 대조합니다.','엣지가 요청한 값을 그대로 믿으면 다른 그룹을 사칭할 수 있습니다.']},
+  {ph:'i1',k:'m',from:'hub',to:'pki',lbl:'G·E 등록값',d:['group_id `HHI-D01-P03`, edge_node_id `WELD-EDGE-012`']},
+  {ph:'i1',k:'n',on:'pki',lbl:'SAN URI 기입 · 서명',ex:'URI:urn:iiot:HHI-D01-P03:WELD-EDGE-012',d:['Subject: CN = WELD-EDGE-012','X509v3 Subject Alternative Name: `URI:urn:iiot:HHI-D01-P03:WELD-EDGE-012`','PKI가 서명한 값이라 엣지에서 고칠 수 없습니다.']},
+  {ph:'i1',k:'n',on:'c03',lbl:'인증서 설치 · .env 생성',d:['`.env`: `IIOT_REGISTRY=harbor.p03.local`, `IIOT_BROKER_URL=mqtts://mqtt.p03.local:8883`','브로커 주소는 C11 `site.broker_endpoint` 값이고, IP가 아닌 사이트 내부 DNS 이름을 씁니다.','엣지 ID(group_id, edge_node_id)는 `.env`가 아니라 인증서에서 얻습니다. 배포 번들은 모든 사이트에서 동일합니다.']},
+
+  {ph:'i2',k:'n',on:'c03',lbl:'SAN 파싱 → {G}, {E}',d:['기동 시 자기 인증서의 SAN URI를 파싱합니다.','{G} = `HHI-D01-P03`, {E} = `WELD-EDGE-012`']},
+  {ph:'i2',k:'n',on:'c03',lbl:'{D} 수신 · 토픽 조립',d:['{D}는 로컬 토픽 `local/v1/raw/{deviceId}`에서 받습니다. `local/v1/birth`로 알게 된 장치만 발행합니다.','`device_id` 문자 규칙 제안: `^[A-Z0-9-]{1,32}$` (`/`, `+`, `#` 금지)','형식 위반 값은 버리고 `_sys/collect_err_cnt`에 계상합니다.']},
+  {ph:'i2',k:'m',from:'c03',to:'c06',lbl:'CONNECT mTLS',d:['서버 인증서 SAN `DNS:mqtt.p03.local`이 접속 주소와 일치해야 검증을 통과합니다.']},
+  {ph:'i2',k:'n',on:'c06',lbl:'ACL: 인증서로 {G}·{E} 판단',d:['엣지는 자기 {E} 토픽만 발행·구독할 수 있습니다.','SAN을 ACL 변수로 못 쓰는 제품이면 DN의 OU(`OU=HHI-D01-P03`)를 대안으로 씁니다.']},
+  {ph:'i2',k:'m',from:'c03',to:'c06',lbl:'DDATA weld/current (alias 7)',topic:['spBv1.0/HHI-D01-P03/DDATA/WELD-EDGE-012/PLC-03'],qos:'QoS 0, retain false',d:['메트릭 `weld/current`(alias 7), 값 245.0, 단위 A, GOOD','장비 키 = group_id / edge_node_id / device_id / 로컬 태그']},
+  {ph:'i2',k:'m',from:'c06',to:'c07',lbl:'DDATA 전달'},
+  {ph:'i2',k:'m',from:'c07',to:'kafka',lbl:'iiot.raw.HHI-D01-P03',topic:['iiot.raw.HHI-D01-P03'],d:['key: `WELD-EDGE-012/PLC-03`','값은 Sparkplug 바이트 원본 + Kafka 헤더입니다.']},
+
+  {ph:'i3',k:'m',from:'kafka',to:'hub',lbl:'raw 레코드 (poll)',d:['C09가 컨슈머로 가져갑니다.']},
+  {ph:'i3',k:'m',from:'hub',to:'c13',lbl:'metric_binding 조회',d:['조회 키: (WELD-EDGE-012, PLC-03, weld/current, ts)','유효기간 안의 바인딩을 씁니다. 과거 데이터(is_historical)도 해당 시점 바인딩으로 매핑합니다.']},
+  {ph:'i3',k:'m',from:'c13',to:'hub',lbl:'AST-000731 / WELD_CURRENT',d:['자산 키 = asset_id + metric_id, 불변','자산 ID에는 위치·조직 코드를 넣지 않습니다.']},
+  {ph:'i3',k:'n',on:'hub',lbl:'단위 변환 · StdRecord 생성',d:['`StdRecord`: asset_id, metric_id, ts_ms, value, quality, unit, is_historical, site, edge_node_id, device_id, source_metric, contract_ver','미등록 자산·메트릭은 `iiot.dlq.{site}`로 보냅니다.']},
+  {ph:'i3',k:'m',from:'hub',to:'kafka',lbl:'iiot.std.HHI-D01-P03',topic:['iiot.std.HHI-D01-P03'],d:['key: `AST-000731` (+ WELD_CURRENT)','시계열 DB, 명령 API, C16이 이 키를 씁니다.']},
+
+  {ph:'i4',k:'m',from:'kafka',to:'c16',lbl:'iiot.std 레코드 (poll)',d:['C16이 컨슈머로 가져갑니다. 장치 상태 `iiot.device.state`도 함께 구독합니다.']},
+  {ph:'i4',k:'m',from:'c16',to:'c13',lbl:'계층·사전 조회 (캐시)',d:['사업부 복제본을 메모리에 캐시하고 변경 이벤트로 갱신합니다.']},
+  {ph:'i4',k:'m',from:'c13',to:'c16',lbl:'경로 + uns_name',d:['asset_node 부모 체인: hhi / ulsan-p03 / hull-assembly / weld-line-2 / robot-07','std_metric: WELD_CURRENT → `current`']},
+  {ph:'i4',k:'n',on:'c16',lbl:'uns_policy · 신선도 판정',d:['deadband 1.0 A, 최소 간격 1,000ms보다 작은 변화는 발행 생략','`isHistorical=true`이거나 ts가 마지막 발행보다 이전이면 retain 갱신 안 함','장치 OFFLINE이면 `q:"BAD"`, `stale:true`로 재발행','계층·정책이 없으면 발행 보류 + `uns_unmapped_total` 경보']},
+  {ph:'i4',k:'m',from:'c16',to:'kafka',lbl:'iiot.uns.state',topic:['iiot.uns.state (compacted)'],d:['key: `hhi/ulsan-p03/hull-assembly/weld-line-2/robot-07/current`','Kafka에 먼저 씁니다. compacted 토픽이 원본입니다.']},
+  {ph:'i4',k:'m',from:'c16',to:'uns',lbl:'PUB …/robot-07/current',topic:['hhi/ulsan-p03/hull-assembly/weld-line-2/robot-07/current'],qos:'QoS 1, retain true',d:['페이로드: `{"v":245.0,"unit":"A","q":"GOOD","ts":1795400006080,"assetId":"AST-000731","stale":false}`','메타 토픽 `…/robot-07/_meta`(retain)에 표시명, 사업부, 메트릭 목록을 둡니다.']},
+  {ph:'i4',k:'n',on:'uns',lbl:'소비자: retained 초기값 수신',d:['MES·대시보드·AI 에이전트는 subscribe만 합니다.','`ts`와 `stale`로 신선도를 판정하고, `hhi/_uns/D01/status`가 OFFLINE이면 신뢰하지 않습니다.']},
+
+  {ph:'i5',k:'n',on:'hub',lbl:'C10: AST-000731 / WELD_CURRENT',d:['요청자는 표준 자산·메트릭 ID로 C10 Command API를 호출합니다.']},
+  {ph:'i5',k:'m',from:'hub',to:'c13',lbl:'바인딩 역조회'},
+  {ph:'i5',k:'m',from:'c13',to:'hub',lbl:'WELD-EDGE-012 / PLC-03 / weld/current'},
+  {ph:'i5',k:'m',from:'hub',to:'kafka',lbl:'iiot.cmd.request.HHI-D01-P03',topic:['iiot.cmd.request.HHI-D01-P03'],d:['key = deviceId','G1–G3 통과 후 Ed25519 JWS 서명']},
+  {ph:'i5',k:'m',from:'c07',to:'kafka',lbl:'poll'},
+  {ph:'i5',k:'m',from:'kafka',to:'c07',lbl:'cmd.request 레코드'},
+  {ph:'i5',k:'m',from:'c07',to:'c06',lbl:'PUB …/WELD-EDGE-012/cmd/req',topic:['iiot/v1/HHI-D01-P03/WELD-EDGE-012/cmd/req'],qos:'QoS 1, retain false',d:['C07은 공통 계약 라이브러리로 하향 토픽을 조립합니다(C03와 같은 규칙).']},
+  {ph:'i5',k:'m',from:'c06',to:'c03',lbl:'cmd/req 전달',d:['이후 C03 → 로컬 버스 → C04(G4 검증) 과정은 운영 흐름 ⑤와 같습니다.']}
+];
+
+PHASES.forEach(p=>{if(!p.sq)p.sq='ops';});
+ITEMS.forEach(it=>{if(!it.sq)it.sq='ops';});
+ID_PHASES.forEach(p=>{p.sq='ids';PHASES.push(p);PH[p.id]=p;});
+ID_ITEMS.forEach(it=>{it.sq='ids';ITEMS.push(it);});
+ITEMS.forEach(it=>{if(it.k==='m')it.conn=connOf(it.from,it.to);});
+
+/* ---------- 시퀀스 구성 ---------- */
+const SEQS={
+  ops:{title:'운영 흐름',w:744,
+    LL:[{id:'c01',x:70,code:'C01',name:'수집'},{id:'c04',x:146,code:'C04',name:'명령'},{id:'c05',x:222,code:'C05',name:'헬스·섀도'},{id:'c02',x:306,code:'C02',name:'로컬 버스'},{id:'c03',x:402,code:'C03',name:'업링크'},{id:'c06',x:510,code:'C06',name:'브로커'},{id:'c07',x:610,code:'C07',name:'브리지'},{id:'kafka',x:696,code:'Kafka',name:'사업부'}],
+    zones:[[36,436,'L2 엣지 호스트'],[476,644,'L3.5 DMZ'],[662,730,'L4 IT']]},
+  ids:{title:'식별자·토픽 흐름',w:776,
+    LL:[{id:'pki',x:64,code:'PKI',name:'사내 CA'},{id:'c03',x:148,code:'C03',name:'업링크'},{id:'c06',x:232,code:'C06',name:'브로커'},{id:'c07',x:316,code:'C07',name:'브리지'},{id:'kafka',x:400,code:'Kafka',name:'사업부'},{id:'hub',x:484,code:'허브',name:'C09–C11'},{id:'c13',x:568,code:'C13',name:'자산·태그'},{id:'c16',x:652,code:'C16',name:'UNS 발행'},{id:'uns',x:736,code:'UNS',name:'EMQX'}],
+    zones:[[30,98,'L4'],[114,182,'L2 엣지'],[198,350,'L3.5 DMZ'],[366,770,'L4 사업부 IT망']]}
+};
+const SEQ_LIST={ops:[],ids:[]};
+ITEMS.forEach((it,i)=>SEQ_LIST[it.sq].push(i));
+const posOf=i=>SEQ_LIST[ITEMS[i].sq].indexOf(i)+1;
+let activeSq='ops';
+
+/* ---------- 유틸 ---------- */
+function S(tag,attrs,parent){const e=document.createElementNS(NS,tag);if(attrs)for(const k in attrs){if(attrs[k]!==undefined&&attrs[k]!==null)e.setAttribute(k,attrs[k]);}if(parent)parent.appendChild(e);return e;}
+function T(parent,x,y,text,cls,extra){const t=S('text',Object.assign({x:x,y:y,class:cls},extra||{}),parent);t.textContent=text;return t;}
+const MID={'text-anchor':'middle','dominant-baseline':'central'};
+function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+function fmt(s){return esc(s).replace(/`([^`]+)`/g,'<code>$1</code>');}
+function batchim(w){const c=w.trim().slice(-1).charCodeAt(0);return c>=0xAC00&&c<=0xD7A3&&(c-0xAC00)%28!==0;}
+function ig(w){return w+(batchim(w)?'이':'가');}
+function estW(s,px){let w=0;for(const ch of s){const c=ch.charCodeAt(0);w+=c>=0x1100?px*0.98:(ch===' '?px*0.3:px*0.6);}return w;}
+function measure(t,px){try{const l=t.getComputedTextLength();if(l>0)return l;}catch(e){}return estW(t.textContent,px);}
+const mqMobile=window.matchMedia('(max-width: 999px)');
+const mqReduce=window.matchMedia('(prefers-reduced-motion: reduce)');
+const smooth=()=>mqReduce.matches?'auto':'smooth';
+function keyAct(el,fn){el.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();e.stopPropagation();fn();}});}
+const ptsStr=p=>p.map(q=>q.join(',')).join(' ');
+function shrink(p,sh){const q=p.map(a=>a.slice());const f=(a,b)=>{const dx=b[0]-a[0],dy=b[1]-a[1],l=Math.hypot(dx,dy)||1,s=Math.min(sh,l/4);a[0]+=dx/l*s;a[1]+=dy/l*s;};f(q[0],q[1]);f(q[q.length-1],q[q.length-2]);return q;}
+function pointAt(p,t){let total=0;const seg=[];for(let i=1;i<p.length;i++){const l=Math.hypot(p[i][0]-p[i-1][0],p[i][1]-p[i-1][1]);seg.push(l);total+=l;}let d=total*t;for(let i=1;i<p.length;i++){if(d<=seg[i-1]){const r=seg[i-1]?d/seg[i-1]:0;return [p[i-1][0]+(p[i][0]-p[i-1][0])*r,p[i-1][1]+(p[i][1]-p[i-1][1])*r];}d-=seg[i-1];}return p[p.length-1];}
+
+/* ---------- 구성도 ---------- */
+const blockSvg=document.getElementById('block');
+const bNodes={},bEdges={};let flowLayer;
+const ZONES=[{x:12,y:12,w:536,h:460,t:'L4 사업부 IT망'},{x:12,y:496,w:536,h:204,t:'L3.5 산업용 DMZ'},{x:12,y:724,w:536,h:408,t:'L2 설비망 · 엣지 호스트'}];
+function buildBlock(){
+  const svg=blockSvg;
+  const defs=S('defs',null,svg);
+  [['bInk','mk-ink'],['bSel','mk-sel']].forEach(([id,cls])=>{
+    const m=S('marker',{id:id,viewBox:'0 0 10 10',refX:'9',refY:'5',markerWidth:'11',markerHeight:'11',markerUnits:'userSpaceOnUse',orient:'auto-start-reverse'},defs);
+    S('path',{d:'M2 1.5L9 5L2 8.5',fill:'none',class:cls,'stroke-width':'1.6','stroke-linecap':'round','stroke-linejoin':'round'},m);
+  });
+  ZONES.forEach(z=>{S('rect',{x:z.x,y:z.y,width:z.w,height:z.h,rx:12,class:'zone'},svg);T(svg,z.x+14,z.y+20,z.t,'zone-label',{'dominant-baseline':'central'});});
+  Object.keys(NODES).forEach(id=>{
+    const n=NODES[id];const [x,y,w,h]=n.box;
+    const g=S('g',{class:'node','data-id':id,tabindex:'0',role:'button','aria-label':n.title},svg);
+    S('rect',{x:x,y:y,width:w,height:h,rx:8,class:'node-box'},g);
+    const ty=n.rows.length?y+(n.tY||24):y+h/2;
+    T(g,x+w/2,ty,n.title,'node-title',MID);
+    n.rows.forEach((r,i)=>T(g,x+w/2,y+(n.rY||52)+i*(n.rS||20),r,'node-row',MID));
+    g.addEventListener('click',e=>{e.stopPropagation();toggle({t:'node',id:id},'block');});
+    keyAct(g,()=>toggle({t:'node',id:id},'block'));
+    bNodes[id]=g;
+  });
+  Object.keys(EDGES).forEach(id=>{
+    const e=EDGES[id];
+    const g=S('g',{class:'edge','data-id':id,tabindex:'0',role:'button','aria-label':e.title},svg);
+    const line=S('polyline',{points:ptsStr(e.pts),class:'edge-line','marker-end':'url(#bInk)'},g);
+    S('polyline',{points:ptsStr(shrink(e.pts,6)),class:'edge-hit'},g);
+    if(e.label)T(g,e.label.x,e.label.y,e.label.t,'edge-label',{'dominant-baseline':'central'});
+    g.addEventListener('click',ev=>{ev.stopPropagation();toggle({t:'edge',id:id},'block');});
+    keyAct(g,()=>toggle({t:'edge',id:id},'block'));
+    bEdges[id]={g:g,line:line};
+  });
+  flowLayer=S('g',{'pointer-events':'none'},svg);
+  svg.addEventListener('click',e=>{if(e.target===svg)clearSel();});
+}
+
+/* ---------- 시퀀스 ---------- */
+const seqSvg=document.getElementById('seq');
+let seqMsgEls={},seqLL={},seqLLline={},seqPhaseEls={};
+function buildSeq(){
+  const cfg=SEQS[activeSq],W=cfg.w,LX=Object.fromEntries(cfg.LL.map(l=>[l.id,l.x]));
+  const svg=seqSvg;svg.textContent='';seqMsgEls={};seqLL={};seqLLline={};seqPhaseEls={};
+  svg.setAttribute('aria-label',cfg.title+' 시퀀스');
+  const defs=S('defs',null,svg);
+  [['sInk','mk-ink'],['sSel','mk-sel']].forEach(([id,cls])=>{
+    const m=S('marker',{id:id,viewBox:'0 0 10 10',refX:'9',refY:'5',markerWidth:'9',markerHeight:'9',markerUnits:'userSpaceOnUse',orient:'auto-start-reverse'},defs);
+    S('path',{d:'M2 1.5L9 5L2 8.5',fill:'none',class:cls,'stroke-width':'1.6','stroke-linecap':'round','stroke-linejoin':'round'},m);
+  });
+  cfg.zones.forEach(([a,b,t])=>{S('line',{x1:a,y1:23,x2:b,y2:23,class:'zone-bracket'},svg);T(svg,(a+b)/2,11,t,'zone-tag',MID);});
+  let y=84,cur=null;const layout=[];
+  SEQ_LIST[activeSq].forEach(i=>{const it=ITEMS[i];if(it.ph!==cur){cur=it.ph;layout.push({band:cur,y:y+6});y+=38;}layout.push({i:i,y:y});y+=30;});
+  const H=y+14;
+  svg.setAttribute('viewBox','0 0 '+W+' '+H);
+  cfg.LL.forEach(l=>{seqLLline[l.id]=S('line',{x1:l.x,y1:72,x2:l.x,y2:H-8,class:'ll-line'},svg);});
+  cfg.LL.forEach(l=>{
+    const g=S('g',{class:'ll',tabindex:'0',role:'button','aria-label':NODES[l.id].title},svg);
+    S('rect',{x:l.x-34,y:30,width:68,height:42,rx:6,class:'ll-box'},g);
+    T(g,l.x,45,l.code,'ll-code',MID);T(g,l.x,62,l.name,'ll-name',MID);
+    g.addEventListener('click',e=>{e.stopPropagation();toggle({t:'node',id:l.id},'seq');});
+    keyAct(g,()=>toggle({t:'node',id:l.id},'seq'));
+    seqLL[l.id]=g;
+  });
+  layout.forEach(r=>{
+    if(r.band){
+      const ph=PH[r.band];
+      const g=S('g',{class:'phase',tabindex:'0',role:'button','aria-label':ph.no+' '+ph.title},svg);
+      S('rect',{x:4,y:r.y,width:W-8,height:24,rx:5,class:'phase-box'},g);
+      T(g,14,r.y+12,ph.no+' '+ph.title,'phase-label',{'dominant-baseline':'central'});
+      g.addEventListener('click',e=>{e.stopPropagation();toggle({t:'phase',id:r.band},'seq');});
+      keyAct(g,()=>toggle({t:'phase',id:r.band},'seq'));
+      seqPhaseEls[r.band]=g;return;
+    }
+    const it=ITEMS[r.i];const ay=r.y+19;const pos=posOf(r.i);
+    const g=S('g',{class:'msg'+(it.k==='n'?' note':''),tabindex:'0',role:'button','aria-label':pos+'번 '+it.lbl},svg);
+    S('rect',{x:0,y:r.y+1,width:W,height:28,class:'row-bg'},g);
+    T(g,24,it.k==='m'?ay-5:ay,String(pos),'msg-num',{'text-anchor':'end','dominant-baseline':'central'});
+    if(it.k==='m'){
+      const x1=LX[it.from],x2=LX[it.to],dir=Math.sign(x2-x1);
+      S('line',{x1:x1,y1:ay,x2:x2-dir*2,y2:ay,class:'msg-line','marker-end':'url(#sInk)'},g);
+      const lab=T(g,(x1+x2)/2,ay-9,it.lbl,'msg-label',MID);
+      const w=measure(lab,13);let cx=(x1+x2)/2;cx=Math.max(32+w/2,Math.min(W-6-w/2,cx));lab.setAttribute('x',cx);
+    }else{
+      const t=T(g,0,ay,it.lbl,'note-label',MID);
+      const w=measure(t,12.5)+20;let x=LX[it.on]-w/2;x=Math.max(32,Math.min(W-6-w,x));
+      const rect=S('rect',{x:x,y:ay-11,width:w,height:22,rx:5,class:'note-box'});g.insertBefore(rect,t);t.setAttribute('x',x+w/2);
+    }
+    g.addEventListener('click',e=>{e.stopPropagation();toggle({t:'msg',id:r.i},'seq');});
+    keyAct(g,()=>toggle({t:'msg',id:r.i},'seq'));
+    seqMsgEls[r.i]=g;
+  });
+  svg.onclick=e=>{if(e.target===svg)clearSel();};
+}
+const phaseNav=document.getElementById('phaseNav');
+function renderPhaseNav(){
+  phaseNav.textContent='';
+  PHASES.filter(p=>p.sq===activeSq).forEach(p=>{const b=document.createElement('button');b.type='button';b.textContent=p.no;b.dataset.ph=p.id;b.title=p.no+' '+p.title;b.setAttribute('aria-label',p.no+' '+p.title);b.addEventListener('click',()=>toggle({t:'phase',id:p.id},'nav'));phaseNav.appendChild(b);});
+}
+function switchSeq(sq){
+  if(sq===activeSq)return;
+  activeSq=sq;
+  document.querySelectorAll('#seqTabs button').forEach(b=>{const on=b.dataset.sq===sq;b.classList.toggle('on',on);b.setAttribute('aria-selected',String(on));});
+  buildSeq();renderPhaseNav();
+  document.getElementById('seqBody').scrollTop=0;
+}
+document.querySelectorAll('#seqTabs button').forEach(b=>b.addEventListener('click',()=>{switchSeq(b.dataset.sq);apply();}));
+
+/* ---------- 선택과 강조 ---------- */
+let sel=null;
+function same(a,b){return a&&b&&a.t===b.t&&a.id===b.id;}
+function computeSets(){
+  const H={nodes:new Set(),rel:new Set(),edges:new Set(),msgs:new Set(),ll:new Set(),phase:null};
+  if(!sel)return H;
+  const addItem=(it,i)=>{H.msgs.add(i);if(it.k==='m'){H.nodes.add(it.from);H.nodes.add(it.to);H.ll.add(it.from);H.ll.add(it.to);}else{H.nodes.add(it.on);H.ll.add(it.on);if(it.rel)H.nodes.add(it.rel);}if(it.conn)H.edges.add(it.conn);};
+  if(sel.t==='node'){
+    const id=sel.id;H.nodes.add(id);H.ll.add(id);
+    Object.keys(EDGES).forEach(k=>{const e=EDGES[k];if(e.from===id||e.to===id){H.edges.add(k);H.rel.add(e.from===id?e.to:e.from);}});
+    ITEMS.forEach((it,i)=>{if(it.from===id||it.to===id||it.on===id||it.rel===id)H.msgs.add(i);});
+  }else if(sel.t==='edge'){
+    const e=EDGES[sel.id];H.edges.add(sel.id);H.nodes.add(e.from);H.nodes.add(e.to);H.ll.add(e.from);H.ll.add(e.to);
+    ITEMS.forEach((it,i)=>{if(it.conn===sel.id)H.msgs.add(i);});
+  }else if(sel.t==='msg'){
+    addItem(ITEMS[sel.id],sel.id);
+  }else if(sel.t==='phase'){
+    H.phase=sel.id;ITEMS.forEach((it,i)=>{if(it.ph===sel.id)addItem(it,i);});
+  }
+  return H;
+}
+function apply(){
+  const H=computeSets();
+  document.body.classList.toggle('has-sel',!!sel);
+  Object.keys(bNodes).forEach(id=>{bNodes[id].classList.toggle('hl',H.nodes.has(id));bNodes[id].classList.toggle('rel',H.rel.has(id));});
+  Object.keys(bEdges).forEach(id=>{const on=H.edges.has(id);bEdges[id].g.classList.toggle('hl',on);bEdges[id].line.setAttribute('marker-end',on?'url(#bSel)':'url(#bInk)');});
+  Object.keys(seqMsgEls).forEach(k=>{const i=Number(k),g=seqMsgEls[k];const on=H.msgs.has(i);g.classList.toggle('hl',on);g.classList.toggle('cur',!!sel&&sel.t==='msg'&&sel.id===i);const ln=g.querySelector('.msg-line');if(ln)ln.setAttribute('marker-end',on?'url(#sSel)':'url(#sInk)');});
+  Object.keys(seqLL).forEach(id=>{seqLL[id].classList.toggle('hl',H.ll.has(id));seqLLline[id].classList.toggle('hl',H.ll.has(id));});
+  const curPh=sel&&sel.t==='msg'?ITEMS[sel.id].ph:null;
+  Object.keys(seqPhaseEls).forEach(id=>seqPhaseEls[id].classList.toggle('hl',H.phase===id||curPh===id));
+  phaseNav.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.ph===H.phase||b.dataset.ph===curPh));
+  drawFlow();
+  const inSeq=sel&&sel.t==='msg'&&ITEMS[sel.id].sq===activeSq;
+  document.getElementById('counter').textContent=(inSeq?posOf(sel.id):'–')+' / '+SEQ_LIST[activeSq].length;
+}
+function drawFlow(){
+  flowLayer.textContent='';
+  if(!sel||sel.t!=='msg')return;
+  const it=ITEMS[sel.id];if(!it.conn)return;
+  const e=EDGES[it.conn];
+  const dir=it.k==='m'?(it.from===e.from?'fwd':'rev'):(it.flow||'fwd');
+  (dir==='both'?['fwd','rev']:[dir]).forEach((d,k)=>{
+    const p=d==='fwd'?e.pts:e.pts.slice().reverse();
+    const c=S('circle',{r:5.5,class:'flow-dot'},flowLayer);
+    if(mqReduce.matches){const q=pointAt(p,.7);c.setAttribute('cx',q[0]);c.setAttribute('cy',q[1]);}
+    else S('animateMotion',{dur:p.length>2?'2.4s':'1.2s',repeatCount:'indefinite',begin:k?(p.length>2?'1.2s':'0.6s'):'0s',path:'M'+p.map(q=>q[0]+' '+q[1]).join(' L')},c);
+  });
+}
+function select(s,origin){
+  if(s.t==='msg'&&ITEMS[s.id].sq!==activeSq)switchSeq(ITEMS[s.id].sq);
+  if(s.t==='phase'&&PH[s.id].sq!==activeSq)switchSeq(PH[s.id].sq);
+  if(s.t==='node'||s.t==='edge'){
+    const rel=it=>s.t==='node'?(it.from===s.id||it.to===s.id||it.on===s.id||it.rel===s.id):it.conn===s.id;
+    const other=activeSq==='ops'?'ids':'ops';
+    if(!SEQ_LIST[activeSq].some(i=>rel(ITEMS[i]))&&SEQ_LIST[other].some(i=>rel(ITEMS[i])))switchSeq(other);
+  }
+  sel=s;apply();renderDetail();doScroll(origin);
+  const dp=document.getElementById('p-detail');
+  if(mqMobile.matches&&dp.classList.contains('collapsed'))setSheet(true);
+}
+function toggle(s,origin){if(same(sel,s))clearSel();else select(s,origin);}
+function clearSel(){sel=null;apply();renderDetail();}
+
+/* ---------- 스크롤 ---------- */
+function scrollInto(container,el){
+  if(!el)return;
+  if(mqMobile.matches){const r=el.getBoundingClientRect();window.scrollTo({top:window.scrollY+r.top-window.innerHeight*0.22,behavior:smooth()});return;}
+  const r=el.getBoundingClientRect(),c=container.getBoundingClientRect();
+  if(r.top<c.top+30||r.bottom>c.bottom-20){container.scrollTo({top:container.scrollTop+(r.top-c.top)-c.height/2+r.height/2,behavior:smooth()});}
+}
+function doScroll(origin){
+  if(!sel)return;
+  const seqBody=document.getElementById('seqBody'),blockBody=document.getElementById('blockBody');
+  const mobile=mqMobile.matches;
+  if(mobile&&origin!=='step'&&origin!=='detail')return;
+  if(sel.t==='msg'){
+    if(origin!=='seq')scrollInto(seqBody,seqMsgEls[sel.id]);
+    if(!mobile&&origin!=='block'){const it=ITEMS[sel.id];const t=it.conn?bEdges[it.conn].g:bNodes[it.on];scrollInto(blockBody,t);}
+  }else if(sel.t==='phase'){
+    if(origin!=='seq')scrollInto(seqBody,seqPhaseEls[sel.id]);
+  }else{
+    if(origin!=='block'&&!mobile){const t=sel.t==='node'?bNodes[sel.id]:bEdges[sel.id].g;scrollInto(blockBody,t);}
+    if(origin!=='seq'){const H=computeSets();const first=SEQ_LIST[activeSq].find(i=>H.msgs.has(i));if(first!==undefined)scrollInto(seqBody,seqMsgEls[first]);}
+  }
+}
+
+/* ---------- 설명 패널 ---------- */
+const detail=document.getElementById('detail');
+const sec=(title,html)=>html?'<h3>'+esc(title)+'</h3>'+html:'';
+const ul=a=>a&&a.length?'<ul>'+a.map(s=>'<li>'+fmt(s)+'</li>').join('')+'</ul>':'';
+const factsHTML=f=>f&&f.length?'<dl class="facts">'+f.map(([k,v])=>'<dt>'+esc(k)+'</dt><dd>'+fmt(v)+'</dd>').join('')+'</dl>':'';
+const codes=a=>a.map(s=>'<code>'+esc(s)+'</code>').join(' ');
+function itemText(it){return it.k==='m'?SHORT[it.from]+' → '+SHORT[it.to]+': '+it.lbl:SHORT[it.on]+' 처리: '+it.lbl;}
+function stepsHTML(list){if(!list.length)return '<p class="lead">시퀀스에 직접 나오는 메시지가 없습니다.</p>';return '<div class="steps">'+list.map(([it,i])=>'<button type="button" class="step" data-sel="msg:'+i+'"><span class="n">'+posOf(i)+'</span><span class="t">'+esc(itemText(it))+'<small>'+PH[it.ph].no+' '+esc(PH[it.ph].title)+'</small></span></button>').join('')+'</div>';}
+function stepsGrouped(pairs){const g={ops:[],ids:[]};pairs.forEach(p=>g[p[0].sq].push(p));let h='';['ops','ids'].forEach(sq=>{if(g[sq].length)h+='<p class="grp">'+esc(SEQS[sq].title)+' · '+g[sq].length+'개</p>'+stepsHTML(g[sq]);});return h||stepsHTML([]);}
+function psHTML(g){const col=(h,a)=>'<div><h4>'+h+'</h4><ul>'+(a.length?a.map(s=>'<li><code>'+esc(s)+'</code></li>').join(''):'<li>없음</li>')+'</ul></div>';return '<div class="ps">'+col('발행 (보냄)',g.pub)+col('구독 (받음)',g.sub)+'</div>';}
+function tableHTML(t){const cc=t.codeCols||[];return '<div class="tablewrap"><table class="ttable"><thead><tr>'+t.head.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+t.rows.map(r=>'<tr>'+r.map((c,i)=>'<td>'+(cc.indexOf(i)>=0?'<code>'+esc(c)+'</code>':fmt(c))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';}
+
+function overviewHTML(){
+  const firstIds=SEQ_LIST.ids[0];
+  return '<div class="d-chips"><span class="chip">개요</span></div>'+
+  '<h2 class="d-title">연결은 아래에서 위로, 식별자는 원본에서 한 방향으로</h2>'+
+  '<p class="lead">명령과 STATE는 이미 열린 연결의 응답 방향으로 내려옵니다. 엣지 ID는 C11 등록값이 인증서 SAN으로, 자산 ID와 UNS 경로는 C13 원본이 허브에서 주입됩니다.</p>'+
+  sec('보는 법',ul(['시퀀스 패널 위 탭으로 운영 흐름과 식별자·토픽 흐름을 전환합니다.','구성도의 노드·연결선, 시퀀스의 생명선·메시지·단계 띠를 누르면 양쪽에서 관련 요소가 함께 강조됩니다.','이전 단계·다음 단계 버튼(또는 ← → 키)은 현재 탭의 메시지를 순서대로 따라갑니다.','메시지를 고르면 구성도의 연결선 위로 파란 점이 데이터 방향으로 움직입니다. 화살표(연결 방향)와 비교해 보세요.']))+
+  '<h3>핵심 원칙</h3><ol class="principles">'+
+  '<li><b>연결 방향과 데이터 방향은 다릅니다.</b>연결은 클라이언트가 브로커로 엽니다. 하향 메시지는 그 연결을 타고 되돌아옵니다.</li>'+
+  '<li><b>OT로 들어오는 인바운드 연결은 0개입니다.</b>망 경계를 넘는 메시지 연결은 F1(C03 → 브로커)과 F4(브리지 → Kafka)뿐입니다.</li>'+
+  '<li><b>상위망으로 나가는 엣지 모듈은 C03 하나입니다.</b>edge-uplink에는 C03만 붙고, 로컬 버스는 외부와 단절돼 있습니다.</li>'+
+  '<li><b>중간 구간은 신뢰하지 않습니다.</b>명령 서명은 C10이 만들고 C04만 검증합니다.</li>'+
+  '<li><b>식별자는 원본 한 곳에서만 정해집니다.</b>엣지 ID는 C11 → PKI 인증서 SAN, 자산 ID·UNS 경로는 C13입니다. 엣지는 자산 ID를 모릅니다.</li></ol>'+
+  sec('식별 체계 3종',tableHTML({head:['구분','예','사용처','바뀌는 때','소유'],codeCols:[1],rows:[
+    ['장비 키','HHI-D01-P03 / WELD-EDGE-012 / PLC-03 / weld/current','Sparkplug 토픽, iiot.raw','엣지 교체, 태그 변경','플랫폼 운영 조직, 과제 조직'],
+    ['자산 키','AST-000731 + WELD_CURRENT','iiot.std, 명령 API, 시계열 DB','불변','데이터표준 담당 조직'],
+    ['UNS 경로','hhi/ulsan-p03/hull-assembly/weld-line-2/robot-07/current','UNS 브로커, iiot.uns.state','자산 이동','데이터표준 담당 조직']]}))+
+  sec('토픽별 역할',ul(['Sparkplug 토픽: 수집용 네임스페이스. 사이트 브로커(L3.5)에만 있습니다.','UNS MQTT 토픽: 소비용 네임스페이스. UNS 브로커(L4)에만 있고 읽기 전용입니다.','Kafka 토픽명: 운반 단위(사이트별 분할). 데이터의 의미는 메시지 key가 식별합니다.']))+
+  sec('변경 시 영향',tableHTML({head:['변경','Sparkplug','자산 ID','UNS','작업'],rows:[
+    ['엣지 교체','변경','불변','불변','바인딩 재지정'],['태그명 변경','불변 (메트릭 이름만)','불변','불변','바인딩 갱신'],['자산 라인 이동','불변','불변','변경','계층 수정, 구 경로 retain 삭제'],['사업부 재편','변경','불변','불변','site 코드 변경, 바인딩 이관']]}))+
+  sec('토픽 예시 값',factsHTML([['{G}, {site}','`HHI-D01-P03` (사이트 코드)'],['{E}','`WELD-EDGE-012` (엣지 노드)'],['{D}','`PLC-03` (엣지 내 장치)'],['자산','`AST-000731` / `WELD_CURRENT`'],['SAN','`URI:urn:iiot:HHI-D01-P03:WELD-EDGE-012`']]))+
+  sec('그림에서 뺀 채널','<p>F2 NTP, F3 Harbor 미러, F5 스키마 레지스트리, F6 Harbor 복제, F7·F8 예외 어댑터, F10 로그 수집, UNS 소비자(MES·대시보드·AI)</p>')+
+  sec('바로 시작','<div class="start"><button type="button" class="link" data-sel="msg:0">운영 흐름 ①부터</button><button type="button" class="link" data-sel="msg:'+firstIds+'">식별자 흐름 ①부터</button><button type="button" class="link" data-sel="phase:i3">③ 자산 ID 주입</button><button type="button" class="link" data-sel="phase:i4">④ UNS 경로 주입</button><button type="button" class="link" data-sel="node:pki">PKI · SAN URI</button><button type="button" class="link" data-sel="node:c13">C13 자산 레지스트리</button><button type="button" class="link" data-sel="node:uns">UNS 브로커</button></div>');
+}
+function nodeHTML(id){
+  const n=NODES[id];
+  let h='<div class="d-chips"><span class="chip">'+esc(n.zone)+'</span><span class="chip">모듈</span></div><h2 class="d-title">'+esc(n.title)+'</h2><p class="lead">'+fmt(n.lead)+'</p>'+factsHTML(n.facts);
+  h+=sec('역할과 규칙',ul(n.d));
+  (n.ps||[]).forEach(g=>{h+=sec(g.to+' 기준 발행·구독',psHTML(g));});
+  if(n.topics)h+='<h3>토픽</h3>'+n.topics.map(g=>'<p class="grp">'+esc(g.label)+'</p><div class="links">'+codes(g.list)+'</div>').join('');
+  (n.table?[n.table]:[]).concat(n.tables||[]).forEach(t=>{h+=sec(t.title,tableHTML(t));});
+  const conns=Object.keys(EDGES).filter(k=>EDGES[k].from===id||EDGES[k].to===id);
+  h+=sec('연결',conns.length?'<div class="links">'+conns.map(k=>'<button type="button" class="link" data-sel="edge:'+k+'">'+esc(EDGES[k].title)+(EDGES[k].from===id?' (여는 쪽)':' (받는 쪽)')+'</button>').join('')+'</div>':'');
+  const steps=ITEMS.map((it,i)=>[it,i]).filter(([it])=>it.from===id||it.to===id||it.on===id||it.rel===id);
+  h+=sec('시퀀스의 관련 단계 '+steps.length+'개',stepsGrouped(steps));
+  return h;
+}
+function edgeHTML(k){
+  const e=EDGES[k];
+  let h='<div class="d-chips"><span class="chip">연결</span><span class="chip">'+esc(e.zone)+'</span>'+(e.fw?'<span class="chip">방화벽 경계</span>':'')+'</div><h2 class="d-title">'+esc(e.title)+'</h2><p class="lead">'+fmt(e.lead)+'</p>'+factsHTML(e.facts);
+  h+=sec('규칙',ul(e.d));
+  const all=ITEMS.map((it,i)=>[it,i]).filter(([it])=>it.conn===k);
+  const fwd=all.filter(([it])=>it.k==='m'?it.from===e.from:it.flow!=='rev');
+  const rev=all.filter(([it])=>it.k==='m'?it.from!==e.from:it.flow==='rev');
+  h+=sec('연결 방향과 같은 메시지 '+fwd.length+'개 ('+SHORT[e.from]+' → '+SHORT[e.to]+')',stepsGrouped(fwd));
+  if(rev.length)h+=sec('응답 방향 메시지 '+rev.length+'개 ('+SHORT[e.to]+' → '+SHORT[e.from]+')',stepsGrouped(rev));
+  return h;
+}
+function dirHTML(it){
+  if(!it.conn)return '';
+  const e=EDGES[it.conn];const opener=SHORT[e.from];
+  const fw=e.fw?' 방화벽은 이 세션을 ESTABLISHED로 보고 허용합니다.':'';
+  let same,txt;
+  if(it.k==='m'){
+    same=it.from===e.from;
+    txt=same?'<b>연결 방향과 같음.</b> '+esc(ig(opener))+' 연 연결 위로 보냅니다.'
+            :'<b>응답 방향.</b> '+esc(ig(opener))+' 열어 둔 연결로 '+esc(ig(SHORT[it.from]))+' 보냅니다. 새 연결은 생기지 않습니다.'+fw;
+  }else{
+    const f=it.flow||'fwd';same=f!=='rev';
+    txt=f==='both'?'<b>양방향.</b> '+esc(ig(opener))+' 연 연결로 읽고 씁니다.'
+       :f==='rev'?'<b>응답 방향.</b> '+esc(ig(opener))+' 연 연결로 '+esc(ig(SHORT[e.to]))+' 데이터를 돌려줍니다.'
+       :'<b>연결 방향과 같음.</b> '+esc(ig(opener))+' 연 연결로 보냅니다.';
+  }
+  return '<div class="dirbox'+(same?' same':'')+'">'+txt+'</div>';
+}
+function msgHTML(i){
+  const it=ITEMS[i],ph=PH[it.ph],list=SEQ_LIST[it.sq],p=list.indexOf(i);
+  let h='<div class="d-chips"><span class="chip">'+esc(SEQS[it.sq].title)+'</span><button type="button" class="chip-btn" data-sel="phase:'+ph.id+'">'+ph.no+' '+esc(ph.title)+'</button><span class="chip">단계 '+(p+1)+' / '+list.length+'</span></div>';
+  h+='<h2 class="d-title">'+esc(it.k==='m'?SHORT[it.from]+' → '+SHORT[it.to]:SHORT[it.on]+' 내부 처리')+'</h2>';
+  h+='<p class="big"><code>'+esc(it.lbl)+'</code></p>';
+  const f=[];
+  if(it.topic)f.push(['토픽',it.topic.map(s=>'`'+s+'`').join(' ')]);
+  if(it.ex)f.push(['예시','`'+it.ex+'`']);
+  if(it.qos)f.push(['QoS·retain',it.qos]);
+  h+=factsHTML(f);
+  if(it.conn)h+='<dl class="facts" style="margin-top:6px"><dt>실린 연결</dt><dd><button type="button" class="link" data-sel="edge:'+it.conn+'">'+esc(EDGES[it.conn].title)+'</button></dd></dl>';
+  h+=dirHTML(it);
+  let d=it.d||[];
+  if(!d.length&&it.k==='m'&&(it.from==='c02'||it.from==='c06'))d=[ig(SHORT[it.to])+' 미리 구독해 두었기 때문에 '+ig(SHORT[it.from])+' 전달합니다.'];
+  h+=sec('설명',ul(d));
+  const links=[];if(it.rel)links.push(it.rel);if(it.k==='n'&&['pki','c13','c16','uns'].indexOf(it.on)>=0)links.push(it.on);
+  if(links.length)h+='<div class="links" style="margin-top:12px">'+links.map(id=>'<button type="button" class="link" data-sel="node:'+id+'">'+esc(NODES[id].title)+' 보기</button>').join('')+'</div>';
+  h+='<div class="navrow">'+(p>0?'<button type="button" data-sel="msg:'+list[p-1]+'">이전: '+p+'번</button>':'<span></span>')+(p<list.length-1?'<button type="button" class="primary" data-sel="msg:'+list[p+1]+'">다음: '+(p+2)+'번</button>':'')+'</div>';
+  return h;
+}
+function phaseHTML(id){
+  const p=PH[id];
+  let h='<div class="d-chips"><span class="chip">'+esc(SEQS[p.sq].title)+'</span><span class="chip">단계</span></div><h2 class="d-title">'+p.no+' '+esc(p.title)+'</h2><p class="lead">'+fmt(p.lead)+'</p>';
+  h+=sec('요점',ul(p.d));
+  h+=sec('이 단계의 메시지',stepsHTML(ITEMS.map((it,i)=>[it,i]).filter(([it])=>it.ph===id)));
+  return h;
+}
+function renderDetail(){
+  let h;
+  if(!sel)h=overviewHTML();
+  else if(sel.t==='node')h=nodeHTML(sel.id);
+  else if(sel.t==='edge')h=edgeHTML(sel.id);
+  else if(sel.t==='msg')h=msgHTML(sel.id);
+  else h=phaseHTML(sel.id);
+  detail.innerHTML=h;
+  detail.scrollTop=0;
+}
+detail.addEventListener('click',e=>{
+  const b=e.target.closest('[data-sel]');if(!b)return;
+  const parts=b.dataset.sel.split(':');const t=parts[0],id=parts.slice(1).join(':');
+  select({t:t,id:t==='msg'?Number(id):id},'detail');
+});
+
+/* ---------- 단계 이동 ---------- */
+function step(d){
+  const list=SEQ_LIST[activeSq];let p;
+  if(sel&&sel.t==='msg'&&ITEMS[sel.id].sq===activeSq)p=list.indexOf(sel.id)+d;
+  else{const H=computeSets();const arr=list.filter(i=>H.msgs.has(i));p=arr.length?list.indexOf(d>0?arr[0]:arr[arr.length-1]):(d>0?0:list.length-1);}
+  p=Math.max(0,Math.min(list.length-1,p));
+  select({t:'msg',id:list[p]},'step');
+}
+document.getElementById('bNext').addEventListener('click',()=>step(1));
+document.getElementById('bPrev').addEventListener('click',()=>step(-1));
+document.getElementById('bFirst').addEventListener('click',()=>select({t:'msg',id:SEQ_LIST[activeSq][0]},'step'));
+document.getElementById('bClear').addEventListener('click',clearSel);
+
+/* ---------- 패널 폭 조절 ---------- */
+const root=document.documentElement,main=document.getElementById('main');
+function getW(){const cs=getComputedStyle(root);return [parseFloat(cs.getPropertyValue('--wL')),parseFloat(cs.getPropertyValue('--wM'))];}
+function setW(L,M){L=Math.max(18,Math.min(56,L));M=Math.max(24,Math.min(78-L,M));root.style.setProperty('--wL',L+'%');root.style.setProperty('--wM',M+'%');}
+document.querySelectorAll('.gutter').forEach(g=>{
+  g.addEventListener('pointerdown',e=>{
+    e.preventDefault();g.setPointerCapture(e.pointerId);g.classList.add('drag');
+    const rect=main.getBoundingClientRect();
+    const move=ev=>{const x=(ev.clientX-rect.left)/rect.width*100;const [L,M]=getW();if(g.dataset.g==='1')setW(x,M+(L-x));else setW(L,x-L);};
+    const up=()=>{g.classList.remove('drag');g.removeEventListener('pointermove',move);g.removeEventListener('pointerup',up);g.removeEventListener('pointercancel',up);};
+    g.addEventListener('pointermove',move);g.addEventListener('pointerup',up);g.addEventListener('pointercancel',up);
+  });
+  g.addEventListener('dblclick',()=>setW(30,44));
+  g.addEventListener('keydown',e=>{
+    if(e.key!=='ArrowLeft'&&e.key!=='ArrowRight')return;
+    e.preventDefault();e.stopPropagation();const d=e.key==='ArrowLeft'?-2:2;const [L,M]=getW();
+    if(g.dataset.g==='1')setW(L+d,M-d);else setW(L,M+d);
+  });
+});
+
+/* ---------- 모바일 시트 ---------- */
+const sheetBtn=document.getElementById('sheetToggle');
+function setSheet(open){const dp=document.getElementById('p-detail');dp.classList.toggle('collapsed',!open);document.body.classList.toggle('sheet-collapsed',!open);sheetBtn.textContent=open?'접기':'펼치기';sheetBtn.setAttribute('aria-expanded',String(open));}
+sheetBtn.addEventListener('click',()=>setSheet(document.getElementById('p-detail').classList.contains('collapsed')));
+
+/* ---------- 키보드 ---------- */
+document.addEventListener('keydown',e=>{
+  if(e.target.closest&&e.target.closest('.gutter'))return;
+  if(e.altKey||e.ctrlKey||e.metaKey)return;
+  if(e.key==='ArrowRight'){e.preventDefault();step(1);}
+  else if(e.key==='ArrowLeft'){e.preventDefault();step(-1);}
+  else if(e.key==='Escape'){clearSel();}
+});
+
+/* ---------- 시작 ---------- */
+buildBlock();buildSeq();renderPhaseNav();apply();renderDetail();
+if(document.fonts&&document.fonts.ready)document.fonts.ready.then(()=>{buildSeq();apply();});
+
+})();
+</script>
+</body>
+</html>
