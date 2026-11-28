@@ -25,7 +25,7 @@ docker compose ps
 |---|---|---|
 | 허브 콘솔 (① 허브 서비스·Kafka) | http://localhost:3000 | admin/admin, operator/operator, viewer/viewer |
 | 사이트 콘솔 (② 사이트 브로커·브리지) | http://localhost:3001 | 위와 같음 |
-| EMQX 대시보드 (개발용) | http://localhost:18083 | admin/public (최초 로그인 시 변경) |
+| EMQX 대시보드 (개발용) | http://localhost:18083 | admin/dev-emqx-admin |
 
 최초 기동 시 `pki-init`이 `deploy/pki/out/`에 개발용 CA, 브로커·브리지·엣지 인증서, 명령 서명 키를 만든다. 허브는 `HUB_SEED=true`로 사이트 `HHI-D01-P03`, 엣지 `WELD-EDGE-012`, 자산·바인딩 시드 데이터를 넣고 Kafka 토픽을 만든다.
 
