@@ -22,9 +22,10 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     }
   }
   if (!res.ok) {
-    const msg =
-      (data && typeof data === 'object' && 'message' in data && String((data as { message: unknown }).message)) ||
-      `${res.status} ${res.statusText}`;
+    const msg: string =
+      data && typeof data === 'object' && 'message' in data
+        ? String((data as { message: unknown }).message)
+        : `${res.status} ${res.statusText}`;
     throw new ApiError(res.status, msg, data);
   }
   return data as T;

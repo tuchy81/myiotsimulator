@@ -1,0 +1,16 @@
+spring:
+  application:
+    name: collector
+  main:
+    banner-mode: off
+    web-application-type: none
+collector:
+  config: ${COLLECTOR_CONFIG:/config/collector.yml}
+  local-bus:
+    url: ${IIOT_LOCAL_BUS_URL:tcp://local-bus:1883}
+    user: ${LOCAL_BUS_USER:c01}
+    password: ${LOCAL_BUS_PASSWORD:}
+logging:
+  level:
+    org.eclipse.milo: warn
+    com.ghgande.j2mod: warn

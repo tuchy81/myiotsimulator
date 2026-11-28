@@ -1,0 +1,15 @@
+spring:
+  application:
+    name: cmd-stub
+  main:
+    banner-mode: off
+    web-application-type: none
+stub:
+  local-bus:
+    url: ${IIOT_LOCAL_BUS_URL:tcp://local-bus:1883}
+    user: ${LOCAL_BUS_USER:c04}
+    password: ${LOCAL_BUS_PASSWORD:}
+  edge-cert: ${STUB_EDGE_CERT:/certs/client.crt}
+  public-key: ${STUB_CMD_PUBLIC_KEY:/pki/cmd-signing.pub}
+  kid: ${STUB_CMD_KID:hub-cmd-2026-01}
+  force-reason: ${STUB_FORCE_REASON:}

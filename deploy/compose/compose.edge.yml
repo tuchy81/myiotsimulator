@@ -21,7 +21,7 @@ services:
       - mosquitto-data:/mosquitto/data
     mem_limit: 64m
     healthcheck:
-      test: ["CMD-SHELL", "nc -z localhost 1883 || exit 1"]
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 1883 || exit 1"]
       interval: 5s
       timeout: 3s
       retries: 30
@@ -70,6 +70,16 @@ services:
       - ../../edge/collector/config:/config:ro
     mem_limit: 320m
 
+  # 이름 있는 볼륨은 root 소유로 만들어지므로, 비루트(app, uid 1001)로 도는 업링크가 쓸 수 있게 한 번 소유자를 바꾼다
+  uplink-buffer-init:
+    image: myiot/uplink:dev
+    user: "0"
+    entrypoint: ["sh", "-c", "chown -R 1001:1001 /data/buffer"]
+    network_mode: none
+    volumes:
+      - uplink-buffer:/data/buffer
+    restart: "no"
+
   uplink:
     <<: *java
     build:
@@ -82,6 +92,7 @@ services:
     depends_on:
       local-bus: { condition: service_healthy }
       pki-init: { condition: service_completed_successfully }
+      uplink-buffer-init: { condition: service_completed_successfully }
     environment:
       <<: *local-bus-env
       LOCAL_BUS_USER: c03
@@ -116,17 +127,17 @@ services:
     networks: [edge-internal]
     depends_on:
       local-bus: { condition: service_healthy }
+      pki-init: { condition: service_completed_successfully }
     environment:
       <<: *local-bus-env
       LOCAL_BUS_USER: c04
       LOCAL_BUS_PASSWORD: ${LOCAL_BUS_PASSWORD_C04:-dev-c04}
       STUB_EDGE_CERT: /certs/client.crt
-      STUB_CMD_PUBLIC_KEY: /pki/cmd-signing.pub
+      STUB_CMD_PUBLIC_KEY: /certs/cmd-signing.pub
       STUB_CMD_KID: hub-cmd-2026-01
       STUB_FORCE_REASON: ${STUB_FORCE_REASON:-}
     volumes:
-      - ../pki/out/edges/${EDGE_ID:-WELD-EDGE-012}/client.crt:/certs/client.crt:ro
-      - ../pki/out/cmd-signing.pub:/pki/cmd-signing.pub:ro
+      - ../pki/out/edges/${EDGE_ID:-WELD-EDGE-012}:/certs:ro
     mem_limit: 256m
 
 volumes:

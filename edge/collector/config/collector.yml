@@ -1,0 +1,21 @@
+# C01 수집 설정 (03-edge §4.3). 태그 이름은 허브 시드 바인딩과 일치해야 한다.
+devices:
+  - deviceId: PLC-03
+    protocol: modbus-tcp
+    endpoint: tcp://plc-sim:5020
+    unitId: 1
+    pollMs: 1000
+    tags:
+      - { name: weld/current,          address: HR40001, type: float32, unit: A }
+      - { name: weld/voltage,          address: HR40003, type: float32, unit: V }
+      - { name: run/state,             address: HR40005, type: int32 }
+      - { name: counter/seq,           address: HR40007, type: int64 }
+      - { name: weld/current_setpoint, address: HR40011, type: float32, unit: A }
+  - deviceId: OPC-01
+    protocol: opcua
+    endpoint: opc.tcp://opc-plc:50000
+    security: none
+    samplingMs: 1000
+    tags:
+      - { name: line/temp,     nodeId: "ns=3;s=SlowUInt1", type: float64, unit: degC }
+      - { name: line/pressure, nodeId: "ns=3;s=SlowUInt2", type: float64, unit: bar }   # 허브에서 일부러 미매핑 (DLQ 시연)

@@ -20,8 +20,8 @@ services:
   # 개발용 CA와 최초 인증서·명령 서명 키 생성 (이미 있으면 건너뜀)
   pki-init:
     build: ../pki
-    user: "${UID:-1000}:${GID:-1000}"
     environment:
+      OWNER: "${UID:-1000}:${GID:-1000}"   # 생성 파일 소유자 (root로 실행 후 chown)
       SITE: ${SITE:-HHI-D01-P03}
       BROKER_HOST: ${BROKER_HOST:-mqtt.p03.local}
       EDGES: ${EDGE_ID:-WELD-EDGE-012}

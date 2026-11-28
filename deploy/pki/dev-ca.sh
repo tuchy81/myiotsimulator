@@ -8,7 +8,10 @@
 #   bridge/client.{crt,key}                 C07 (CN=bridge-{G})
 #   site-admin/client.{crt,key}             사이트 콘솔 모니터 (CN=site-admin-{G})
 #   edges/{E}/client.{crt,key}              C03 (CN={E}, SAN URI urn:iiot:{G}:{E})
-#   cmd-signing.key cmd-signing.pub         C10 명령 서명 Ed25519 키
+#   cmd-signing.key cmd-signing.pub         C10 명령 서명 Ed25519 키 (공개키는 엣지 디렉터리에도 복사)
+#
+# compose는 서비스 시작 전에 모든 컨테이너를 만들면서 없는 바인드 경로를 root 소유로 만든다.
+# 그래서 root로 실행하고 마지막에 OWNER(uid:gid)로 소유권을 돌려준다.
 set -euo pipefail
 
 OUT=${OUT:-/pki/out}
@@ -62,6 +65,9 @@ if [[ ! -f cmd-signing.key ]]; then
   openssl pkey -in cmd-signing.key -pubout -out cmd-signing.pub
 fi
 
+for e in $EDGES; do cp cmd-signing.pub "edges/$e/cmd-signing.pub"; done
+
 chmod -R a+rX "$OUT"
 chmod a+r "$OUT"/*.key "$OUT"/*/*.key "$OUT"/edges/*/*.key 2>/dev/null || true
+[[ -n "${OWNER:-}" ]] && chown -R "$OWNER" "$OUT"
 echo "[pki] done"

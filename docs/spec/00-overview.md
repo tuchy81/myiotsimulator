@@ -121,3 +121,25 @@ myiotsimulator/
 | C13 그룹 원본 + 사업부 복제 | 허브 DB 단일 테이블 (asset, std_metric, metric_binding) | |
 | Redis (섀도) | 사용 안 함, 섀도 기능 2차 | |
 | CRL/OCSP | 미구현. 콘솔에서 클라이언트 강제 종료로 대체 | |
+
+## 8. 구현 메모 (스펙과 다르게 구현한 부분)
+
+MVP 구현 과정에서 아래처럼 바꿨다. 스펙 본문보다 이 표가 우선한다.
+
+| 항목 | 스펙 | 구현 | 이유 |
+|---|---|---|---|
+| Sparkplug 인코딩 | Eclipse Tahu | Tahu `sparkplug_b.proto`와 필드 번호가 같은 부분집합을 protobuf로 직접 생성 (`contracts/src/main/proto`) | 라이브러리 API 의존 없이 와이어 호환 유지 |
+| 명령 JWS | nimbus-jose-jwt | JDK 내장 Ed25519로 직접 구현 (`CommandJws`) | Ed25519에 추가 의존성(Tink)이 필요해서 |
+| Modbus | digitalpetri modbus | j2mod 3.2.1 (C01 클라이언트, plc-sim 서버) | |
+| OPC UA 수집 | 구독 방식 | `samplingMs` 주기 폴링 읽기 | 단순화. 2차에 구독으로 전환 |
+| C07 Kafka 클라이언트 | Spring Kafka | `kafka-clients` 직접 사용 | PUBACK·오프셋 커밋 시점 제어 |
+| C03 alias | 장치별 1부터 | 엣지 노드 전체에서 유일 | Sparkplug 권장 방식 |
+| C03 `_sys/*` 메트릭 | — | NBIRTH·NDATA에서 이름으로 전송(alias 없음) | |
+| C02 Mosquitto | — | `queue_qos0_messages true` 추가 | C03 재기동 중 raw 유실 방지 |
+| EMQX 노드 이름 | `emqx@site-broker` | `emqx@127.0.0.1` | `emqx ctl status` 헬스체크 호환 |
+| ACL | 규칙 4·5 분리 | 한 규칙으로 병합, site-admin용 `site-admin/authz/deny` 구독 허용 추가 | ACL 거부 이벤트를 룰 엔진으로 콘솔에 전달 |
+| 사이트 콘솔 서빙 | site-admin이 정적 파일 서빙 | 허브 콘솔과 같이 nginx 컨테이너(`site-console`, 3001) | 두 콘솔 배포 방식 통일 |
+| 시드 | `make seed` | hub-service가 `HUB_SEED=true`일 때 기동 시 멱등 시드 | `docker compose up` 한 번으로 시연 가능 |
+| PKI 부트스트랩 | 호스트에서 `make pki` | compose `pki-init` 서비스가 최초 기동 시 생성 | |
+
+알려진 한계: F1(엣지↔브로커) 네트워크가 끊긴 직후 keepalive가 끊김을 감지하기 전(약 30~45초)에 보낸 QoS 0 DDATA는 유실될 수 있다. 브리지·Kafka 장애는 STATE 기반 버퍼링으로 결손 없이 처리된다. 경보·미매핑 집계는 허브 메모리에만 있어 재시작 시 초기화된다.

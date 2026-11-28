@@ -1,0 +1,68 @@
+server:
+  port: 8080
+  servlet:
+    session:
+      timeout: 8h
+spring:
+  application:
+    name: hub-service
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/hub}
+    username: ${SPRING_DATASOURCE_USERNAME:hub}
+    password: ${SPRING_DATASOURCE_PASSWORD:hub}
+    hikari:
+      maximum-pool-size: 8
+  flyway:
+    enabled: true
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.ByteArraySerializer
+      acks: all
+      properties:
+        enable.idempotence: true
+        compression.type: lz4
+        linger.ms: 5
+    consumer:
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.ByteArrayDeserializer
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      properties:
+        metadata.max.age.ms: 10000
+    listener:
+      missing-topics-fatal: false
+      ack-mode: batch
+    admin:
+      fail-fast: false
+  threads:
+    virtual:
+      enabled: true
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      show-details: never
+hub:
+  ca-cert: ${HUB_CA_CERT:/pki/ca.crt}
+  ca-key: ${HUB_CA_KEY:/pki/ca.key}
+  cmd-signing-key: ${HUB_CMD_SIGNING_KEY:/pki/cmd-signing.key}
+  cmd-public-key: ${HUB_CMD_PUBLIC_KEY:}
+  cmd-kid: ${HUB_CMD_KID:hub-cmd-2026-01}
+  replication-factor: ${HUB_KAFKA_RF:1}
+  seed:
+    enabled: ${HUB_SEED:false}
+    site: ${HUB_SEED_SITE:HHI-D01-P03}
+    edge: ${HUB_SEED_EDGE:WELD-EDGE-012}
+    broker-endpoint: ${HUB_SEED_BROKER_ENDPOINT:mqtts://mqtt.p03.local:8883}
+  users:
+    - { username: admin, password: admin, role: ADMIN }
+    - { username: operator, password: operator, role: OPERATOR }
+    - { username: viewer, password: viewer, role: VIEWER }
+logging:
+  level:
+    org.apache.kafka: WARN
