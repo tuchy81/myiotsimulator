@@ -1,0 +1,114 @@
+# L3.5 산업용 DMZ: 사이트 브로커(C06), 사이트 브리지(C07), 사이트 콘솔
+x-java: &java
+  restart: unless-stopped
+  logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
+
+services:
+  site-broker:
+    image: emqx/emqx:5.8.3
+    restart: unless-stopped
+    hostname: site-broker
+    networks:
+      dmz:
+        aliases: ["${BROKER_HOST:-mqtt.p03.local}"]
+      edge-uplink:
+        aliases: ["${BROKER_HOST:-mqtt.p03.local}"]
+    depends_on:
+      pki-init: { condition: service_completed_successfully }
+    environment:
+      EMQX_NODE__NAME: emqx@site-broker
+      SITE: ${SITE:-HHI-D01-P03}
+    volumes:
+      - ../../site/broker/emqx.conf:/opt/emqx/etc/emqx.conf:ro
+      - ../../site/broker/acl.conf:/opt/emqx/etc/acl.conf:ro
+      - ../../site/broker/api_keys:/opt/emqx/etc/api_keys:ro
+      - ../pki/out/broker:/opt/emqx/etc/certs/site:ro
+      - emqx-data:/opt/emqx/data
+    ports:
+      - "${EMQX_DASHBOARD_PORT:-18083}:18083"   # 개발 중에만 사용
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "/opt/emqx/bin/emqx", "ctl", "status"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  bridge:
+    <<: *java
+    build:
+      context: ../..
+      dockerfile: deploy/docker/java.Dockerfile
+      target: runtime
+      args: { MODULE: "site:bridge" }
+    image: myiot/bridge:dev
+    networks: [dmz, it]
+    depends_on:
+      site-broker: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+    environment:
+      BRIDGE_SITE: ${SITE:-HHI-D01-P03}
+      BRIDGE_MQTT_URL: mqtts://${BROKER_HOST:-mqtt.p03.local}:8883
+      BRIDGE_KAFKA_BOOTSTRAP: kafka:9092
+      BRIDGE_CERT: /certs/client.crt
+      BRIDGE_KEY: /certs/client.key
+      BRIDGE_CA: /certs/ca.crt
+      BRIDGE_ADMIN_TOKEN: ${BRIDGE_ADMIN_TOKEN:-dev-bridge-token}
+    volumes:
+      - ../pki/out/bridge:/certs:ro
+    mem_limit: 448m
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:8081/actuator/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 30
+      start_period: 30s
+
+  site-admin:
+    <<: *java
+    build:
+      context: ../..
+      dockerfile: deploy/docker/java.Dockerfile
+      target: runtime
+      args: { MODULE: "site:site-admin" }
+    image: myiot/site-admin:dev
+    networks: [dmz]
+    depends_on:
+      site-broker: { condition: service_healthy }
+    environment:
+      SITE: ${SITE:-HHI-D01-P03}
+      EMQX_API_URL: http://site-broker:18083/api/v5
+      EMQX_API_KEY: site-admin
+      EMQX_API_SECRET: ${EMQX_API_SECRET:-dev-emqx-secret}
+      BRIDGE_ADMIN_URL: http://bridge:8081/api/bridge
+      BRIDGE_ADMIN_TOKEN: ${BRIDGE_ADMIN_TOKEN:-dev-bridge-token}
+      SITE_MQTT_URL: mqtts://${BROKER_HOST:-mqtt.p03.local}:8883
+      SITE_CERT: /certs/client.crt
+      SITE_KEY: /certs/client.key
+      SITE_CA: /certs/ca.crt
+      SITE_ACL_FILE: /broker/acl.conf
+    volumes:
+      - ../pki/out/site-admin:/certs:ro
+      - ../../site/broker/acl.conf:/broker/acl.conf:ro
+    mem_limit: 384m
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:8090/actuator/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 30
+      start_period: 30s
+
+  site-console:
+    build:
+      context: ../../consoles
+      dockerfile: Dockerfile
+      args: { APP: site-console, API_UPSTREAM: "site-admin:8090" }
+    image: myiot/site-console:dev
+    restart: unless-stopped
+    networks: [dmz]
+    depends_on: [site-admin]
+    ports:
+      - "${SITE_CONSOLE_PORT:-3001}:80"
+    mem_limit: 64m
+
+volumes:
+  emqx-data: {}

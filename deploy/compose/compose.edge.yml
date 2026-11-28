@@ -1,0 +1,134 @@
+# L2 엣지 호스트 1대: 로컬 버스(C02), 수집 커넥터(C01), 업링크(C03), cmd-stub, PLC 시뮬레이터
+x-java: &java
+  restart: unless-stopped
+  logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
+
+x-local-bus-env: &local-bus-env
+  IIOT_LOCAL_BUS_URL: tcp://local-bus:1883
+
+services:
+  local-bus:
+    build: ../../edge/local-bus
+    image: myiot/local-bus:dev
+    restart: unless-stopped
+    networks: [edge-internal]
+    environment:
+      LOCAL_BUS_PASSWORD_C01: ${LOCAL_BUS_PASSWORD_C01:-dev-c01}
+      LOCAL_BUS_PASSWORD_C03: ${LOCAL_BUS_PASSWORD_C03:-dev-c03}
+      LOCAL_BUS_PASSWORD_C04: ${LOCAL_BUS_PASSWORD_C04:-dev-c04}
+      LOCAL_BUS_PASSWORD_C05: ${LOCAL_BUS_PASSWORD_C05:-dev-c05}
+    volumes:
+      - mosquitto-data:/mosquitto/data
+    mem_limit: 64m
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 1883 || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  plc-sim:
+    <<: *java
+    build:
+      context: ../..
+      dockerfile: deploy/docker/java.Dockerfile
+      target: runtime
+      args: { MODULE: "sim:plc-sim" }
+    image: myiot/plc-sim:dev
+    networks: [edge-ot]
+    environment:
+      PLC_SIM_CONFIG: /config/plc-sim.yml
+    volumes:
+      - ../../sim/plc-sim/config:/config:ro
+    # 장애 주입 API(8083)는 edge-ot가 internal이라 호스트에 게시되지 않는다:
+    #   docker compose exec plc-sim curl -X POST localhost:8083/faults -d '{...}'
+    mem_limit: 256m
+
+  opc-plc:
+    image: mcr.microsoft.com/iotedge/opc-plc:2.12.29
+    restart: unless-stopped
+    networks: [edge-ot]
+    command: ["--pn=50000", "--autoaccept", "--unsecuretransport", "--sn=5", "--sr=10", "--st=uint", "--fn=0", "--ph=opc-plc"]
+    mem_limit: 256m
+
+  collector:
+    <<: *java
+    build:
+      context: ../..
+      dockerfile: deploy/docker/java.Dockerfile
+      target: runtime
+      args: { MODULE: "edge:collector" }
+    image: myiot/collector:dev
+    networks: [edge-internal, edge-ot]
+    depends_on:
+      local-bus: { condition: service_healthy }
+    environment:
+      <<: *local-bus-env
+      LOCAL_BUS_USER: c01
+      LOCAL_BUS_PASSWORD: ${LOCAL_BUS_PASSWORD_C01:-dev-c01}
+      COLLECTOR_CONFIG: /config/collector.yml
+    volumes:
+      - ../../edge/collector/config:/config:ro
+    mem_limit: 320m
+
+  uplink:
+    <<: *java
+    build:
+      context: ../..
+      dockerfile: deploy/docker/java.Dockerfile
+      target: runtime
+      args: { MODULE: "edge:uplink" }
+    image: myiot/uplink:dev
+    networks: [edge-internal, edge-uplink]
+    depends_on:
+      local-bus: { condition: service_healthy }
+      pki-init: { condition: service_completed_successfully }
+    environment:
+      <<: *local-bus-env
+      LOCAL_BUS_USER: c03
+      LOCAL_BUS_PASSWORD: ${LOCAL_BUS_PASSWORD_C03:-dev-c03}
+      IIOT_BROKER_URL: mqtts://${BROKER_HOST:-mqtt.p03.local}:8883
+      UPLINK_CERT: /certs/client.crt
+      UPLINK_KEY: /certs/client.key
+      UPLINK_CA: /certs/ca.crt
+      UPLINK_BUFFER_DIR: /data/buffer
+      UPLINK_BUFFER_MAX_GB: ${UPLINK_BUFFER_MAX_GB:-15}
+      UPLINK_REPLAY_RATE: ${UPLINK_REPLAY_RATE:-500}
+      UPLINK_TEST_SEQ_SKIP_EVERY: ${UPLINK_TEST_SEQ_SKIP_EVERY:-0}
+    volumes:
+      - ../pki/out/edges/${EDGE_ID:-WELD-EDGE-012}:/certs:ro
+      - uplink-buffer:/data/buffer
+    mem_limit: 384m
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:8082/actuator/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 30
+      start_period: 30s
+
+  cmd-stub:
+    <<: *java
+    build:
+      context: ../..
+      dockerfile: deploy/docker/java.Dockerfile
+      target: runtime
+      args: { MODULE: "edge:cmd-stub" }
+    image: myiot/cmd-stub:dev
+    networks: [edge-internal]
+    depends_on:
+      local-bus: { condition: service_healthy }
+    environment:
+      <<: *local-bus-env
+      LOCAL_BUS_USER: c04
+      LOCAL_BUS_PASSWORD: ${LOCAL_BUS_PASSWORD_C04:-dev-c04}
+      STUB_EDGE_CERT: /certs/client.crt
+      STUB_CMD_PUBLIC_KEY: /pki/cmd-signing.pub
+      STUB_CMD_KID: hub-cmd-2026-01
+      STUB_FORCE_REASON: ${STUB_FORCE_REASON:-}
+    volumes:
+      - ../pki/out/edges/${EDGE_ID:-WELD-EDGE-012}/client.crt:/certs/client.crt:ro
+      - ../pki/out/cmd-signing.pub:/pki/cmd-signing.pub:ro
+    mem_limit: 256m
+
+volumes:
+  mosquitto-data: {}
+  uplink-buffer: {}

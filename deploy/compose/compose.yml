@@ -1,0 +1,31 @@
+# 전체 MVP를 한 번에 띄운다:  docker compose up -d --build
+# 망 구간별 파일을 include 한다 (05-deploy-milestones §2).
+name: myiot
+
+include:
+  - compose.it.yml
+  - compose.site.yml
+  - compose.edge.yml
+
+networks:
+  it: {}
+  dmz: {}
+  edge-uplink: {}
+  edge-internal:
+    internal: true
+  edge-ot:
+    internal: true
+
+services:
+  # 개발용 CA와 최초 인증서·명령 서명 키 생성 (이미 있으면 건너뜀)
+  pki-init:
+    build: ../pki
+    user: "${UID:-1000}:${GID:-1000}"
+    environment:
+      SITE: ${SITE:-HHI-D01-P03}
+      BROKER_HOST: ${BROKER_HOST:-mqtt.p03.local}
+      EDGES: ${EDGE_ID:-WELD-EDGE-012}
+    volumes:
+      - ../pki/out:/pki/out
+    network_mode: none
+    restart: "no"

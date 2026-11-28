@@ -1,0 +1,9 @@
+{
+  "name": "myiot-consoles",
+  "private": true,
+  "packageManager": "pnpm@9.12.0",
+  "scripts": {
+    "build:hub": "pnpm --filter hub-console build",
+    "build:site": "pnpm --filter site-console build"
+  }
+}
