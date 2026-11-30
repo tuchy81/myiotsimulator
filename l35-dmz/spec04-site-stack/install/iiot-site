@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# DMZ 사이트 스택 설치 (스펙 04 §3.1, Compose 방식). 입력은 site.yaml 하나다.
+#   ./iiot-site install -f site.yaml [--dev] [--stubs] [--no-build]
+#   ./iiot-site render  -f site.yaml [--dev]        설정만 만든다 (.render/)
+#   ./iiot-site status | logs [서비스] | down [-v]
+#
+#   --dev     개발 설치: ra.mode: dev(내장 개발 CA) 허용, 개발 PKI(shared/dev-pki/out)를 쓴다
+#   --stubs   단독 실행: 단일 노드 평문 Kafka(토픽 미리 생성)와 엣지 스텁을 함께 띄우고, 그 Kafka용 접속 패키지를 놓는다
+#   --no-build  이미지를 다시 만들지 않는다
+#
+# 환경변수: IIOT_PKI_DIR(인증서 디렉터리, 기본 저장소의 shared/dev-pki/out), IIOT_REPO_ROOT, IIOT_DOCKER_LOCK(빌드·기동 직렬화용 잠금 파일),
+#           HOST_PORT_EDGE/BRIDGE/EXT/DASHBOARD/EST/REGISTRY/CONSOLE (호스트 포트 바꾸기)
+# 필요: docker compose v2, python3
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="${IIOT_REPO_ROOT:-$(cd "$HERE/../../.." && pwd)}"
+PKI_DIR="${IIOT_PKI_DIR:-$REPO_ROOT/shared/dev-pki/out}"
+RENDER="$HERE/.render"
+COMPOSE=(docker compose -p iiot-site --env-file "$RENDER/.env" -f "$HERE/compose/compose.yaml")
+
+usage() { sed -n '2,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+
+cmd="${1:-}"; [[ -n "$cmd" ]] || usage 1; shift || true
+# compose: 뒤의 인자를 그대로 docker compose에 넘긴다 (예: ./iiot-site compose exec -T kafka …)
+if [[ "$cmd" == compose ]]; then exec "${COMPOSE[@]}" "$@"; fi
+SITE_FILE="$HERE/site.yaml"; DEV=0; STUBS=0; BUILD=1; REST=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -f) SITE_FILE="$2"; shift 2 ;;
+    --dev) DEV=1; shift ;;
+    --stubs) STUBS=1; shift ;;
+    --no-build) BUILD=0; shift ;;
+    -h|--help) usage 0 ;;
+    *) REST+=("$1"); shift ;;
+  esac
+done
+
+with_lock() {
+  # 8GB 개발 PC에서 여러 파트가 동시에 빌드하지 않게 한다 (CONVENTIONS §2). 이미 잠금 안이면(IIOT_LOCK_HELD=1) 그대로 실행.
+  if [[ -n "${IIOT_DOCKER_LOCK:-}" && -z "${IIOT_LOCK_HELD:-}" ]]; then flock "$IIOT_DOCKER_LOCK" "$@"; else "$@"; fi
+}
+
+render() {
+  [[ -f "$SITE_FILE" ]] || { echo "site.yaml 없음: $SITE_FILE" >&2; exit 1; }
+  mkdir -p "$RENDER/conn"
+  local profile=prod profiles=""
+  [[ $DEV -eq 1 ]] && profile=dev
+  [[ $STUBS -eq 1 ]] && profiles="stubs"
+  local pkg
+  pkg="$(python3 "$HERE/lib/render.py" "$SITE_FILE" "$HERE/templates" "$RENDER" \
+        "IIOT_INSTALL_PROFILE=$profile" "IIOT_REPO_ROOT=$REPO_ROOT" "IIOT_PKI_DIR=$PKI_DIR" "IIOT_SITE_DIR=$HERE")"
+  # ext.enabled: true 이면 어댑터 프로파일을 켠다
+  if grep -q '^EXT_ENABLED=true' "$RENDER/.env"; then profiles="${profiles:+$profiles,}ext"; fi
+  echo "COMPOSE_PROFILES=$profiles" >> "$RENDER/.env"
+  # EMQX 관리 API 키 (콘솔 전용, 개발 기본값)
+  echo "site-console:${EMQX_API_SECRET:-dev-emqx-secret}:administrator" > "$RENDER/api_keys"
+  # Kafka 접속 패키지: site.yaml의 bridge.kafka.packageFile이 있으면 가져다 놓는다. 없으면 콘솔 마법사 3단계에서 올린다.
+  if [[ -n "$pkg" && -f "$pkg" ]]; then
+    cp "$pkg" "$RENDER/conn/bridge-conn.json"; echo "[iiot-site] 접속 패키지: $pkg"
+  elif [[ $STUBS -eq 1 && ! -f "$RENDER/conn/bridge-conn.json" ]]; then
+    sed "s/{{site}}/$(grep '^SITE=' "$RENDER/.env" | cut -d= -f2)/g" "$HERE/stubs/bridge-conn.plaintext.json.tmpl" > "$RENDER/conn/bridge-conn.json"
+    echo "[iiot-site] 스텁 Kafka용 접속 패키지를 놓았습니다 (plaintext, kafka:9092)"
+  fi
+  # 컨테이너 사용자(uid 1001)가 접속 패키지를 쓸 수 있게 한다 (콘솔이 쓰고 브리지가 읽는다)
+  chmod 777 "$RENDER/conn"; chmod a+r "$RENDER"/* 2>/dev/null || true; chmod -f a+rw "$RENDER/conn/"* 2>/dev/null || true
+  for f in ca.crt broker/server.crt broker/server.key est/server.crt est/server.key bridge/client.crt site-console/client.crt cosign/cosign.key; do
+    [[ -f "$PKI_DIR/$f" ]] || { echo "인증서 없음: $PKI_DIR/$f  (개발: docker compose -f shared/dev-pki/compose.yaml run --rm pki-init)" >&2; exit 1; }
+  done
+  echo "[iiot-site] 설정 생성: $RENDER (emqx.conf, acl.conf, api_keys, .env)"
+}
+
+case "$cmd" in
+  render) render ;;
+  install)
+    render
+    if [[ $BUILD -eq 1 ]]; then with_lock "${COMPOSE[@]}" build; fi
+    with_lock "${COMPOSE[@]}" up -d
+    echo "[iiot-site] 설치 완료. 콘솔: http://localhost:${HOST_PORT_CONSOLE:-3001} (admin/admin) → D1 설치 점검에서 마법사를 실행하세요"
+    ;;
+  status) "${COMPOSE[@]}" ps ;;
+  logs) "${COMPOSE[@]}" logs --tail=200 "${REST[@]}" ;;
+  down) "${COMPOSE[@]}" --profile stubs --profile ext down "${REST[@]}" ;;
+  *) usage 1 ;;
+esac

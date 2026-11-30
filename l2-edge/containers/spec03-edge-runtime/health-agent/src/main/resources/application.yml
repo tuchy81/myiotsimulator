@@ -1,0 +1,24 @@
+server:
+  port: 8080
+spring:
+  application:
+    name: health-agent
+  main:
+    banner-mode: off
+management:
+  endpoints.web.exposure.include: health,prometheus
+  endpoint.health.show-details: always
+  metrics.tags:
+    component: health
+    instance: ${HOSTNAME:health}
+health:
+  local-bus:
+    url: ${IIOT_LOCAL_BUS_URL:tcp://localbus:1883}
+    user: ${LOCAL_BUS_USER:c05}
+    password-file: ${LOCAL_BUS_PASSWORD_FILE:/etc/iiot-localbus/c05}
+  host-metrics: ${HEALTH_HOST_METRICS:/run/iiot/host-metrics.json}
+  interval-sec: ${HEALTH_INTERVAL_SEC:60}
+  uplink-url: ${HEALTH_UPLINK_URL:http://uplink:8080}
+  cmd-url: ${HEALTH_CMD_URL:http://cmd:8080}
+  collector-urls: ${HEALTH_COLLECTOR_URLS:http://collector-opcua:8080,http://collector-modbus:8080,http://collector-lora:8080}
+  contract-ver: ${IIOT_CONTRACT_VER:1.0}

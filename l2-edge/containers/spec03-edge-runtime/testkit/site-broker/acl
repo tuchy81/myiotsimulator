@@ -1,0 +1,17 @@
+# 사이트 스텁 ACL: 실제 사이트 브로커(스펙 04)의 엣지 ACL을 흉내 낸다. %u = 인증서 CN.
+# 엣지는 자기 노드의 Sparkplug 토픽과 iiot/v1 채널만 쓸 수 있고 DCMD는 어디에도 허용하지 않는다.
+user bridge-HHI-D01-P03
+topic readwrite #
+
+pattern read spBv1.0/STATE/+
+pattern write spBv1.0/+/NBIRTH/%u
+pattern write spBv1.0/+/NDATA/%u
+pattern write spBv1.0/+/NDEATH/%u
+pattern write spBv1.0/+/DBIRTH/%u/+
+pattern write spBv1.0/+/DDATA/%u/+
+pattern write spBv1.0/+/DDEATH/%u/+
+pattern read spBv1.0/+/NCMD/%u
+pattern read iiot/v1/+/%u/cmd/req
+pattern read iiot/v1/+/%u/shadow/desired
+pattern write iiot/v1/+/%u/cmd/ack
+pattern write iiot/v1/+/%u/shadow/reported

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>허브 stub</title>
+<style>
+  :root { --bg:#f6f7f9; --fg:#1c2330; --mut:#667085; --card:#fff; --line:#e3e6eb; --acc:#2456c7; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#12151b; --fg:#e7eaf0; --mut:#98a2b3; --card:#1b2029; --line:#2b3240; --acc:#7da2ff; } }
+  body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.5 system-ui, sans-serif; }
+  main { max-width:1100px; margin:0 auto; padding:16px; }
+  h1 { font-size:20px; margin:8px 0 4px; } h2 { font-size:15px; margin:0 0 8px; }
+  p.note { color:var(--mut); margin:0 0 16px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px 14px; margin-bottom:14px; overflow-x:auto; }
+  table { border-collapse:collapse; width:100%; } th, td { text-align:left; padding:5px 8px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th { color:var(--mut); font-weight:600; } td.num { font-variant-numeric:tabular-nums; }
+  .kpi { display:flex; flex-wrap:wrap; gap:18px; } .kpi div b { display:block; font-size:20px; color:var(--acc); }
+  .empty { color:var(--mut); }
+</style>
+</head>
+<body>
+<main>
+  <h1>허브 stub (C09 · UNS · AAS)</h1>
+  <p class="note">2차 범위의 자리 표시입니다. 바인딩은 정적 파일이고 값은 메모리에만 있습니다. 2초마다 새로 고칩니다.</p>
+  <section><h2>처리 건수</h2><div class="kpi" id="kpi"></div></section>
+  <section><h2>표준 레코드 최신값 (iiot.std → C14 자리)</h2><div id="std"></div></section>
+  <section><h2>UNS 경로 (C16 → C17 자리)</h2><div id="uns"></div></section>
+  <section><h2>AAS (C18 → C19 자리)</h2><div id="aas"></div></section>
+</main>
+<script>
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const time = ms => ms ? new Date(ms).toLocaleTimeString('ko-KR', {hour12:false}) + '.' + String(ms % 1000).padStart(3, '0') : '';
+const table = (heads, rows) => rows.length
+  ? '<table><tr>' + heads.map(h => '<th>' + h + '</th>').join('') + '</tr>' + rows.map(r => '<tr>' + r.map(c => '<td>' + esc(c) + '</td>').join('') + '</tr>').join('') + '</table>'
+  : '<div class="empty">아직 받은 값이 없습니다.</div>';
+const labels = { bindings:'바인딩', rawConsumed:'raw 수신', stdProduced:'std 발행', unmappedProduced:'미매핑', dlqProduced:'DLQ', stdConsumed:'std 소비' };
+async function get(u) { const r = await fetch(u); return r.json(); }
+async function tick() {
+  try {
+    const [o, std, uns, shells] = await Promise.all([get('/api/overview'), get('/api/std/latest'), get('/api/uns'), get('/api/aas/shells')]);
+    document.getElementById('kpi').innerHTML = Object.keys(labels).map(k => '<div><b>' + esc(o[k]) + '</b>' + labels[k] + '</div>').join('');
+    document.getElementById('std').innerHTML = table(['자산', '메트릭', '값', '단위', '품질', '수집 시각', '재전송', '원본'],
+      std.map(r => [r.asset_id, r.metric_id, r.value, r.unit, r.quality, time(r.ts_ms), r.is_historical ? '예' : '', r.edge_node_id + '/' + r.device_id + '/' + r.source_metric]));
+    document.getElementById('uns').innerHTML = table(['경로', '값', '단위', '품질', '시각'],
+      Object.entries(uns).map(([p, v]) => [p, v.value, v.unit, v.quality, time(v.ts)]));
+    const rows = [];
+    for (const s of shells.result) {
+      const sm = await get('/api/aas/shells/' + encodeURIComponent(s.id) + '/submodels/OperationalData');
+      for (const p of sm.submodelElements) rows.push([s.id, sm.idShort, p.idShort, p.value, time(p.timestamp)]);
+    }
+    document.getElementById('aas').innerHTML = table(['Shell', 'Submodel', 'idShort', '값', '시각'], rows);
+  } catch (e) { /* 다음 주기에 다시 */ }
+}
+tick(); setInterval(tick, 2000);
+</script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+# 개발용 PLAINTEXT 리스너 (호스트 19092). 단일 노드 변형에만 붙인다. 기본 설치에는 포함하지 않는다.
+# kafka-area.yaml 의 dev.plaintextListener: true 일 때 설치 도구가 이 파일을 더한다.
+# 접속 주체는 User:ANONYMOUS (super user 아님) 이고 catalog/acls.dev-plaintext.yaml 의 읽기 권한만 가진다.
+services:
+  kafka:
+    environment:
+      DEV_PLAINTEXT: "true"
+    ports:
+      - "127.0.0.1:19092:19092"

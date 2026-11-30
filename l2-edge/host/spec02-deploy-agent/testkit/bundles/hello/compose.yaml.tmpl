@@ -1,0 +1,46 @@
+# hello 번들 (스펙 02 §9): 헬스체크가 있는 작은 컨테이너 2개, 프로파일 2개.
+# 서비스 이름은 런타임 번들과 같게 지었다 (uplink 는 인증서 갱신 뒤 재시작 대상).
+# @@IMAGE@@ = iiot/hello@sha256:… , @@VERSION@@ = 번들 판 표시 (make-bundles.sh 가 채운다)
+services:
+  uplink:
+    image: ${IIOT_REGISTRY}/@@IMAGE@@
+    profiles: [core]
+    command: ["sh", "-c", "echo hello uplink @@VERSION@@ broker=$$IIOT_BROKER_URL; ls /connectors; touch /tmp/ready; exec sleep infinity"]
+    environment:
+      HELLO_VERSION: "@@VERSION@@"
+      IIOT_BROKER_URL: ${IIOT_BROKER_URL}
+      IIOT_CONTRACT_VER: ${IIOT_CONTRACT_VER}
+    volumes:
+      - /etc/iiot/certs:/certs:ro
+      - /opt/iiot/current/render/connectors:/connectors:ro
+      - ./config:/config:ro
+    tmpfs: [/tmp]
+    healthcheck:
+      # /tmp/hang 을 만들면 헬스가 깨진다 (S2-07 hang 주입). 재시작하면 tmpfs 라 지워진다
+      test: ["CMD-SHELL", "test -f /tmp/ready && test ! -f /tmp/hang"]
+      interval: 2s
+      timeout: 2s
+      retries: 2
+      start_period: 1s
+    restart: unless-stopped
+    stop_grace_period: 1s
+    cpus: 0.25
+    mem_limit: 32m
+  collector-opcua:
+    image: ${IIOT_REGISTRY}/@@IMAGE@@
+    profiles: [conn-opcua]
+    command: ["sh", "-c", "echo hello collector @@VERSION@@; touch /tmp/ready; exec sleep infinity"]
+    volumes:
+      - /opt/iiot/current/render/connectors:/connectors:ro
+    tmpfs: [/tmp]
+    healthcheck:
+      test: ["CMD-SHELL", "@@COLLECTOR_HEALTH@@"]
+      interval: 2s
+      timeout: 2s
+      retries: 2
+      start_period: 1s
+    restart: unless-stopped
+    stop_grace_period: 1s
+    cpus: 0.25
+    mem_limit: 32m
+@@EXTRA@@

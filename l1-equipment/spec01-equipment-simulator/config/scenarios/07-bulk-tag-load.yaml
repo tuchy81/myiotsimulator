@@ -1,0 +1,16 @@
+# 대량 태그 부하: 모든 가상 PLC의 모든 태그를 100ms마다 바꾼다 (burst).
+# 5,000개 규모로 보려면 SIM_CONFIG=/etc/sim/sim-load-20x250.yaml 로 띄우고 실행한다 (S1-03).
+name: bulk-tag-load
+title: 대량 태그 부하
+description: 20초 동안 전 태그 burst를 걸고 틱 지터 p95가 100ms 이내인지, 끝난 뒤 접속 상태가 정상인지 확인한다.
+steps:
+  - at: 0s
+    do: { fault: { kind: burst, plc: '*', durationSec: 20 } }
+  - at: 10s
+    expect: { engine: { jitterP95MaxMs: 100, minTags: 1 } }
+  - at: 20s
+    expect: { engine: { jitterP95MaxMs: 100 } }
+  - at: 21s
+    do: { clearFaults: {} }
+  - at: 22s
+    expect: { engine: { jitterP95MaxMs: 100 } }

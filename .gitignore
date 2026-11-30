@@ -3,15 +3,16 @@
 
 # Build
 build/
+!build-support/
 .gradle/
 out/
 *.class
 node_modules/
 dist/
+bin/
 
 # Local secrets / generated certs
-deploy/pki/out/
-deploy/compose/edges/*/
+**/pki/out/
 .env
 
 # IDE

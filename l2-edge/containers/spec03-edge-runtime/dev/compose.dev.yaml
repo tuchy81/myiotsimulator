@@ -1,0 +1,175 @@
+# 개발 모드 재정의 (스펙 03 §11.1). 번들에 넣지 않는다 (MUST).
+#   cd l2-edge/containers/spec03-edge-runtime
+#   docker compose --env-file dev/.env.example -f bundle/compose.yaml -f dev/compose.dev.yaml up -d
+# 운영과 다른 점: 다이제스트 대신 로컬 :dev 이미지, 파일 인증서(개발 CA), 손으로 쓴 커넥터 설정, 저널은 이름 있는 볼륨,
+# 디버깅 포트 게시(8181 uplink, 8182 health, 8183 cmd, 8184 collector-opcua, 8185 사이트 스텁, 18883 스텁 브로커), 메모리 한도 축소(개발 PC 8GB), 사이트 스텁·가짜 PLC·시뮬레이터.
+# 상대 경로는 첫 compose 파일의 디렉터리(bundle/) 기준이다.
+
+services:
+  localbus:
+    image: iiot/mosquitto:dev
+    build:
+      context: ../../../..
+      dockerfile: l2-edge/containers/spec03-edge-runtime/localbus/Dockerfile
+    mem_limit: 64m
+
+  uplink:
+    image: iiot/uplink-agent:dev
+    build: &java-build
+      context: ../../../..
+      dockerfile: l2-edge/containers/spec03-edge-runtime/docker/edge-java.Dockerfile
+      args: { MODULE: uplink }
+    mem_limit: 320m
+    ports: ["8181:8080"]
+    environment:
+      UPLINK_TEST_SEQ_SKIP_EVERY: ${DEV_SEQ_SKIP_EVERY:-0}
+      UPLINK_JOURNAL_MAX_BYTES: ${DEV_JOURNAL_MAX_BYTES:-0}
+    volumes: !override
+      - ${DEV_PKI_DIR:-../../../../shared/dev-pki/out}/edges/${DEV_EDGE_ID:-WELD-EDGE-012}/client.crt:/etc/iiot/certs/edge.crt:ro
+      - ${DEV_PKI_DIR:-../../../../shared/dev-pki/out}/edges/${DEV_EDGE_ID:-WELD-EDGE-012}/client.key:/etc/iiot/certs/edge.key:ro
+      - ${DEV_PKI_DIR:-../../../../shared/dev-pki/out}/edges/${DEV_EDGE_ID:-WELD-EDGE-012}/ca.crt:/etc/iiot/certs/ca.crt:ro
+      - uplink-journal:/var/lib/iiot/buffer
+      - ./config/localbus/credentials/c03:/etc/iiot-localbus/c03:ro
+
+  health:
+    image: iiot/health-agent:dev
+    build:
+      <<: *java-build
+      args: { MODULE: health-agent }
+    mem_limit: 256m
+    networks: [dev-debug]
+    ports: ["8182:8080"]
+    environment:
+      HEALTH_INTERVAL_SEC: ${DEV_HEALTH_INTERVAL_SEC:-15}
+    volumes: !override
+      - ../dev/run-iiot:/run/iiot:ro
+      - ./config/localbus/credentials/c05:/etc/iiot-localbus/c05:ro
+
+  cmd:
+    image: iiot/cmd-agent:dev
+    build:
+      <<: *java-build
+      args: { MODULE: cmd-agent }
+    mem_limit: 256m
+    ports: ["8183:8080"]
+    volumes: !override
+      - ${DEV_PKI_DIR:-../../../../shared/dev-pki/out}/trust:/etc/iiot/trust:ro
+      - ../dev/local:/etc/iiot/local:ro
+      - ${DEV_PKI_DIR:-../../../../shared/dev-pki/out}/edges/${DEV_EDGE_ID:-WELD-EDGE-012}/client.crt:/etc/iiot/certs/edge.crt:ro
+      - ${DEV_RENDER_DIR:-../dev/render}/connectors:/opt/iiot/current/render/connectors:ro
+      - cmd-data:/var/lib/iiot/cmd
+      - ./config/localbus/credentials/c04:/etc/iiot-localbus/c04:ro
+
+  collector-opcua:
+    image: iiot/collector:dev
+    build:
+      <<: *java-build
+      args: { MODULE: collector }
+    mem_limit: 320m
+    ports: ["8184:8080"]
+    volumes: !override
+      - ${DEV_RENDER_DIR:-../dev/render}/connectors:/opt/iiot/current/render/connectors:ro
+      - ./config/localbus/credentials/c01:/etc/iiot-localbus/c01:ro
+
+  collector-modbus:
+    image: iiot/collector:dev
+    mem_limit: 256m
+    volumes: !override
+      - ${DEV_RENDER_DIR:-../dev/render}/connectors:/opt/iiot/current/render/connectors:ro
+      - ./config/localbus/credentials/c01:/etc/iiot-localbus/c01:ro
+
+  collector-lora:
+    image: iiot/collector:dev
+    mem_limit: 256m
+    volumes: !override
+      - ${DEV_RENDER_DIR:-../dev/render}/connectors:/opt/iiot/current/render/connectors:ro
+      - ./config/localbus/credentials/c01:/etc/iiot-localbus/c01:ro
+
+  # ---- 시험 키트: 사이트 스텁 (브로커 + STATE 발행기 + NCMD 발신 + 명령 시험 서명기)
+  site-broker:
+    image: eclipse-mosquitto:2.0.20
+    profiles: [dev-stub]
+    restart: unless-stopped
+    networks:
+      edge-uplink:
+        aliases: [mqtt.p03.local, site-broker]
+    ports: ["18883:8883"]
+    mem_limit: 64m
+    volumes:
+      - ../testkit/site-broker:/mosquitto/config:ro
+      - ${DEV_PKI_DIR:-../../../../shared/dev-pki/out}:/pki:ro
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 8883 || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  site-stub:
+    image: iiot/edge-testkit:dev
+    build:
+      <<: *java-build
+      args: { MODULE: testkit }
+    profiles: [dev-stub]
+    restart: unless-stopped
+    networks: [edge-uplink]
+    depends_on:
+      site-broker: { condition: service_healthy }
+    ports: ["8185:8080"]
+    mem_limit: 256m
+    environment:
+      TESTKIT_MODE: site-stub
+      STUB_BROKER_URL: mqtts://mqtt.p03.local:8883
+      STUB_SITE: HHI-D01-P03
+      STUB_STATE_INITIAL: ${DEV_STATE_INITIAL:-online}
+    volumes:
+      - ${DEV_PKI_DIR:-../../../../shared/dev-pki/out}:/pki:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:8080/actuator/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 30s
+
+  # ---- 설비: 가짜 PLC (Modbus) 또는 스펙 01 시뮬레이터
+  fake-plc:
+    image: iiot/edge-testkit:dev
+    profiles: [dev-fakeplc]
+    restart: unless-stopped
+    networks: [edge-ot]
+    mem_limit: 192m
+    environment:
+      TESTKIT_MODE: fake-plc
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:8080/actuator/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 30s
+
+  # 스펙 01 시뮬레이터 (설정은 이미지에 들어 있다: PLC-03 = OPC UA 4842, Modbus 504). 1024 미만 포트 때문에 root로 돈다
+  plc-sim:
+    image: iiot/equipment-simulator:dev
+    profiles: [dev-sim]
+    restart: unless-stopped
+    hostname: plc-sim
+    user: "0:0"
+    networks: [edge-ot]
+    environment:
+      SIM_OPCUA_HOSTS: plc-sim
+    mem_limit: 512m
+
+  # LoRa LNS 자리의 브로커 (인증 없음, 개발용). mosquitto_pub으로 uplink를 흉내 낸다
+  lns:
+    image: eclipse-mosquitto:2.0.20
+    profiles: [dev-lora]
+    restart: unless-stopped
+    command: ["mosquitto", "-c", "/mosquitto-no-auth.conf"]
+    networks: [edge-ot]
+    mem_limit: 32m
+
+networks:
+  # edge-internal은 internal이라 포트를 게시할 수 없다. health의 디버깅 포트용
+  dev-debug: {}
+
+volumes:
+  uplink-journal: {}

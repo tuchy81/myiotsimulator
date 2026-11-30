@@ -1,0 +1,33 @@
+server:
+  port: 8080
+spring:
+  application:
+    name: uplink
+  main:
+    banner-mode: off
+management:
+  endpoints.web.exposure.include: health,prometheus
+  endpoint.health.show-details: always
+  metrics.tags:
+    component: uplink
+    instance: ${HOSTNAME:uplink}
+uplink:
+  broker-url: ${IIOT_BROKER_URL}
+  local-bus:
+    url: ${IIOT_LOCAL_BUS_URL:tcp://localbus:1883}
+    user: ${LOCAL_BUS_USER:c03}
+    password-file: ${LOCAL_BUS_PASSWORD_FILE:/etc/iiot-localbus/c03}
+  cert: ${UPLINK_CERT:/etc/iiot/certs/edge.crt}
+  key: ${UPLINK_KEY:/etc/iiot/certs/edge.key}
+  ca: ${UPLINK_CA:/etc/iiot/certs/ca.crt}
+  journal:
+    dir: ${UPLINK_JOURNAL_DIR:/var/lib/iiot/buffer}
+    retain-hours: ${IIOT_JOURNAL_RETAIN_HOURS:72}
+    replay-factor: ${IIOT_JOURNAL_REPLAY_FACTOR:5}
+    rewind-seconds: ${IIOT_JOURNAL_REWIND_SECONDS:10}
+    # 개발·시험용: 0이면 파티션 사용률(95%)만 본다
+    max-bytes: ${UPLINK_JOURNAL_MAX_BYTES:0}
+    # 실시간 유입이 없을 때의 재전송 속도 하한 (건/초)
+    replay-min-rate: ${UPLINK_REPLAY_MIN_RATE:1}
+  contract-ver: ${IIOT_CONTRACT_VER:1.0}
+  test-seq-skip-every: ${UPLINK_TEST_SEQ_SKIP_EVERY:0}

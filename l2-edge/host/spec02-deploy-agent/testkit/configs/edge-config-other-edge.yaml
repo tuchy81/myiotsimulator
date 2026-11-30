@@ -1,0 +1,8 @@
+# S2-11: 다른 엣지(WELD-EDGE-013)의 설정. WELD-EDGE-012 저장소에 넣으면 CONFIG_INVALID 가 돼야 한다
+apiVersion: iiot/v1
+kind: EdgeConfig
+edgeNodeId: WELD-EDGE-013
+groupId: HHI-D01-P03
+ring: ring-25
+brokerUrl: mqtts://mqtt.p03.local:8883
+profiles: [core]

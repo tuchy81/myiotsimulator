@@ -1,0 +1,23 @@
+# C15 경로에서 사이트 콘솔에 저장·게시하는 엣지 설정 (스펙 00 §8.2). 대상: 스펙 01 시뮬레이터의 PLC-03.
+apiVersion: iiot/v1
+kind: EdgeConfig
+edgeNodeId: WELD-EDGE-012
+groupId: HHI-D01-P03
+ring: ring-25
+brokerUrl: mqtts://mqtt.p03.local:8883
+profiles: [core, conn-opcua, cmd]
+journal: { retainHours: 72, replayFactor: 5, rewindSeconds: 10, commitMs: 1000 }
+devices:
+  - deviceId: PLC-03
+    connector: opcua
+    endpoint: opc.tcp://10.210.5.10:4842   # 중첩 Docker 안에서는 바깥 이름이 풀리지 않아 주소를 쓴다 (실제 설비도 IP다)
+    security: none
+    scanIntervalMs: 1000
+    tags:
+      - { tag: weld/current,    nodeId: 'ns=3;s="DB10"."Weld"."Current"',   type: Float, engUnit: A }
+      - { tag: weld/voltage,    nodeId: 'ns=3;s="DB10"."Weld"."Voltage"',   type: Float, engUnit: V }
+      - { tag: weld/current_sp, nodeId: 'ns=3;s="DB10"."Weld"."CurrentSp"', type: Float, engUnit: A }
+      - { tag: run/state,       nodeId: 'ns=3;s="DB10"."Run"."State"',      type: Int32 }
+    command:
+      base: 'ns=3;s="DB20"."Cmd"'
+      whitelist: [ { commandCode: 1201, tag: weld/current_sp, min: 80.0, max: 320.0 } ]

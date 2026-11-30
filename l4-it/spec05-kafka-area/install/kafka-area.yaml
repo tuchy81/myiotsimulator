@@ -1,0 +1,29 @@
+# Kafka 영역 설치 설정 (스펙 05 §3.2). Compose 단일 노드 변형 — 개발 PC(8GB)용 기본값.
+#   ./iiot-kafka install -f kafka-area.yaml
+# 운영 기준(컨트롤러 3 + 브로커 3, RF=3, min.insync.replicas=2)은 kafka-area.3node.yaml 을 쓴다.
+apiVersion: iiot/v1
+kind: KafkaAreaConfig
+division: D01
+bootstrap: kafka-d01.hhi.local:9093
+cluster:
+  controllers: 1
+  brokers: 1
+  storageGbPerBroker: 20
+  defaults: { replicationFactor: 1, minInsyncReplicas: 1 }
+auth:
+  mode: mtls              # mtls | oauthbearer (Compose 설치는 mtls 만 지원)
+  caFile: /etc/iiot-kafka/ca.pem
+schemaRegistry:
+  upstream: https://schema.hd.local   # 그룹 원본 (개발 환경에서는 연결하지 않는다)
+console:
+  oidcIssuer: https://sso.hd.local/realms/iiot   # 개발 환경에서는 설정 파일 사용자로 대신한다
+contractVer: "1.0"
+
+# ---- 아래는 Compose 설치 전용 확장 (스펙 발췌에 없는 값) ----
+dev:
+  pkiDir: ../../../shared/dev-pki/out   # 이 파일 기준 상대 경로. kafka/, kafka-clients/, ca.crt 가 있어야 한다
+  kafkaHeapMb: 384                      # 브로커 JVM 힙 (512 이하)
+  consoleUiPort: 3002
+  devOverlay: true                      # catalog/acls.dev.yaml (dev-test 계정, 허브 stub 용 c09-ingest 확장)을 합친다. 운영은 false
+  plaintextListener: false              # true 면 호스트 19092 에 PLAINTEXT 리스너(읽기 전용 ANONYMOUS)를 연다
+  schemaRegistry: false                 # true 면 Apicurio Registry(메모리 저장)를 함께 띄운다

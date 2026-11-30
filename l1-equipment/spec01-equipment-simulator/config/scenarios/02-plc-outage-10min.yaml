@@ -1,0 +1,16 @@
+# PLC 끊김 10분 (스펙 01 §6 예). 엣지에서는 DDEATH, 재연결 후 DBIRTH 를 본다 (S1-08).
+# 빨리 돌리려면 speed 를 준다: POST /api/scenarios/plc-outage-10min/run?speed=60 → 약 12초.
+name: plc-outage-10min
+title: PLC 끊김 10분
+description: 60초에 PLC-03 접속을 600초 동안 끊고, 700초에 복귀와 값 갱신 재개를 확인한다.
+steps:
+  - at: 0s
+    do: { model: { plc: PLC-03, tag: '"DB10"."Weld"."Current"', kind: sine, min: 200, max: 250, periodSec: 20 } }
+  - at: 60s
+    do: { fault: { kind: disconnect, plc: PLC-03, durationSec: 600 } }
+  - at: 120s
+    expect: { plc: PLC-03, connected: false }
+  - at: 700s
+    expect: { plc: PLC-03, connected: true, within: 10s }
+  - at: 705s
+    expect: { plc: PLC-03, tag: '"DB10"."Weld"."Current"', quality: GOOD, changing: true }

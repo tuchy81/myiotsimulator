@@ -1,0 +1,27 @@
+server:
+  port: 8080
+spring:
+  application:
+    name: edge-testkit
+  main:
+    banner-mode: off
+management:
+  endpoints.web.exposure.include: health,prometheus
+testkit:
+  # site-stub | fake-plc
+  mode: ${TESTKIT_MODE:site-stub}
+  stub:
+    broker-url: ${STUB_BROKER_URL:mqtts://mqtt.p03.local:8883}
+    cert: ${STUB_CERT:/pki/bridge/client.crt}
+    key: ${STUB_KEY:/pki/bridge/client.key}
+    ca: ${STUB_CA:/pki/ca.crt}
+    site: ${STUB_SITE:HHI-D01-P03}
+    initial-state: ${STUB_STATE_INITIAL:online}
+    auto-rebirth: ${STUB_AUTO_REBIRTH:false}
+    cmd-key: ${STUB_CMD_KEY:/pki/cmd-sign/cmd-sign-2026q4.key}
+  fake-plc:
+    port: ${FAKE_PLC_PORT:504}
+    command-base: ${FAKE_PLC_CMD_BASE:2000}
+logging:
+  level:
+    com.ghgande.j2mod: error

@@ -1,0 +1,10 @@
+# 개발 환경 전용 덧씌움 (스펙 05 §5, S5-12). 운영 설치에서는 읽지 않는다.
+# 콘솔과 검사기는 IIOT_CATALOG_OVERLAYS / --overlay 로 지정했을 때만 이 파일을 합친다.
+# 같은 이름의 주체는 권한을 합친다.
+principals:
+  - name: dev-test                   # 시험 키트 전용 계정 (명령 시험 발행기, 사이트 여러 곳을 흉내 내는 raw 생성기)
+    write: ["iiot.cmd.request.*", "iiot.raw.*", "iiot.device.birth.*", iiot.device.lifecycle, iiot.device.health]
+  - name: c09-ingest                 # 허브 stub(C09·C12·C14·C16·C18 자리 표시)이 인증서 하나로 돌 수 있게 넓힌다
+    read:  ["iiot.std.*", "iiot.unmapped.*", iiot.device.lifecycle, iiot.device.health]
+    write: [iiot.uns.state, iiot.device.state]
+    groups: ["c12-*", "c14-*", "c16-*", "c18-*"]

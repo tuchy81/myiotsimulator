@@ -1,0 +1,31 @@
+# 허브 stub 단독 실행. Kafka(스펙 05)가 떠 있어야 한다.
+#   docker compose -f l4-it/hub-stubs/deploy/compose.yaml up -d --build
+name: iiot-hub-stubs
+services:
+  hub-stub:
+    build:
+      context: ../../..
+      dockerfile: build-support/docker/java.Dockerfile
+      target: runtime
+      args: { SPEC_DIR: l4-it/hub-stubs, MODULE: hub-stub }
+    image: iiot/hub-stub:dev
+    restart: unless-stopped
+    environment:
+      STUB_KAFKA_BOOTSTRAP: ${KAFKA_BOOTSTRAP:-kafka-d01.hhi.local:9093}
+      STUB_KAFKA_AUTH: ${KAFKA_AUTH:-mtls}
+      JAVA_OPTS: "-Xmx160m -XX:+UseSerialGC -XX:TieredStopAtLevel=1"
+    volumes:
+      - ../../../shared/dev-pki/out/kafka-clients/c09-ingest:/certs:ro
+      - ../config:/etc/hub-stub:ro
+    ports: ["3003:8080"]
+    networks: [it]
+    mem_limit: 320m
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:8080/actuator/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+networks:
+  it:
+    name: ${IT_NETWORK:-iiot-kafka_it}
+    external: true

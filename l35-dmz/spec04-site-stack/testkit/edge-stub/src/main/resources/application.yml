@@ -1,0 +1,41 @@
+server:
+  port: 8080
+  shutdown: graceful
+
+spring:
+  application:
+    name: edge-stub
+  main:
+    banner-mode: off
+
+stub:
+  site: ${STUB_SITE:HHI-D01-P03}
+  broker-url: ${STUB_BROKER_URL:mqtts://mqtt.p03.local:8883}
+  ca-cert: ${STUB_CA_CERT:/pki/ca.crt}
+  ca-key: ${STUB_CA_KEY:/pki/ca.key}
+  cert-mode: ${STUB_CERT_MODE:ca}
+  cert-dir: ${STUB_CERT_DIR:/pki/edges}
+  est-url: ${STUB_EST_URL:https://est.p03.local:8443}
+  est-tokens: ${STUB_EST_TOKENS:}
+  edges: ${STUB_EDGES:1}
+  edge-prefix: ${STUB_EDGE_PREFIX:STUB-EDGE-}
+  edge-start: ${STUB_EDGE_START:1}
+  devices: ${STUB_DEVICES:1}
+  tags: ${STUB_TAGS:10}
+  period-ms: ${STUB_PERIOD_MS:1000}
+  health-period-ms: ${STUB_HEALTH_PERIOD_MS:60000}
+  autostart: ${STUB_AUTOSTART:true}
+  connect-rate: ${STUB_CONNECT_RATE:10}
+  rewind-seconds: ${STUB_REWIND_SECONDS:10}
+  replay-factor: ${STUB_REPLAY_FACTOR:5}
+  buffer-max-samples: ${STUB_BUFFER_MAX_SAMPLES:36000}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+logging:
+  level:
+    root: INFO

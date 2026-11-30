@@ -1,0 +1,31 @@
+# 명령 거부 (S1-06). 사유 3·4·5·9와 cmdReject 장애.
+name: command-reject
+title: 명령 거부
+description: 운전 상태 불일치(3), 범위 밖(4), 알 수 없는 명령(5), 엣지 하트비트 없음(9), cmdReject 장애의 NAK 사유를 확인한다.
+steps:
+  - at: 0s
+    do: { value: { plc: PLC-03, tag: '"DB10"."Run"."State"', value: 0 } }       # 정지 상태
+  - at: 1s
+    do: { command: { plc: PLC-03, code: 1201, value: 250 } }
+  - at: 2s
+    expect: { command: { outcome: NAK, reason: 3 } }
+  - at: 2s
+    do: { value: { plc: PLC-03, tag: '"DB10"."Run"."State"', value: 1 } }
+  - at: 3s
+    do: { command: { plc: PLC-03, code: 1201, value: 500 } }
+  - at: 4s
+    expect: { command: { outcome: NAK, reason: 4 } }
+  - at: 4s
+    do: { command: { plc: PLC-03, code: 9999, value: 1 } }
+  - at: 5s
+    expect: { command: { outcome: NAK, reason: 5 } }
+  - at: 5s
+    do: { fault: { kind: cmdReject, plc: PLC-03, reason: 3, durationSec: 3 } }
+  - at: 6s
+    do: { command: { plc: PLC-03, code: 1201, value: 250 } }
+  - at: 7s
+    expect: { command: { outcome: NAK, reason: 3 } }
+  - at: 13s
+    do: { command: { plc: PLC-03, code: 1201, value: 250, heartbeat: false } }  # HB_EDGE가 5초 넘게 멈춤
+  - at: 14s
+    expect: { command: { outcome: NAK, reason: 9 } }

@@ -1,0 +1,5 @@
+# 설치 도구가 만드는 파일
+install/compose/.env
+install/out/
+console/ui/node_modules/
+console/ui/dist/

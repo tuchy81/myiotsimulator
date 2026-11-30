@@ -1,0 +1,21 @@
+# 명령 수락 (S1-05, S1-07). 시뮬레이터가 엣지 역할로 명령 영역 핸드셰이크를 수행한다.
+name: command-accept
+title: 명령 수락
+description: 운전 중 상태에서 전류 설정값 명령(1201)을 보내 ACK→DONE을 확인하고, 같은 CMD_SEQ 재전송은 다시 실행하지 않는지 본다.
+steps:
+  - at: 0s
+    do: { value: { plc: PLC-03, tag: '"DB10"."Run"."State"', value: 1 } }       # 운전 중으로 고정
+  - at: 1s
+    do: { command: { plc: PLC-03, code: 1201, value: 250 } }
+  - at: 2s
+    expect: { command: { outcome: DONE, result: 250, executed: true, withinMs: 1000 } }   # REQ→DONE 1초 이내
+  - at: 2s
+    expect: { plc: PLC-03, tag: '"DB10"."Weld"."CurrentSp"', equals: 250 }
+  - at: 3s
+    do: { model: { plc: PLC-03, tag: '"DB10"."Weld"."CurrentSp"', kind: constant, value: 240 } }   # 그 사이 값이 바뀜
+  - at: 4s
+    do: { command: { plc: PLC-03, code: 1201, value: 300, seq: repeat } }       # 같은 CMD_SEQ 재전송
+  - at: 5s
+    expect: { command: { outcome: DONE, result: 250, executed: false } }        # 직전 결과만 돌려줌
+  - at: 5s
+    expect: { plc: PLC-03, tag: '"DB10"."Weld"."CurrentSp"', equals: 240 }      # 다시 실행하지 않음

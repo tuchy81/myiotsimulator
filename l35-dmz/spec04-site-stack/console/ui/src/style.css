@@ -1,0 +1,17 @@
+html, body, #app { height: 100%; margin: 0; }
+body { font-family: 'Pretendard', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; background: #f3f4f6; color: #1f2937; }
+.page-title { display: flex; align-items: center; gap: 12px; margin: 0 0 12px; }
+.page-title h2 { margin: 0; font-size: 18px; }
+.page-title .spacer { flex: 1; }
+.card { margin-bottom: 12px; }
+.card-title { font-weight: 600; }
+.mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+.muted { color: #6b7280; font-size: 12px; }
+.pre { background: #111827; color: #e5e7eb; padding: 12px; border-radius: 4px; overflow: auto; max-height: 420px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; white-space: pre; margin: 0; }
+.stat { text-align: center; }
+.stat .v { font-size: 26px; font-weight: 700; }
+.stat .l { color: #6b7280; font-size: 13px; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+.el-button + .el-button { margin-left: 0; }
+.actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.warn-row { --el-table-tr-bg-color: #fef3c7; }

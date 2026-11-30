@@ -1,0 +1,65 @@
+// Package paths 는 스펙 02 §3 의 파일 배치를 한곳에 모은다. Root 접두어로 시험에서 바꿀 수 있다.
+package paths
+
+import (
+	"path/filepath"
+	"strings"
+)
+
+type Paths struct{ Root string }
+
+func New(root string) Paths {
+	if root == "" {
+		root = "/"
+	}
+	return Paths{Root: root}
+}
+
+func (p Paths) j(parts ...string) string {
+	return filepath.Join(append([]string{p.Root}, parts...)...)
+}
+
+func (p Paths) EtcDir() string    { return p.j("etc/iiot") }
+func (p Paths) AgentYAML() string { return p.j("etc/iiot/agent.yaml") }
+func (p Paths) TrustDir() string  { return p.j("etc/iiot/trust") }
+func (p Paths) CosignPub() string { return p.j("etc/iiot/trust/cosign.pub") }
+func (p Paths) CARoots() string   { return p.j("etc/iiot/trust/ca-roots.pem") }
+func (p Paths) CertsDir() string  { return p.j("etc/iiot/certs") }
+func (p Paths) EdgeCrt() string   { return p.j("etc/iiot/certs/edge.crt") }
+func (p Paths) CACrt() string     { return p.j("etc/iiot/certs/ca.crt") }
+func (p Paths) EdgeKey() string   { return p.j("etc/iiot/certs/edge.key") } // --dev 전용
+func (p Paths) KeyRef() string    { return p.j("etc/iiot/certs/key.ref") }
+
+func (p Paths) OptDir() string         { return p.j("opt/iiot") }
+func (p Paths) ReleasesDir() string    { return p.j("opt/iiot/releases") }
+func (p Paths) EdgeConfigsDir() string { return p.j("opt/iiot/edge-config") }
+func (p Paths) Current() string        { return p.j("opt/iiot/current") }
+
+// ReleaseDir: /opt/iiot/releases/{digest}
+func (p Paths) ReleaseDir(digest string) string { return filepath.Join(p.ReleasesDir(), digest) }
+
+// EdgeConfigFile: /opt/iiot/edge-config/{digest}/edge-config.yaml
+func (p Paths) EdgeConfigFile(digest string) string {
+	return filepath.Join(p.EdgeConfigsDir(), digest, "edge-config.yaml")
+}
+
+func (p Paths) StateDir() string    { return p.j("var/lib/iiot/agent") }
+func (p Paths) StateFile() string   { return p.j("var/lib/iiot/agent/state.json") }
+func (p Paths) LockFile() string    { return p.j("var/lib/iiot/agent/lock") }
+func (p Paths) BufferDir() string   { return p.j("var/lib/iiot/buffer") }
+func (p Paths) RunDir() string      { return p.j("run/iiot") }
+func (p Paths) MetricsFile() string { return p.j("run/iiot/host-metrics.json") }
+func (p Paths) TPMDevice() string   { return "/dev/tpmrm0" }
+
+// ValidDigest 는 디렉터리 이름으로 쓰기 전에 다이제스트 형식을 확인한다.
+func ValidDigest(d string) bool {
+	if !strings.HasPrefix(d, "sha256:") || len(d) != 71 {
+		return false
+	}
+	for _, c := range d[7:] {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}

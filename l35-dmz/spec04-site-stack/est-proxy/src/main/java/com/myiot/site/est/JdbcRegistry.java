@@ -1,0 +1,69 @@
+package com.myiot.site.est;
+
+import java.util.List;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Component;
+
+/** 콘솔 DB(PostgreSQL) 구현. 스키마는 콘솔 API의 Flyway가 만든다 (console/api/.../db/migration). */
+@Component
+public class JdbcRegistry implements Registry {
+    private final JdbcTemplate jdbc;
+
+    public JdbcRegistry(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    @Override
+    public Edge findEdge(String id) {
+        List<Edge> l = jdbc.query("select edge_node_id, group_id, status from edge where edge_node_id = ?",
+                (rs, i) -> new Edge(rs.getString(1), rs.getString(2), rs.getString(3)), id);
+        return l.isEmpty() ? null : l.get(0);
+    }
+
+    @Override
+    public Token findToken(String hash) {
+        List<Token> l = jdbc.query("select id, edge_node_id, expires_at, used_at, revoked_at from enroll_token where token_hash = ?",
+                (rs, i) -> new Token(rs.getLong(1), rs.getString(2), rs.getLong(3), (Long) rs.getObject(4), (Long) rs.getObject(5)), hash);
+        return l.isEmpty() ? null : l.get(0);
+    }
+
+    @Override
+    public boolean claimToken(long id, long now) {
+        return jdbc.update("update enroll_token set used_at = ? where id = ? and used_at is null and revoked_at is null", now, id) == 1;
+    }
+
+    @Override
+    public void releaseToken(long id) {
+        jdbc.update("update enroll_token set used_at = null where id = ?", id);
+    }
+
+    @Override
+    public boolean hasValidCert(String edge, long now) {
+        Integer n = jdbc.queryForObject("select count(*) from cert where edge_node_id = ? and revoked_at is null and not_after > ?", Integer.class, edge, now);
+        return n != null && n > 0;
+    }
+
+    @Override
+    public CertRow findCert(String serial) {
+        List<CertRow> l = jdbc.query("select serial, edge_node_id, not_after, revoked_at from cert where serial = ?",
+                (rs, i) -> new CertRow(rs.getString(1), rs.getString(2), rs.getLong(3), (Long) rs.getObject(4)), serial);
+        return l.isEmpty() ? null : l.get(0);
+    }
+
+    @Override
+    public void saveCert(String serial, String edge, String subject, long notBefore, long notAfter, String via) {
+        jdbc.update("insert into cert(serial, edge_node_id, subject, not_before, not_after, issued_via) values (?,?,?,?,?,?)",
+                serial, edge, subject, notBefore, notAfter, via);
+    }
+
+    @Override
+    public void markEnrolled(String edge) {
+        jdbc.update("update edge set status = 'ENROLLED' where edge_node_id = ? and status = 'REGISTERED'", edge);
+    }
+
+    @Override
+    public void recordEvent(long ts, String edge, String action, String result, int status, String reason, String serial, Long notAfter, String remote) {
+        jdbc.update("insert into cert_event(ts, edge_node_id, action, result, http_status, reason, serial, not_after, remote_addr) values (?,?,?,?,?,?,?,?,?)",
+                ts, edge, action, result, status, reason, serial, notAfter, remote);
+    }
+}

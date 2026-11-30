@@ -1,0 +1,26 @@
+# 범용 템플릿 부하 설정 (스펙 01 §4.2, S1-03): 가상 PLC 20대 × 태그 250개 = 5,000개.
+# 실행: SIM_CONFIG=/etc/sim/sim-load-20x250.yaml (deploy/compose.yaml 의 SIM_CONFIG 변수). 메모리 한도는 768MB로 올린다.
+# 태그 이름 "GEN"."Tag0001"–"Tag0250", Modbus 주소는 태그마다 2워드씩 0부터, 명령 영역 "DB20"."Cmd" / HR 2000.
+apiVersion: sim/v1
+seed: 20261130
+plcs:
+  - { deviceId: GEN-01, template: generic, tagCount: 250, opcua: { port: 4840, namespaceIndex: 3 }, modbus: { port: 502 } }
+  - { deviceId: GEN-02, template: generic, tagCount: 250, opcua: { port: 4841, namespaceIndex: 3 }, modbus: { port: 503 } }
+  - { deviceId: GEN-03, template: generic, tagCount: 250, opcua: { port: 4842, namespaceIndex: 3 }, modbus: { port: 504 } }
+  - { deviceId: GEN-04, template: generic, tagCount: 250, opcua: { port: 4843, namespaceIndex: 3 }, modbus: { port: 505 } }
+  - { deviceId: GEN-05, template: generic, tagCount: 250, opcua: { port: 4844, namespaceIndex: 3 }, modbus: { port: 506 } }
+  - { deviceId: GEN-06, template: generic, tagCount: 250, opcua: { port: 4845, namespaceIndex: 3 }, modbus: { port: 507 } }
+  - { deviceId: GEN-07, template: generic, tagCount: 250, opcua: { port: 4846, namespaceIndex: 3 }, modbus: { port: 508 } }
+  - { deviceId: GEN-08, template: generic, tagCount: 250, opcua: { port: 4847, namespaceIndex: 3 }, modbus: { port: 509 } }
+  - { deviceId: GEN-09, template: generic, tagCount: 250, opcua: { port: 4848, namespaceIndex: 3 }, modbus: { port: 510 } }
+  - { deviceId: GEN-10, template: generic, tagCount: 250, opcua: { port: 4849, namespaceIndex: 3 }, modbus: { port: 511 } }
+  - { deviceId: GEN-11, template: generic, tagCount: 250, opcua: { port: 4850, namespaceIndex: 3 }, modbus: { port: 512 } }
+  - { deviceId: GEN-12, template: generic, tagCount: 250, opcua: { port: 4851, namespaceIndex: 3 }, modbus: { port: 513 } }
+  - { deviceId: GEN-13, template: generic, tagCount: 250, opcua: { port: 4852, namespaceIndex: 3 }, modbus: { port: 514 } }
+  - { deviceId: GEN-14, template: generic, tagCount: 250, opcua: { port: 4853, namespaceIndex: 3 }, modbus: { port: 515 } }
+  - { deviceId: GEN-15, template: generic, tagCount: 250, opcua: { port: 4854, namespaceIndex: 3 }, modbus: { port: 516 } }
+  - { deviceId: GEN-16, template: generic, tagCount: 250, opcua: { port: 4855, namespaceIndex: 3 }, modbus: { port: 517 } }
+  - { deviceId: GEN-17, template: generic, tagCount: 250, opcua: { port: 4856, namespaceIndex: 3 }, modbus: { port: 518 } }
+  - { deviceId: GEN-18, template: generic, tagCount: 250, opcua: { port: 4857, namespaceIndex: 3 }, modbus: { port: 519 } }
+  - { deviceId: GEN-19, template: generic, tagCount: 250, opcua: { port: 4858, namespaceIndex: 3 }, modbus: { port: 520 } }
+  - { deviceId: GEN-20, template: generic, tagCount: 250, opcua: { port: 4859, namespaceIndex: 3 }, modbus: { port: 521 } }

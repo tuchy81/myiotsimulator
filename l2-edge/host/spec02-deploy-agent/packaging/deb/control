@@ -1,0 +1,12 @@
+Package: iiot-agent
+Version: @VERSION@
+Section: admin
+Priority: optional
+Architecture: amd64
+Depends: docker-ce | docker.io | moby-engine, docker-compose-plugin | docker-compose-v2
+Recommends: chrony, tpm2-tools
+Maintainer: IIoT Platform P2 <iiot-p2@example.invalid>
+Description: IIoT edge deploy agent (C15)
+ The only software installed by hand on an edge PC. Enrolls the edge (EST),
+ pulls signed bundles from the site registry and keeps the edge containers
+ in the desired state. Updated only as an OS package, never by a bundle.

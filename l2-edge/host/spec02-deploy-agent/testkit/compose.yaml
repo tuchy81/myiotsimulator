@@ -1,0 +1,71 @@
+# 스펙 02 시험 키트 (스펙 02 §9): 개발용 레지스트리 + 모의 EST + 엣지 호스트 흉내(DinD).
+# 실행: testkit/kit.sh up  (flock 은 스크립트 밖에서 잡는다. README 참고)
+name: iiot-agent-kit
+
+networks:
+  default:
+    name: iiot-agent-kit
+
+services:
+  registry:
+    image: registry:2
+    restart: unless-stopped
+    mem_limit: 128m
+    ports: ["5001:5000"]
+    environment:
+      REGISTRY_STORAGE_DELETE_ENABLED: "true"
+    networks:
+      default:
+        aliases: [harbor.p03.local]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:5000/v2/"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  mock-est:
+    image: iiot/mock-est:dev
+    build:
+      context: ../../../..
+      dockerfile: l2-edge/host/spec02-deploy-agent/Dockerfile
+      target: mock-est
+    restart: unless-stopped
+    mem_limit: 64m
+    ports: ["8444:8443"]
+    environment:
+      # 등록 목록 (edge:group). 토큰은 "토큰:엣지[:ttl초[:유효일수]]"
+      EST_EDGES: ${EST_EDGES:-WELD-EDGE-012:HHI-D01-P03,WELD-EDGE-013:HHI-D01-P03}
+      EST_TOKENS: ${EST_TOKENS:-dev-token-012:WELD-EDGE-012}
+      EST_VALID_DAYS: ${EST_VALID_DAYS:-365}
+    volumes:
+      - ../../../../shared/dev-pki/out:/pki:ro
+    networks:
+      default:
+        aliases: [est.p03.local]
+
+  edge-host:
+    image: iiot/edge-host:dev
+    build:
+      context: ../../../..
+      dockerfile: l2-edge/host/spec02-deploy-agent/Dockerfile
+      target: edge-host
+    privileged: true          # DinD. 개발 환경 전용
+    hostname: edge-host
+    mem_limit: 1g
+    stop_grace_period: 10s
+    environment:
+      IIOT_REGISTRY: ${IIOT_REGISTRY:-harbor.p03.local:5000}
+      IIOT_REGISTRY_PLAIN_HTTP: ${IIOT_REGISTRY_PLAIN_HTTP:-true}
+      IIOT_RA: ${IIOT_RA:-https://est.p03.local:8443}
+      IIOT_EDGE_ID: ${IIOT_EDGE_ID:-WELD-EDGE-012}
+      IIOT_ENROLL_TOKEN: ${IIOT_ENROLL_TOKEN:-}
+      IIOT_AUTO_ENROLL: ${IIOT_AUTO_ENROLL:-false}
+      IIOT_SYNC_INTERVAL: ${IIOT_SYNC_INTERVAL:-}
+      IIOT_HEALTH_INTERVAL: ${IIOT_HEALTH_INTERVAL:-}
+      IIOT_CERT_CHECK_INTERVAL: ${IIOT_CERT_CHECK_INTERVAL:-}
+      IIOT_HEALTH_GATE: ${IIOT_HEALTH_GATE:-}
+    volumes:
+      - ../../../../shared/dev-pki/out/trust:/trust-src:ro
+    depends_on:
+      registry: { condition: service_healthy }
+      mock-est: { condition: service_healthy }

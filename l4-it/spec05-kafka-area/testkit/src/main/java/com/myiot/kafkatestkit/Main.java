@@ -1,0 +1,56 @@
+package com.myiot.kafkatestkit;
+
+/** 스펙 05 §7 시험 키트. 하위 명령: raw-gen, cmd-pub, catalog-check. */
+public final class Main {
+    private Main() {}
+
+    public static void main(String[] argv) throws Exception {
+        if (argv.length == 0) usage(2);
+        int code;
+        try {
+            code = switch (argv[0]) {
+                case "raw-gen" -> RawGenerator.run(new Args(argv, 1));
+                case "cmd-pub" -> CommandPublisher.run(new Args(argv, 1));
+                case "catalog-check" -> CatalogChecker.run(new Args(argv, 1));
+                case "help", "--help", "-h" -> usage(0);
+                default -> usage(2);
+            };
+        } catch (IllegalArgumentException e) {
+            System.err.println("오류: " + e.getMessage());
+            code = 2;
+        }
+        System.exit(code);
+    }
+
+    private static int usage(int code) {
+        System.err.println("""
+                사용법: testkit <명령> [옵션]
+
+                raw-gen        브리지를 흉내 내 iiot.raw.{site}, iiot.device.birth.{site}, iiot.device.lifecycle,
+                               iiot.device.health 에 스펙 00 형식의 레코드를 쓴다
+                  --bootstrap host:port      (기본 kafka-d01.hhi.local:9093, 환경변수 KAFKA_BOOTSTRAP)
+                  --cert --key --ca          PEM 경로 (기본 /pki/bridge/client.{crt,key}, /pki/ca.crt)
+                  --sites A,B                사이트 코드 (기본 HHI-D01-P03). 인증서 하나로 여러 사이트를 쓰려면 dev-test 인증서
+                  --edges N --devices N --tags N   사이트당 엣지, 엣지당 장치, 장치당 태그 (기본 2, 1, 20)
+                  --period-ms N              DDATA 주기 (기본 1000)
+                  --health-period-s N        health 주기 (기본 10)
+                  --duration-s N             실행 시간. 0 이면 멈출 때까지 (기본 30)
+                  --bridge-id ID             bridgeId 헤더 (기본 bridge-{site})
+                  --no-death                 끝낼 때 DDEATH·NDEATH 를 쓰지 않는다
+
+                cmd-pub        개발 키로 서명한 명령(JWS)을 iiot.cmd.request.{site} 에 쓴다. 개발 환경 전용 (--dev 필수)
+                  --dev --site S --edge E --device D [--tag weld/current_sp] [--command-code 1201]
+                  --value 245.0 --value-type Float [--unit A] [--risk L2] [--ttl-s 10]
+                  --sign-key /pki/cmd-sign/cmd-sign-2026q4.key [--kid cmd-sign-2026q4]
+                  --cert --key --ca          (기본 /pki/kafka-clients/dev-test/client.{crt,key})
+
+                catalog-check  클러스터와 카탈로그의 차이를 출력한다. 차이가 있으면 종료 코드 1, 오류는 2
+                  --catalog-dir DIR [--overlay acls.dev.yaml] [--area kafka-area.yaml | --rf N]
+                  --sites A,B | (생략하면 iiot.raw.* 토픽에서 추정)  [--stopped-sites C]
+                  --production               운영 규칙도 검사 (dev-test 없음, iiot.cmd.request.* 쓰기는 c10-command 만)
+                  --offline                  클러스터 없이 카탈로그 파일의 규칙만 검사
+                  --cert --key --ca          (기본 /pki/kafka-clients/iiot-kafka-admin/client.{crt,key})
+                """);
+        return code;
+    }
+}

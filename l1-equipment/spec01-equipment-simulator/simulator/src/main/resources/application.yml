@@ -1,0 +1,23 @@
+server:
+  port: 8090
+spring:
+  application:
+    name: equipment-simulator
+  main:
+    banner-mode: off
+management:
+  endpoints.web.exposure.include: health,prometheus,info
+  endpoint.health.show-details: always
+sim:
+  config: ${SIM_CONFIG:/etc/sim/sim.yaml}
+  scenarios-dir: ${SIM_SCENARIOS_DIR:/etc/sim/scenarios}
+  csv-dir: ${SIM_CSV_DIR:/var/sim/csv}
+  runs-dir: ${SIM_RUNS_DIR:/tmp/sim-runs}
+  # OPC UA 엔드포인트 URL에 넣을 호스트 이름 (쉼표 구분). 첫 번째가 화면에 표시된다.
+  opcua-hosts: ${SIM_OPCUA_HOSTS:plc-sim,localhost}
+  mqtt:
+    enabled: ${SIM_MQTT_ENABLED:}
+    broker-url: ${SIM_MQTT_BROKER_URL:}
+  lns:
+    enabled: ${SIM_LNS_ENABLED:}
+    broker-url: ${SIM_LNS_BROKER_URL:}

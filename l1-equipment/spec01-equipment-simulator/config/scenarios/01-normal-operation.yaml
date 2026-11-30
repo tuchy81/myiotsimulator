@@ -1,0 +1,17 @@
+# 정상 운전: 값이 갱신되고 품질이 GOOD이며 접속을 받는 상태인지 본다.
+name: normal-operation
+title: 정상 운전
+description: 용접 전류 모델을 정하고 값 갱신·품질·접속 상태·틱 지터를 확인한다.
+steps:
+  - at: 0s
+    do: { model: { plc: PLC-03, tag: '"DB10"."Weld"."Current"', kind: sine, min: 200, max: 250, periodSec: 20, noise: 1.0 } }
+  - at: 1s
+    expect: { plc: PLC-03, connected: true }
+  - at: 2s
+    expect: { plc: PLC-03, tag: '"DB10"."Weld"."Current"', quality: GOOD, min: 190, max: 260, changing: true }
+  - at: 3s
+    expect: { plc: PLC-03, tag: '"DB10"."Weld"."CurrentSp"', quality: GOOD, changing: false }
+  - at: 5s
+    expect: { plc: PUMP-01, tag: '"DB30"."Pump"."Speed"', quality: GOOD, min: 1350, max: 1550, changing: true }
+  - at: 7s
+    expect: { engine: { jitterP95MaxMs: 100 } }

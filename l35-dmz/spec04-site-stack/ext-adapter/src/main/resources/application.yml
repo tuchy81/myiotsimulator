@@ -1,0 +1,43 @@
+server:
+  port: 8082
+  shutdown: graceful
+
+spring:
+  application:
+    name: ext-adapter
+  main:
+    banner-mode: off
+  task:
+    scheduling:
+      pool:
+        size: 2
+
+ext:
+  site: ${EXT_SITE:HHI-D01-P03}
+  mqtt-url: ${EXT_MQTT_URL:mqtts://mqtt.p03.local:8884}
+  cert: ${EXT_CERT:/certs/client.crt}
+  key: ${EXT_KEY:/certs/client.key}
+  ca: ${EXT_CA:/certs/ca.crt}
+  console-url: ${EXT_CONSOLE_URL:http://console-api:8080}
+  console-token: ${EXT_CONSOLE_TOKEN:dev-internal-token}
+  sources-file: ${EXT_SOURCES_FILE:}
+  sources-poll-ms: ${EXT_SOURCES_POLL_MS:15000}
+  spool-dir: ${EXT_SPOOL_DIR:/var/lib/iiot/ext-spool}
+  spool-max-bytes: ${EXT_SPOOL_MAX_BYTES:67108864}
+  spool-max-age-ms: ${EXT_SPOOL_MAX_AGE_MS:86400000}
+  replay-per-sec: ${EXT_REPLAY_PER_SEC:500}
+  health-period-ms: ${EXT_HEALTH_PERIOD_MS:60000}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+logging:
+  level:
+    root: INFO

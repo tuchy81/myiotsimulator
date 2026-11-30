@@ -1,0 +1,19 @@
+# 명령 무응답과 재읽기 불일치 (S1-06). 엣지에서는 E_PLC_TIMEOUT, E_READBACK 을 본다.
+name: command-no-response
+title: 명령 무응답
+description: cmdTimeout 장애에서 ACK·NAK가 2초 안에 오지 않는지, readbackDrift 장애에서 CMD_RESULT가 목표값과 다른지 확인한다.
+steps:
+  - at: 0s
+    do: { value: { plc: PLC-03, tag: '"DB10"."Run"."State"', value: 1 } }
+  - at: 0s
+    do: { fault: { kind: cmdTimeout, plc: PLC-03, durationSec: 5 } }
+  - at: 1s
+    do: { command: { plc: PLC-03, code: 1201, value: 250 } }                    # 2초 기다리고 TIMEOUT
+  - at: 4s
+    expect: { command: { outcome: TIMEOUT } }
+  - at: 6s
+    do: { fault: { kind: readbackDrift, plc: PLC-03, drift: 5, durationSec: 5 } }
+  - at: 7s
+    do: { command: { plc: PLC-03, code: 1201, value: 200 } }
+  - at: 8s
+    expect: { command: { outcome: DONE, resultNot: 200, result: 205 } }

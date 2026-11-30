@@ -1,0 +1,15 @@
+# 통합 실행에서 엣지 개발 모드 compose 위에 덧씌운다: 시뮬레이터 화면(8090)을 호스트에 연다.
+services:
+  plc-sim:
+    ports: ["8090:8090"]
+
+# Docker 기본 주소 풀(네트워크 약 30개)이 다른 프로젝트로 차 있어도 뜨도록 서브넷을 직접 준다.
+networks:
+  edge-internal:
+    ipam: { config: [ { subnet: 10.210.1.0/24 } ] }
+  edge-ot:
+    ipam: { config: [ { subnet: 10.210.2.0/24 } ] }
+  edge-uplink:
+    ipam: { config: [ { subnet: 10.210.3.0/24 } ] }
+  dev-debug:
+    ipam: { config: [ { subnet: 10.210.4.0/24 } ] }

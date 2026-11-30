@@ -3,6 +3,8 @@
 **/.gradle
 **/node_modules
 **/dist
+**/pki/out
+**/out
 docs
-deploy/pki/out
-*.html
+legacy
+iot.zip*

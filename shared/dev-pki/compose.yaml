@@ -1,0 +1,15 @@
+# 개발용 PKI 생성. 모든 파트의 compose가 이 결과(shared/dev-pki/out)를 읽기 전용으로 마운트한다.
+#   docker compose -f shared/dev-pki/compose.yaml run --rm pki-init
+name: iiot-dev-pki
+services:
+  pki-init:
+    build: .
+    image: iiot/dev-pki:dev
+    environment:
+      OWNER: "${UID:-1000}:${GID:-1000}"
+      SITE: ${SITE:-HHI-D01-P03}
+      EDGES: ${EDGES:-WELD-EDGE-012}
+    volumes:
+      - ./out:/pki/out
+    network_mode: none
+    restart: "no"

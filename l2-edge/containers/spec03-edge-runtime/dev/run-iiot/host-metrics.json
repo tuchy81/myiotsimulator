@@ -1,0 +1,6 @@
+{ "ts": 1795400060000, "cpuPct": 12.5, "memPct": 41.0,
+  "disk": { "rootPct": 22.0, "bufferPct": 3.1 },
+  "clockOffsetMs": 3, "dockerVer": "28.5.0",
+  "deployRev": "sha256:dev", "configRev": "sha256:dev",
+  "certDaysLeft": 334, "unhealthy": 0, "restarts": 0,
+  "containers": [ { "name": "uplink", "state": "running", "health": "healthy", "restarts": 0 } ] }

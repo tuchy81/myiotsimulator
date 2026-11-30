@@ -1,0 +1,10 @@
+{ "site": "{{site}}",
+  "bootstrapServers": "kafka:9092",
+  "principal": "bridge-{{site}}",
+  "auth": "plaintext",
+  "topics": {
+    "write": ["iiot.raw.{{site}}", "iiot.device.birth.{{site}}", "iiot.device.lifecycle",
+              "iiot.device.health", "iiot.cmd.result", "iiot.device.shadow.reported"],
+    "read":  ["iiot.cmd.request.{{site}}", "iiot.device.shadow.desired.{{site}}"] },
+  "caCert": null,
+  "contractVer": "1.0" }

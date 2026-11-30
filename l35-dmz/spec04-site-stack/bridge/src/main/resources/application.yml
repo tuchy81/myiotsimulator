@@ -1,0 +1,47 @@
+server:
+  port: 8081
+  shutdown: graceful
+
+spring:
+  application:
+    name: bridge
+  main:
+    banner-mode: off
+
+# C07 사이트 브리지 (스펙 04 §5). site.yaml의 bridge.* 값이 설치 스크립트를 거쳐 환경변수로 들어온다.
+bridge:
+  site: ${BRIDGE_SITE:HHI-D01-P03}
+  host-id: ${BRIDGE_HOST_ID:}
+  mqtt-url: ${BRIDGE_MQTT_URL:mqtts://mqtt.p03.local:8884}
+  cert: ${BRIDGE_CERT:/certs/client.crt}
+  key: ${BRIDGE_KEY:/certs/client.key}
+  ca: ${BRIDGE_CA:/certs/ca.crt}
+  admin-token: ${BRIDGE_ADMIN_TOKEN:dev-bridge-token}
+  internal-queue-max: ${BRIDGE_INTERNAL_QUEUE_MAX:50000}
+  rebirth-min-interval-ms: ${BRIDGE_REBIRTH_MIN_INTERVAL_MS:60000}
+  kafka-offline-after-ms: ${BRIDGE_KAFKA_OFFLINE_AFTER_MS:5000}
+  kafka-recover-after-ms: ${BRIDGE_KAFKA_RECOVER_AFTER_MS:10000}
+  kafka:
+    package-file: ${BRIDGE_KAFKA_PACKAGE_FILE:/etc/iiot-site/bridge-conn.json}
+    cert: ${BRIDGE_KAFKA_CERT:${BRIDGE_CERT:/certs/client.crt}}
+    key: ${BRIDGE_KAFKA_KEY:${BRIDGE_KEY:/certs/client.key}}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  metrics:
+    tags:
+      site: ${BRIDGE_SITE:HHI-D01-P03}
+      component: bridge
+      instance: ${HOSTNAME:bridge}
+
+logging:
+  level:
+    root: INFO
+    org.apache.kafka: WARN

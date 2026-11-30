@@ -1,0 +1,8 @@
+# S2-10: conn-opcua 프로파일을 끈 설정 (장치 없음)
+apiVersion: iiot/v1
+kind: EdgeConfig
+edgeNodeId: WELD-EDGE-012
+groupId: HHI-D01-P03
+ring: ring-25
+brokerUrl: mqtts://mqtt.p03.local:8883
+profiles: [core]

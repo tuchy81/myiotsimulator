@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "iiot/v1/host-metrics.schema.json",
+  "title": "/run/iiot/host-metrics.json (스펙 00 §9)",
+  "type": "object",
+  "required": ["ts", "cpuPct", "memPct", "disk", "clockOffsetMs", "dockerVer", "deployRev", "configRev", "certDaysLeft", "unhealthy", "restarts", "containers"],
+  "properties": {
+    "ts": { "type": "integer" },
+    "cpuPct": { "type": "number" },
+    "memPct": { "type": "number" },
+    "disk": { "type": "object", "required": ["rootPct", "bufferPct"],
+              "properties": { "rootPct": { "type": "number" }, "bufferPct": { "type": "number" } } },
+    "clockOffsetMs": { "type": "integer" },
+    "dockerVer": { "type": "string" },
+    "deployRev": { "type": "string" },
+    "configRev": { "type": "string" },
+    "certDaysLeft": { "type": "integer" },
+    "unhealthy": { "type": "integer" },
+    "restarts": { "type": "integer" },
+    "containers": { "type": "array", "items": { "type": "object", "required": ["name", "state", "health", "restarts"],
+      "properties": { "name": { "type": "string" }, "state": { "type": "string" }, "health": { "type": "string" }, "restarts": { "type": "integer" } } } }
+  }
+}

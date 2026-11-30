@@ -1,0 +1,28 @@
+# Kafka 영역 설치 설정 (스펙 05 §3.2). Compose 3노드 변형: 한 호스트에 KRaft 겸용 노드(컨트롤러+브로커) 3개.
+# 운영 기준과 같은 RF=3, min.insync.replicas=2. 메모리가 2GB 이상 남아 있을 때만 쓴다.
+#   ./iiot-kafka install -f kafka-area.3node.yaml
+apiVersion: iiot/v1
+kind: KafkaAreaConfig
+division: D01
+bootstrap: kafka-d01.hhi.local:9093
+cluster:
+  controllers: 3
+  brokers: 3
+  storageGbPerBroker: 500
+  defaults: { replicationFactor: 3, minInsyncReplicas: 2 }
+auth:
+  mode: mtls
+  caFile: /etc/iiot-kafka/ca.pem
+schemaRegistry:
+  upstream: https://schema.hd.local
+console:
+  oidcIssuer: https://sso.hd.local/realms/iiot
+contractVer: "1.0"
+
+dev:
+  pkiDir: ../../../shared/dev-pki/out
+  kafkaHeapMb: 384
+  consoleUiPort: 3002
+  devOverlay: true
+  plaintextListener: false
+  schemaRegistry: false

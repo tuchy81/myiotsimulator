@@ -1,0 +1,21 @@
+html, body, #app { height: 100%; margin: 0; }
+body { font-family: 'Pretendard', 'Noto Sans KR', 'Malgun Gothic', system-ui, sans-serif; background: #f4f6f9; color: #1f2d3d; }
+.page-title { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; font-size: 20px; font-weight: 600; }
+.page-title .code { font-size: 12px; color: #909399; font-weight: 400; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+.toolbar .spacer { flex: 1; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; margin-bottom: 14px; }
+.stat { background: #fff; border: 1px solid #e4e7ed; border-radius: 6px; padding: 14px 16px; }
+.stat .label { font-size: 12px; color: #909399; }
+.stat .value { font-size: 24px; font-weight: 600; margin-top: 4px; }
+.stat .sub { font-size: 12px; color: #606266; margin-top: 2px; }
+.stat.warn .value { color: #e6a23c; }
+.stat.crit .value { color: #f56c6c; }
+.stat.good .value { color: #67c23a; }
+.section { background: #fff; border: 1px solid #e4e7ed; border-radius: 6px; padding: 14px 16px; margin-bottom: 14px; }
+.section > h3 { margin: 0 0 10px; font-size: 15px; }
+.mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }
+pre.json { margin: 0; padding: 10px; background: #f6f8fa; border-radius: 4px; max-height: 420px; overflow: auto; font-size: 12px; white-space: pre-wrap; word-break: break-all; }
+.hint { color: #909399; font-size: 12px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+@media (max-width: 1100px) { .grid2 { grid-template-columns: 1fr; } }

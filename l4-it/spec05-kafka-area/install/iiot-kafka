@@ -1,0 +1,255 @@
+#!/usr/bin/env bash
+# 사업부 Kafka 영역 설치 도구 (스펙 05 §3.1). Compose 설치용.
+#   ./iiot-kafka install -f kafka-area.yaml [--apply] [--no-build]
+# kafka-area.yaml 을 읽어 compose/.env 를 만들고 docker compose 를 실행한다.
+# 무거운 Docker 작업이므로 공용 잠금 아래에서 부른다 (CONVENTIONS §2):
+#   flock /tmp/iiot-docker.lock ./iiot-kafka install -f kafka-area.yaml
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+COMPOSE_DIR="$HERE/compose"
+ENV_FILE="$COMPOSE_DIR/.env"
+REPO_ROOT="$(cd "$HERE/../../.." && pwd)"
+
+usage() {
+  cat >&2 <<'USAGE'
+사용법: iiot-kafka <명령> [옵션]
+
+  install -f kafka-area.yaml [--apply] [--no-build]
+        설정을 읽어 Kafka, 콘솔 API·화면, DB 를 올린다.
+        --apply     올라온 뒤 초기 설정 마법사의 '카탈로그 적용'까지 한다 (admin 로그인)
+        --no-build  이미지를 다시 빌드하지 않는다
+  render  -f kafka-area.yaml     compose/.env 만 만든다 (올리지 않음)
+  apply                          카탈로그 적용 (콘솔 API 의 /api/install/apply)
+  onboard <SITE> [-o 파일]       사이트 온보딩 후 접속 패키지(JSON)를 받는다 (기본: 표준 출력)
+  check [옵션…]                  카탈로그 검사기 (testkit catalog-check). 차이가 있으면 종료 코드 1
+  testkit <명령> [옵션…]         시험 키트 실행 (raw-gen, cmd-pub, catalog-check)
+  status                         컨테이너 상태
+  logs [서비스]                  로그
+  down [-v]                      내린다 (-v: 볼륨까지 지움)
+
+환경변수: CONSOLE_URL (기본 http://localhost:<consoleUiPort>), CONSOLE_USER/CONSOLE_PASSWORD (기본 admin/admin)
+USAGE
+  exit 2
+}
+
+# kafka-area.yaml → compose/.env
+render() {
+  local file="$1"
+  [ -f "$file" ] || { echo "설정 파일이 없습니다: $file" >&2; exit 2; }
+  python3 - "$file" "$REPO_ROOT" "$ENV_FILE" <<'PY'
+import os, re, sys
+
+def parse_simple(text):
+    """PyYAML 이 없을 때 쓰는 최소 해석기: 들여쓰기 맵, 한 줄 흐름 맵({a: 1, b: 2}), 스칼라."""
+    def scalar(v):
+        v = v.strip()
+        if v.startswith('{') and v.endswith('}'):
+            out = {}
+            for part in v[1:-1].split(','):
+                if ':' in part:
+                    k, x = part.split(':', 1)
+                    out[k.strip()] = scalar(x)
+            return out
+        if len(v) >= 2 and v[0] == v[-1] and v[0] in '"\'':
+            return v[1:-1]
+        if v in ('true', 'false'):
+            return v == 'true'
+        if re.fullmatch(r'-?\d+', v):
+            return int(v)
+        return v
+    root, stack = {}, [(-1, None)]
+    stack = [(-1, root)]
+    for raw in text.splitlines():
+        line = re.sub(r'\s+#.*$', '', raw) if not raw.lstrip().startswith('#') else ''
+        if not line.strip():
+            continue
+        indent = len(line) - len(line.lstrip())
+        k, _, v = line.strip().partition(':')
+        while stack and stack[-1][0] >= indent:
+            stack.pop()
+        cur = stack[-1][1]
+        if v.strip() == '':
+            cur[k.strip()] = {}
+            stack.append((indent, cur[k.strip()]))
+        else:
+            cur[k.strip()] = scalar(v)
+    return root
+
+path, repo, env_file = sys.argv[1], sys.argv[2], sys.argv[3]
+text = open(path, encoding='utf-8').read()
+try:
+    import yaml
+    cfg = yaml.safe_load(text)
+except ImportError:
+    cfg = parse_simple(text)
+
+def fail(msg):
+    sys.stderr.write('kafka-area.yaml: ' + msg + '\n')
+    sys.exit(2)
+
+if cfg.get('kind') != 'KafkaAreaConfig':
+    fail('kind 는 KafkaAreaConfig 여야 합니다')
+cluster = cfg.get('cluster') or {}
+defaults = cluster.get('defaults') or {}
+brokers, controllers = int(cluster.get('brokers', 0)), int(cluster.get('controllers', 0))
+rf, isr = int(defaults.get('replicationFactor', 0)), int(defaults.get('minInsyncReplicas', 0))
+if (brokers, controllers) == (1, 1):
+    variant = 'single'
+elif (brokers, controllers) == (3, 3):
+    variant = '3node'
+else:
+    fail('Compose 설치는 controllers/brokers 가 1/1(단일 노드) 또는 3/3(3노드)일 때만 지원합니다')
+if rf < 1 or rf > brokers:
+    fail('replicationFactor 는 1 이상 brokers 이하여야 합니다')
+if isr < 1 or isr > rf:
+    fail('minInsyncReplicas 는 1 이상 replicationFactor 이하여야 합니다')
+auth = (cfg.get('auth') or {}).get('mode', 'mtls')
+if auth != 'mtls':
+    fail('Compose 설치는 auth.mode: mtls 만 지원합니다')
+bootstrap = cfg.get('bootstrap') or fail('bootstrap 이 없습니다')
+host, _, port = bootstrap.partition(':')
+if port != '9093':
+    fail('클라이언트 리스너 포트는 9093 이어야 합니다 (스펙 05 §2)')
+dev = cfg.get('dev') or {}
+heap = int(dev.get('kafkaHeapMb', 384))
+if heap > 512:
+    fail('dev.kafkaHeapMb 는 512 이하여야 합니다')
+pki = dev.get('pkiDir', '../../../shared/dev-pki/out')
+if not os.path.isabs(pki):
+    pki = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(path)), pki))
+for need in ('ca.crt', 'kafka/server.crt', 'kafka/server.key', 'kafka-clients/iiot-kafka-admin/client.crt',
+             'kafka-clients/kafka-console/client.crt'):
+    if not os.path.isfile(os.path.join(pki, need)):
+        fail('PKI 파일이 없습니다: ' + os.path.join(pki, need) +
+             ' (docker compose -f shared/dev-pki/compose.yaml run --rm pki-init 로 만드세요)')
+plaintext = bool(dev.get('plaintextListener', False))
+if plaintext and variant != 'single':
+    fail('dev.plaintextListener 는 단일 노드 변형에서만 쓸 수 있습니다')
+overlays = []
+if dev.get('devOverlay', False):
+    overlays.append('acls.dev.yaml')
+if plaintext:
+    overlays.append('acls.dev-plaintext.yaml')
+schema = bool(dev.get('schemaRegistry', False))
+files = ['compose.yaml', 'kafka.%s.yaml' % variant] + (['kafka.dev-plaintext.yaml'] if plaintext else [])
+lines = [
+    '# iiot-kafka 가 ' + os.path.abspath(path) + ' 에서 만든 파일. 손으로 고치지 않는다.',
+    'COMPOSE_PROJECT_NAME=iiot-kafka',
+    'COMPOSE_FILE=' + ':'.join(files),
+    'COMPOSE_PROFILES=' + ('schema' if schema else ''),
+    'REPO_ROOT=' + repo,
+    'AREA_FILE=' + os.path.abspath(path),
+    'PKI_DIR=' + pki,
+    'SCHEMA_DIR=' + os.path.join(repo, 'shared/spec00-contract/schemas'),
+    'KAFKA_VARIANT=' + variant,
+    'KAFKA_BOOTSTRAP=' + bootstrap,
+    'KAFKA_ALIAS=' + host,
+    'KAFKA_RF=%d' % rf,
+    'KAFKA_MIN_ISR=%d' % isr,
+    'KAFKA_HEAP_MB=%d' % heap,
+    'DEV_PLAINTEXT=' + ('true' if plaintext else 'false'),
+    'CATALOG_OVERLAYS=' + ','.join(overlays),
+    'SCHEMA_REGISTRY_URL=' + ('http://kafka-schema-registry:8080' if schema else ''),
+    'CONSOLE_UI_PORT=%d' % int(dev.get('consoleUiPort', 3002)),
+]
+open(env_file, 'w', encoding='utf-8').write('\n'.join(lines) + '\n')
+print('설정: 사업부 %s, 변형 %s (브로커 %d, RF %d, min.insync %d), 부트스트랩 %s, 덧씌움 [%s]%s' % (
+    cfg.get('division'), variant, brokers, rf, isr, bootstrap, ','.join(overlays),
+    ', PLAINTEXT 19092 켬' if plaintext else ''))
+PY
+}
+
+need_env() {
+  [ -f "$ENV_FILE" ] || { echo "먼저 install 또는 render 를 실행하세요 ($ENV_FILE 없음)" >&2; exit 2; }
+}
+
+dc() {
+  (cd "$COMPOSE_DIR" && docker compose --env-file "$ENV_FILE" "$@")
+}
+
+console_url() {
+  local port
+  port="$(grep '^CONSOLE_UI_PORT=' "$ENV_FILE" | cut -d= -f2)"
+  echo "${CONSOLE_URL:-http://localhost:${port:-3002}}"
+}
+
+# 로그인해서 세션 쿠키 파일 경로를 돌려준다
+login() {
+  local url="$1" jar
+  jar="$(mktemp)"
+  local code
+  code="$(curl -s -o /dev/null -w '%{http_code}' -c "$jar" -H 'Content-Type: application/json' \
+    -d "{\"username\":\"${CONSOLE_USER:-admin}\",\"password\":\"${CONSOLE_PASSWORD:-admin}\"}" "$url/api/auth/login")"
+  [ "$code" = "200" ] || { echo "콘솔 로그인 실패 (HTTP $code, $url)" >&2; rm -f "$jar"; exit 1; }
+  echo "$jar"
+}
+
+wait_console() {
+  local url="$1" i
+  for i in $(seq 1 90); do
+    if [ "$(curl -s -o /dev/null -w '%{http_code}' "$url/api/auth/me" || true)" = "401" ]; then return 0; fi
+    sleep 2
+  done
+  echo "콘솔이 올라오지 않았습니다: $url" >&2
+  return 1
+}
+
+apply_catalog() {
+  local url jar
+  url="$(console_url)"
+  wait_console "$url"
+  jar="$(login "$url")"
+  curl -fsS -b "$jar" -X POST "$url/api/install/apply" \
+    | python3 -c 'import json,sys; d=json.load(sys.stdin); c=d["check"]; print("카탈로그 적용: 토픽 %s건, ACL %s건 / 점검: MUST 실패 %s건, SHOULD 실패 %s건" % (d["topics"]["applied"], d["acls"]["createdCount"], c["mustFailed"], c["shouldFailed"]))'
+  rm -f "$jar"
+}
+
+cmd="${1:-}"; [ -n "$cmd" ] || usage; shift || true
+case "$cmd" in
+  install|render)
+    file=""; apply=0; build="--build"
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        -f) file="${2:-}"; shift 2 ;;
+        --apply) apply=1; shift ;;
+        --no-build) build=""; shift ;;
+        *) usage ;;
+      esac
+    done
+    [ -n "$file" ] || usage
+    render "$file"
+    [ "$cmd" = "render" ] && exit 0
+    dc up -d $build
+    echo "Kafka 콘솔: $(console_url)  (admin/admin, operator/operator, viewer/viewer)"
+    if [ "$apply" = "1" ]; then apply_catalog; else echo "다음: 콘솔의 '설치 점검' 화면에서 카탈로그를 적용하세요 (또는 ./iiot-kafka apply)"; fi
+    ;;
+  apply)
+    need_env; apply_catalog ;;
+  onboard)
+    need_env
+    site="${1:-}"; [ -n "$site" ] || usage; shift
+    out=""
+    if [ "${1:-}" = "-o" ]; then out="${2:-}"; fi
+    url="$(console_url)"; jar="$(login "$url")"
+    curl -fsS -b "$jar" -H 'Content-Type: application/json' -d "{\"site\":\"$site\"}" "$url/api/sites" >/dev/null \
+      || { echo "사이트 온보딩 실패: $site" >&2; rm -f "$jar"; exit 1; }
+    if [ -n "$out" ]; then
+      curl -fsS -b "$jar" "$url/api/sites/$site/package" -o "$out"; echo "접속 패키지: $out" >&2
+    else
+      curl -fsS -b "$jar" "$url/api/sites/$site/package"
+    fi
+    rm -f "$jar"
+    ;;
+  check)
+    need_env; dc --profile tools run --rm -T kafka-testkit catalog-check --area /etc/iiot-kafka/kafka-area.yaml "$@" ;;
+  testkit)
+    need_env; dc --profile tools run --rm -T kafka-testkit "$@" ;;
+  status)
+    need_env; dc ps ;;
+  logs)
+    need_env; dc logs --tail=200 "$@" ;;
+  down)
+    need_env; dc --profile tools --profile schema down "$@" ;;
+  *) usage ;;
+esac

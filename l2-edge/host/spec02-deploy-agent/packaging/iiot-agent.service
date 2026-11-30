@@ -1,0 +1,31 @@
+# iiot-agent (C15 엣지 배포 모듈, 스펙 02). 등록 전에는 대기만 한다.
+[Unit]
+Description=IIoT edge deploy agent (C15)
+Documentation=file:///usr/share/doc/iiot-agent/README.md
+After=network-online.target docker.service chronyd.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/iiot-agent run
+Restart=always
+RestartSec=5
+# Docker 를 제어하므로 root 로 돈다 (스펙 02 §2). Docker 소켓에 접근하는 주체는 C15 와 관리자 계정뿐이다.
+User=root
+RuntimeDirectory=iiot
+RuntimeDirectoryPreserve=yes
+StateDirectory=iiot/agent
+StateDirectoryMode=0700
+# 적용 중에는 최대 헬스 게이트(120초) + pull 시간만큼 걸린다. 종료는 기다려 준다
+TimeoutStopSec=30
+# 번들로 자기 자신을 바꾸지 않는다: 바이너리와 유닛은 읽기 전용으로 본다
+ProtectSystem=full
+ReadWritePaths=-/etc/iiot -/opt/iiot -/var/lib/iiot -/run/iiot
+Environment=DOCKER_CONFIG=/var/lib/iiot/agent/docker
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,14 @@
+server:
+  port: 8080
+spring:
+  application:
+    name: hub-stub
+management:
+  endpoints.web.exposure.include: health,prometheus
+stub:
+  bootstrap: ${STUB_KAFKA_BOOTSTRAP:kafka-d01.hhi.local:9093}
+  auth: ${STUB_KAFKA_AUTH:mtls}
+  cert: ${STUB_KAFKA_CERT:/certs/client.crt}
+  key: ${STUB_KAFKA_KEY:/certs/client.key}
+  ca: ${STUB_KAFKA_CA:/certs/ca.crt}
+  bindings: ${STUB_BINDINGS:/etc/hub-stub/bindings.yaml}

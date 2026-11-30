@@ -1,0 +1,31 @@
+server:
+  port: 8080
+spring:
+  application:
+    name: cmd-agent
+  main:
+    banner-mode: off
+management:
+  endpoints.web.exposure.include: health,prometheus
+  endpoint.health.show-details: always
+  metrics.tags:
+    component: cmd
+    instance: ${HOSTNAME:cmd}
+cmd:
+  # 엣지 ID는 인증서에서만 읽는다 (스펙 00 §2). 공개 인증서만 마운트한다
+  edge-cert: ${CMD_EDGE_CERT:/etc/iiot/certs/edge.crt}
+  trust-dir: ${CMD_TRUST_DIR:/etc/iiot/trust}
+  switch-file: ${CMD_SWITCH_FILE:/etc/iiot/local/cmd-switch}
+  config-dir: ${CMD_CONFIG_DIR:/opt/iiot/current/render/connectors}
+  data-dir: ${CMD_DATA_DIR:/var/lib/iiot/cmd}
+  local-bus:
+    url: ${IIOT_LOCAL_BUS_URL:tcp://localbus:1883}
+    user: ${LOCAL_BUS_USER:c04}
+    password-file: ${LOCAL_BUS_PASSWORD_FILE:/etc/iiot-localbus/c04}
+  ack-timeout-ms: ${CMD_ACK_TIMEOUT_MS:2000}
+  done-timeout-ms: ${CMD_DONE_TIMEOUT_MS:10000}
+  readback-timeout-ms: ${CMD_READBACK_TIMEOUT_MS:2000}
+logging:
+  level:
+    org.eclipse.milo: warn
+    com.ghgande.j2mod: error

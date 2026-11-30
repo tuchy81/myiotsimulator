@@ -1,0 +1,51 @@
+server:
+  port: 8080
+  servlet:
+    session:
+      timeout: 8h
+      cookie: { name: KAFKA_CONSOLE_SESSION }
+
+spring:
+  application: { name: kafka-console }
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/kafka_console}
+    username: ${SPRING_DATASOURCE_USERNAME:kafka_console}
+    password: ${SPRING_DATASOURCE_PASSWORD:dev-kafka-console}
+    hikari: { maximum-pool-size: 5 }
+  flyway: { enabled: true }
+  jackson:
+    default-property-inclusion: always
+
+management:
+  endpoints.web.exposure.include: health,info,prometheus
+  endpoint.health.show-details: never
+
+springdoc:
+  api-docs.path: /api/docs
+  swagger-ui.path: /api/swagger-ui
+
+iiot:
+  console:
+    # 설치 설정과 카탈로그 (스펙 05 §3.2, §4, §5). 디렉터리가 없으면 jar 안의 카탈로그를 쓴다.
+    area-file: ${IIOT_AREA_FILE:/etc/iiot-kafka/kafka-area.yaml}
+    catalog-dir: ${IIOT_CATALOG_DIR:/etc/iiot-kafka/catalog}
+    # 개발 덧씌움 파일 이름 (쉼표로 구분). 운영에서는 비운다 (S5-12).
+    overlays: ${IIOT_CATALOG_OVERLAYS:}
+    # 콘솔 자신이 붙는 주소. 비우면 kafka-area.yaml 의 bootstrap.
+    bootstrap: ${IIOT_KAFKA_BOOTSTRAP:}
+    # 관리 동작용 super user 인증서 (iiot-kafka-admin)
+    admin-cert: ${IIOT_ADMIN_CERT:/pki/kafka-clients/iiot-kafka-admin/client.crt}
+    admin-key: ${IIOT_ADMIN_KEY:/pki/kafka-clients/iiot-kafka-admin/client.key}
+    # 레코드 읽기용 인증서 (kafka-console: describe *, read iiot.*, 쓰기 권한 없음)
+    viewer-cert: ${IIOT_VIEWER_CERT:/pki/kafka-clients/kafka-console/client.crt}
+    viewer-key: ${IIOT_VIEWER_KEY:/pki/kafka-clients/kafka-console/client.key}
+    ca-cert: ${IIOT_CA_CERT:/pki/ca.crt}
+    schema-dir: ${IIOT_SCHEMA_DIR:/etc/iiot-kafka/schemas}
+    schema-registry-url: ${IIOT_SCHEMA_REGISTRY_URL:}
+    record-max: 500
+    record-window-minutes: 60
+    # 개발 환경: Keycloak 대신 설정 파일 사용자 (CONVENTIONS §6)
+    users:
+      - { username: admin, password: admin, role: admin }
+      - { username: operator, password: operator, role: operator }
+      - { username: viewer, password: viewer, role: viewer }

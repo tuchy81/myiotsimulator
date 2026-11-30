@@ -1,0 +1,24 @@
+# 계정과 ACL 카탈로그 (스펙 05 §5). 운영 기준. 이 파일에는 dev-test 계정이 없어야 한다 (S5-12).
+# 표기: 끝의 "*"는 접두어(PREFIXED) 일치, "*" 하나만 쓰면 전체.
+#   write    → 토픽 WRITE (+ 클러스터 IDEMPOTENT_WRITE: 프로듀서 요구 acks=all·idempotence, 스펙 05 §3.3)
+#   read     → 토픽 READ
+#   describe → 토픽 DESCRIBE·DESCRIBE_CONFIGS. "*"이면 그룹 DESCRIBE, 클러스터 DESCRIBE 도 포함
+#   group    → 컨슈머 그룹 READ (정확히 그 이름)
+#   groups   → 컨슈머 그룹 READ 목록 (스펙 발췌에 없는 확장. 2차 서비스의 그룹 접두어를 적는다)
+principals:
+  - name: "bridge-{site}"            # 사이트마다
+    write: ["iiot.raw.{site}", "iiot.device.birth.{site}", iiot.device.lifecycle,
+            iiot.device.health, iiot.cmd.result, iiot.device.shadow.reported]
+    read:  ["iiot.cmd.request.{site}", "iiot.device.shadow.desired.{site}"]
+    group: "bridge-{site}"
+  - name: c09-ingest                 # 2차
+    read:  ["iiot.raw.*", "iiot.device.birth.*", iiot.registry.change]
+    write: ["iiot.std.*", "iiot.unmapped.*", "iiot.dlq.*"]
+    groups: ["c09-*"]
+  - name: c10-command                # 3차
+    write: ["iiot.cmd.request.*", iiot.cmd.audit]
+    read:  [iiot.cmd.result, iiot.device.state]
+    groups: ["c10-*"]
+  - name: kafka-console
+    describe: ["*"]
+    read: ["iiot.*"]                 # 레코드 뷰어용. 쓰기 권한 없음

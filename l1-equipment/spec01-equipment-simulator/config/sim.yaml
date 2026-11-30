@@ -1,0 +1,67 @@
+# 설비 시뮬레이터 기본 설정 (스펙 01 §4.1). 컨테이너의 /etc/sim/sim.yaml.
+# 다른 파일을 쓰려면 환경변수 SIM_CONFIG 로 경로를 준다 (예: /etc/sim/sim-load-20x250.yaml).
+apiVersion: sim/v1
+seed: 20261130                # 같은 seed면 같은 값 열이 나온다
+
+plcs:
+  # 용접 로봇. 통합 시험의 예시 장치 (엣지 WELD-EDGE-012 아래 PLC-03).
+  - deviceId: PLC-03
+    template: weld-robot
+    opcua:  { port: 4842, namespaceIndex: 3 }          # opc.tcp://plc-sim:4842, 노드 ns=3;s="DB10"."Weld"."Current"
+    modbus: { port: 504 }                              # 호스트에서는 1504
+    command: { base: '"DB20"."Cmd"', modbusBase: 2000 }  # 명령 영역: OPC UA "DB20"."Cmd"."CMD_REQ" …, Modbus HR 2000–2012
+
+  # 펌프. 포트를 적지 않으면 OPC UA 4840, Modbus 502부터 빈 번호를 차례로 받는다.
+  - deviceId: PUMP-01
+    template: pump
+    opcua:  { port: 4841, namespaceIndex: 3 }
+    modbus: { port: 503 }
+    command: { base: '"DB40"."Cmd"', modbusBase: 2000 }
+
+  # 범용 템플릿 부하 예 (스펙 01 §4.2: 20대 × 250개 = 5,000개). 통째로 쓰려면 sim-load-20x250.yaml 을 쓴다.
+  # - { deviceId: GEN-01, template: generic, tagCount: 250, opcua: { port: 4843 }, modbus: { port: 505 } }
+  # - { deviceId: GEN-02, template: generic, tagCount: 250, opcua: { port: 4844 }, modbus: { port: 506 } }
+  # …
+  # - { deviceId: GEN-20, template: generic, tagCount: 250, opcua: { port: 4859 }, modbus: { port: 521 } }
+
+# 기본 템플릿 weld-robot(12개), pump(8개), generic(tagCount 지정)은 이미지에 들어 있다 (GET /api/templates 로 본다).
+# 같은 이름을 여기 적으면 그것이 우선한다. 새 템플릿도 여기에 더한다.
+templates:
+  # CSV 재생과 수식 모델을 쓰는 사용자 템플릿 예. plcs 에서 template: oven 으로 쓴다.
+  oven:
+    tags:
+      - { name: '"DB50"."Oven"."Temp"',     type: Float, unit: degC, modbus: 300,
+          model: { kind: csvReplay, file: sample-motor-temp.csv, column: temp, speed: 1 } }   # /var/sim/csv 기준
+      - { name: '"DB50"."Oven"."TempSp"',   type: Float, unit: degC, modbus: 302,
+          model: { kind: constant, value: 180 }, writableByCommand: 3101 }
+      - { name: '"DB50"."Oven"."Deviation"', type: Float, unit: degC, modbus: 304,
+          model: { kind: formula, expr: 'tag("\"DB50\".\"Oven\".\"TempSp\"") - tag("\"DB50\".\"Oven\".\"Temp\"")' } }
+    interlocks:
+      - when: 'cmd.value < 50 || cmd.value > 250'
+        nak: 4
+    timing: { ackDelayMs: 150, doneDelayMs: 600 }
+
+# ---- 선택 모듈 (스펙 01 §7). 기본은 꺼져 있다. 환경변수 SIM_MQTT_ENABLED / SIM_LNS_ENABLED 로도 켠다. ----
+mqttDevices:                  # 일반 MQTT 장치: 지정 브로커에 JSON을 주기 발행
+  enabled: false
+  brokerUrl: tcp://mqtt-test:1883          # 사이트 ext 리스너에 붙일 때는 그 주소와 계정으로 바꾼다
+  # username: ext-temp
+  # password: dev-ext-temp
+  devices:
+    - deviceId: EXT-TEMP-01
+      topic: sim/ext/EXT-TEMP-01/data      # ext 리스너는 브로커가 ext/v1/{username}/ 를 앞에 붙인다 (스펙 04)
+      intervalSec: 5
+      fields:
+        temperature: { kind: sine, min: 20, max: 28, periodSec: 600, noise: 0.1 }
+        humidity:    { kind: randomWalk, start: 50, step: 0.3, min: 30, max: 80 }
+
+lns:                          # LoRa LNS 흉내: application/{appId}/device/{devEUI}/event/up (ChirpStack 형식)
+  enabled: false
+  brokerUrl: tcp://lns-broker:1883         # compose 의 lns 프로파일이 띄우는 브로커
+  applicationId: "1"
+  sensors: 10                 # 센서 수
+  intervalMin: 1              # 전송 주기(분)
+  devEuiPrefix: 70b3d57ed005  # devEUI = 접두어 + 4자리 순번(16진)
+  fields:
+    temperature: { kind: sine, min: 18, max: 32, periodSec: 3600, noise: 0.2 }
+    humidity:    { kind: randomWalk, start: 55, step: 0.5, min: 30, max: 90 }

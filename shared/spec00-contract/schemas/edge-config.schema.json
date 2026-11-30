@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "iiot/v1/edge-config.schema.json",
+  "title": "EdgeConfig (스펙 00 §8.2)",
+  "type": "object",
+  "required": ["apiVersion", "kind", "edgeNodeId", "groupId", "ring", "brokerUrl", "profiles"],
+  "properties": {
+    "apiVersion": { "const": "iiot/v1" },
+    "kind": { "const": "EdgeConfig" },
+    "edgeNodeId": { "type": "string", "pattern": "^[A-Z0-9-]{1,32}$" },
+    "groupId": { "type": "string", "pattern": "^[A-Z0-9-]{1,32}$" },
+    "ring": { "enum": ["ring-5", "ring-25", "ring-100", "ring-cmd"] },
+    "brokerUrl": { "type": "string", "pattern": "^mqtts://[^:/]+(:\\d+)?$" },
+    "profiles": {
+      "type": "array", "contains": { "const": "core" },
+      "items": { "type": "string", "pattern": "^(core|cmd|conn-opcua|conn-modbus|conn-lora|vendor-.+)$" }
+    },
+    "journal": {
+      "type": "object",
+      "properties": {
+        "retainHours": { "type": "integer", "minimum": 1 },
+        "replayFactor": { "type": "integer", "minimum": 1 },
+        "rewindSeconds": { "type": "integer", "minimum": 0 },
+        "commitMs": { "type": "integer", "minimum": 100 }
+      }
+    },
+    "devices": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["deviceId", "connector", "tags"],
+        "properties": {
+          "deviceId": { "type": "string", "pattern": "^[A-Z0-9-]{1,32}$" },
+          "connector": { "enum": ["opcua", "modbus", "lora", "vendor"] },
+          "endpoint": { "type": "string" },
+          "security": { "type": "string" },
+          "host": { "type": "string" },
+          "port": { "type": "integer" },
+          "unitId": { "type": "integer" },
+          "brokerUrl": { "type": "string" },
+          "topicFilter": { "type": "string" },
+          "devEui": { "type": "string" },
+          "expectedIntervalSec": { "type": "integer" },
+          "scanIntervalMs": { "type": "integer", "minimum": 100 },
+          "tags": {
+            "type": "array", "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["tag", "type"],
+              "properties": {
+                "tag": { "type": "string", "pattern": "^[a-z0-9_]+(/[a-z0-9_]+)*$", "maxLength": 128 },
+                "nodeId": { "type": "string" },
+                "address": { "type": "integer", "minimum": 0 },
+                "words": { "type": "integer", "minimum": 1 },
+                "field": { "type": "string" },
+                "type": { "enum": ["Boolean", "Int32", "Int64", "Float", "Double", "String"] },
+                "engUnit": { "type": "string" }
+              }
+            }
+          },
+          "command": {
+            "type": "object",
+            "required": ["base"],
+            "properties": {
+              "base": { "type": "string" },
+              "whitelist": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["commandCode", "tag", "min", "max"],
+                  "properties": {
+                    "commandCode": { "type": "integer", "minimum": 1, "maximum": 65535 },
+                    "tag": { "type": "string" },
+                    "min": { "type": "number" },
+                    "max": { "type": "number" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

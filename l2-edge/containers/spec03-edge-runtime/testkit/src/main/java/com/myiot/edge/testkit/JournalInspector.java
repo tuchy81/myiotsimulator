@@ -1,0 +1,148 @@
+package com.myiot.edge.testkit;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.ResultSet;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Stream;
+import org.eclipse.tahu.protobuf.SparkplugBProto.Payload;
+
+/**
+ * 저널 검사기 (스펙 03 §11.2). 세그먼트와 커서를 읽어 유실·중복·순서를 판정한다.
+ *
+ * <ul>
+ * <li>세그먼트 안: id 빈틈(유실), 같은 기록의 반복(중복), 장치별 수집 시각 역전(순서)</li>
+ * <li>커서: 위치와 아직 보내지 않은 건수</li>
+ * <li>--received: 사이트 스텁의 GET /received 결과(장치|메트릭|ts|횟수|재전송 횟수)와 맞춰 본다.
+ *     커서 이전의 data 기록인데 스텁이 받지 못한 값이 유실이다. 두 번 이상 받은 값은 중복으로 센다 (재전송 중복은 허용).</li>
+ * </ul>
+ */
+public final class JournalInspector {
+    public record Report(int segments, long rows, long idGaps, long duplicates, long orderViolations, String cursor,
+                         long pending, long expectedPoints, long lostPoints, long duplicatePoints, List<String> notes) {
+        public boolean ok() {
+            return idGaps == 0 && orderViolations == 0 && lostPoints == 0;
+        }
+    }
+
+    private JournalInspector() {}
+
+    public static Report inspect(Path dir, List<String> received) throws Exception {
+        List<String> notes = new ArrayList<>();
+        List<String> segs;
+        try (Stream<Path> s = Files.list(dir)) {
+            segs = s.map(p -> p.getFileName().toString()).filter(n -> n.matches("seg-\\d{10}\\.db"))
+                    .map(n -> n.substring(0, n.length() - 3)).sorted().toList();
+        }
+        String curSeg = "";
+        long curId = 0;
+        if (Files.exists(dir.resolve("cursor.db"))) {
+            try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + dir.resolve("cursor.db"));
+                 Statement st = c.createStatement(); ResultSet rs = st.executeQuery("SELECT segment, last_id FROM cursor WHERE name='sent'")) {
+                if (rs.next()) {
+                    curSeg = rs.getString(1);
+                    curId = rs.getLong(2);
+                }
+            }
+        } else {
+            notes.add("cursor.db missing");
+        }
+        Map<String, long[]> recv = null; // key → {count, historical}
+        if (received != null) {
+            recv = new HashMap<>();
+            for (String line : received) {
+                String[] p = line.split("\\|");
+                if (p.length < 5) continue;
+                recv.put(p[0] + "|" + p[1] + "|" + p[2], new long[] {Long.parseLong(p[3]), Long.parseLong(p[4])});
+            }
+        }
+        long rows = 0, gaps = 0, dups = 0, order = 0, pending = 0, expected = 0, lost = 0, dupPoints = 0;
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        for (String seg : segs) {
+            Set<String> seen = new HashSet<>();
+            Map<String, Long> lastTs = new HashMap<>();
+            long prevId = 0, segRows = 0;
+            try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + dir.resolve(seg + ".db"));
+                 Statement st = c.createStatement();
+                 ResultSet rs = st.executeQuery("SELECT id, ts_ms, device_id, kind, payload FROM msg ORDER BY id")) {
+                while (rs.next()) {
+                    long id = rs.getLong(1);
+                    long ts = rs.getLong(2);
+                    String dev = rs.getString(3);
+                    int kind = rs.getInt(4);
+                    byte[] payload = rs.getBytes(5);
+                    segRows++;
+                    if (prevId != 0 && id != prevId + 1) {
+                        gaps += id - prevId - 1;
+                        notes.add(seg + ": id gap " + prevId + " → " + id);
+                    }
+                    prevId = id;
+                    if (kind == 1) {
+                        String key = dev + "|" + ts + "|" + HexFormat.of().formatHex(md.digest(payload), 0, 8);
+                        if (!seen.add(key)) dups++;
+                        Long lt = lastTs.put(dev, ts);
+                        if (lt != null && ts < lt) {
+                            order++;
+                            if (order <= 5) notes.add(seg + "#" + id + ": " + dev + " ts went back " + lt + " → " + ts);
+                        }
+                    }
+                    boolean sent = seg.compareTo(curSeg) < 0 || (seg.equals(curSeg) && id <= curId);
+                    if (!sent) pending++;
+                    if (recv != null && kind == 1 && sent) {
+                        for (Payload.Metric m : Payload.parseFrom(payload).getMetricsList()) {
+                            expected++;
+                            long[] r = recv.get(dev + "|" + m.getName() + "|" + m.getTimestamp());
+                            if (r == null) {
+                                lost++;
+                                if (lost <= 5) notes.add("lost: " + seg + "#" + id + " " + dev + " " + m.getName() + " ts=" + m.getTimestamp());
+                            } else if (r[0] > 1) {
+                                dupPoints++;
+                            }
+                        }
+                    }
+                }
+            }
+            rows += segRows;
+            notes.add(seg + ": " + segRows + " rows");
+        }
+        return new Report(segs.size(), rows, gaps, dups, order, curSeg.isEmpty() ? "START" : curSeg + "#" + curId, pending,
+                expected, lost, dupPoints, notes);
+    }
+
+    static List<String> readLines(String fileOrUrl) throws Exception {
+        if (fileOrUrl.startsWith("http://") || fileOrUrl.startsWith("https://")) {
+            try (BufferedReader r = new BufferedReader(new InputStreamReader(URI.create(fileOrUrl).toURL().openStream(), StandardCharsets.UTF_8))) {
+                return r.lines().toList();
+            }
+        }
+        return Files.readAllLines(Path.of(fileOrUrl));
+    }
+
+    static int main(String[] a) throws Exception {
+        String dir = TestkitApplication.arg(a, "dir", "/var/lib/iiot/buffer");
+        String received = TestkitApplication.arg(a, "received", null);
+        Report r = inspect(Path.of(dir), received == null ? null : readLines(received));
+        r.notes().forEach(n -> System.out.println("  " + n));
+        System.out.printf("segments=%d rows=%d cursor=%s pending=%d%n", r.segments(), r.rows(), r.cursor(), r.pending());
+        System.out.printf("journal: idGaps(loss)=%d duplicates=%d orderViolations=%d%n", r.idGaps(), r.duplicates(), r.orderViolations());
+        if (received != null) {
+            System.out.printf("delivery: expectedPoints=%d lost=%d receivedMoreThanOnce=%d%n", r.expectedPoints(), r.lostPoints(), r.duplicatePoints());
+        }
+        System.out.println(r.ok() ? "RESULT: OK (loss 0)" : "RESULT: FAIL");
+        return r.ok() ? 0 : 1;
+    }
+}

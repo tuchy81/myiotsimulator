@@ -1,74 +1,52 @@
-# myiotsimulator — IIoT 메시지 브로커 MVP
+# myiotsimulator — 표준 IIoT 플랫폼 1차 개발 (v1.0)
 
-PLC 시뮬레이터에서 Kafka까지, 엣지 → DMZ → IT 메시지 경로를 docker compose로 재현한다.
-설계 배경은 `IIoT 엣지–DMZ–IT 연결·식별자 탐색기.html`, 개발 스펙은 [docs/spec](docs/spec/00-overview.md)에 있다.
+설비(L0–L1)에서 사업부 Kafka(L4)까지의 메시지 경로를 아키텍처 v1.0의 다섯 파트로 나눠 구현하고, Docker Compose로 한 PC에서 재현한다.
+기준 문서는 [docs/specs-v1.0](docs/specs-v1.0/iiot-architecture-v1.0.md)이다. 운영 환경(Kubernetes, 사내 PKI, TPM, Keycloak 등)은 아직 다루지 않는다.
 
 ```
-plc-sim / opc-plc ─▶ C01 collector ─▶ C02 local-bus ◀─ C03 uplink ──F1 mTLS──▶ C06 EMQX ◀── C07 bridge ──F4──▶ Kafka ◀── hub-service
-      (edge-ot)                    (edge-internal, 외부 차단)        (edge-uplink)        (dmz)              (it)
+plc-sim ─▶ C01 수집 ─▶ C02 로컬 버스 ◀─ C03 업링크 ──F1──▶ C06 EMQX ◀── C07 브리지 ──F4──▶ Kafka ◀── 허브 stub
+ 스펙 01            스펙 03 (C15 = 스펙 02가 설치)              스펙 04                    스펙 05      (C09·UNS·AAS 자리)
 ```
 
-## 요구 사항
-
-- Docker Engine 24+ / Docker Compose v2.20+ (빌드도 컨테이너 안에서 하므로 JDK·Node 설치 불필요)
-- 메모리 8GB 이상 (전체 기동 시 약 4~5GB 사용)
-
-## 실행
+## 빠른 실행
 
 ```bash
-cd deploy/compose
-docker compose up -d --build        # 최초 빌드는 수 분 걸린다
-docker compose ps
+integration/up.sh            # 전체 기동 (최초는 이미지 빌드로 오래 걸린다)
+integration/check.sh --cmd   # 값 흐름과 명령 왕복 확인
+integration/down.sh          # 내리기
 ```
 
-| 화면 | 주소 | 계정 |
-|---|---|---|
-| 허브 콘솔 (① 허브 서비스·Kafka) | http://localhost:3000 | admin/admin, operator/operator, viewer/viewer |
-| 사이트 콘솔 (② 사이트 브로커·브리지) | http://localhost:3001 | 위와 같음 |
-| EMQX 대시보드 (개발용) | http://localhost:18083 | admin/dev-emqx-admin |
+화면: 시뮬레이터 http://localhost:8090 · 사이트 콘솔 http://localhost:3001 · Kafka 콘솔 http://localhost:3002 · 허브 stub http://localhost:3003 (콘솔 계정 admin/admin, operator/operator, viewer/viewer).
+자세한 내용과 C15 배포 에이전트로 엣지를 올리는 방법은 [integration/README.md](integration/README.md)에 있다.
 
-최초 기동 시 `pki-init`이 `deploy/pki/out/`에 개발용 CA, 브로커·브리지·엣지 인증서, 명령 서명 키를 만든다. 허브는 `HUB_SEED=true`로 사이트 `HHI-D01-P03`, 엣지 `WELD-EDGE-012`, 자산·바인딩 시드 데이터를 넣고 Kafka 토픽을 만든다.
+## 폴더 구조 (배포 위치 → 스펙 → 모듈)
 
-## 구성
+| 디렉터리 | 배포 위치 | 내용 | 문서 |
+|---|---|---|---|
+| `shared/spec00-contract/` | 빌드 산출물 | 스펙 00 공통 계약 라이브러리 `iiot-contract` (토픽, ID, 페이로드, Sparkplug 코덱, 명령 JWS, 엣지 설정 검증, 번들 정책 R1–R11), JSON 스키마 | 스펙 00 |
+| `shared/dev-pki/` | 개발 전용 | 개발 CA, 모든 파트의 인증서, 명령·번들 서명 키 | — |
+| `l1-equipment/spec01-equipment-simulator/` | L0–L1 설비 대역 | 가상 PLC (OPC UA, Modbus), 명령 영역, 장애 주입, 시나리오, 조작 화면 | [README](l1-equipment/spec01-equipment-simulator/README.md) |
+| `l2-edge/host/spec02-deploy-agent/` | L2 엣지 호스트 | C15 `iiot-agent` (Go), `bundlectl`, 시험 키트(엣지 호스트 흉내) | [README](l2-edge/host/spec02-deploy-agent/README.md) |
+| `l2-edge/containers/spec03-edge-runtime/` | L2 엣지 컨테이너 | C01 수집, C02 로컬 버스, C03 업링크·저널, C04 명령, C05 헬스·섀도, 공통 배포 번들, 시험 키트 | [README](l2-edge/containers/spec03-edge-runtime/README.md) |
+| `l35-dmz/spec04-site-stack/` | L3.5 DMZ | C06 브로커 설정, C07 브리지, C20 인증서 등록 프록시, C08 예외 어댑터, 사이트 콘솔, 엣지 스텁 | [README](l35-dmz/spec04-site-stack/README.md) |
+| `l4-it/spec05-kafka-area/` | L4 사업부 IT | Kafka(KRaft), 토픽·ACL 카탈로그, Kafka 콘솔, 시험 키트 | [README](l4-it/spec05-kafka-area/README.md) |
+| `l4-it/hub-stubs/` | L4 사업부 IT | C09 수집·UNS·AAS 자리의 stub (2차 범위) | [README](l4-it/hub-stubs/README.md) |
+| `integration/` | — | 전체를 묶어 올리는 스크립트 | [README](integration/README.md) |
+| `build-support/` | — | 공용 Dockerfile(Java, Vue), [개발 공통 규약](build-support/CONVENTIONS.md) | — |
+| `legacy/` | — | v0.2 MVP (허브 서비스, React 콘솔, 옛 compose·스펙). 빌드하지 않는다 | — |
 
-| 디렉터리 | 내용 |
-|---|---|
-| `contracts/` | 공통 계약 라이브러리: 토픽 규칙, ID 규칙, 페이로드, Kafka 헤더, Sparkplug B 코덱, 명령 JWS, PEM/TLS |
-| `hub/hub-service` | C09 수집, C10 명령, C11 레지스트리(dev CA), C12 상태, C13-lite 자산 매핑, 허브 Admin API |
-| `site/broker` | C06 EMQX 설정 (mTLS, ACL) |
-| `site/bridge` | C07 사이트 브리지 (Sparkplug Primary Host, MQTT ↔ Kafka) |
-| `site/site-admin` | 사이트 콘솔 백엔드 (EMQX REST + 브리지 Admin API + 메시지 추적) |
-| `edge/local-bus` | C02 Mosquitto (모듈별 계정·ACL) |
-| `edge/collector` | C01 수집 커넥터 (Modbus TCP, OPC UA → 로컬 JSON) |
-| `edge/uplink` | C03 업링크 에이전트 (Sparkplug 변환, 디스크 버퍼, 재전송) |
-| `edge/cmd-stub` | C04 개발용 스텁 (명령 서명 검증 후 ACK, PLC 쓰기 없음) — 운영 배포 금지 |
-| `sim/plc-sim` | Modbus TCP PLC 시뮬레이터 (파형, 장애 주입) |
-| `consoles/` | 허브 콘솔, 사이트 콘솔 (React), 공통 UI 패키지 |
-| `deploy/` | compose 파일(망 구간별), Java·콘솔 Dockerfile, dev CA 스크립트 |
+- 파트는 서로 독립된 빌드다. Java 파트는 `includeBuild`로 계약 라이브러리만 공유하고, 파트끼리는 스펙 00의 계약으로만 맞물린다.
+- 각 파트는 자기 스텁으로 단독 실행할 수 있다. 방법과 수용 기준별 확인 여부는 파트 README에 있다.
 
-## 자주 쓰는 명령
+## 개발 환경에서 대신한 것
+
+Keycloak → 설정 파일 사용자, TPM → 파일 키(`--dev`), 사내 PKI → 개발 CA, Harbor → `registry:2`, EMQX Enterprise → 오픈소스 5.8.3. Helm·Strimzi 설치, 브리지 이중화, 골든 이미지 빌드, Sparkplug TCK, 성능 시험은 하지 않았다. 전체 목록은 [CONVENTIONS §6](build-support/CONVENTIONS.md)과 파트 README의 "하지 않은 것"을 본다.
+
+## 테스트
+
+빌드와 테스트는 컨테이너에서 한다 (호스트에 JDK·Gradle 불필요).
 
 ```bash
-# 한 서비스만 다시 빌드·기동
-docker compose up -d --build uplink
-
-# 테스트 (컨테이너 안에서 Gradle 실행)
-docker build -f deploy/docker/java.Dockerfile --target test --build-arg MODULE=edge:uplink .
-
-# 로컬 버스 엿보기
-docker compose exec local-bus mosquitto_sub -u c03 -P dev-c03 -t 'local/v1/#' -v
-
-# Kafka 토픽 확인
-docker compose exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list
-
-# 장애 시나리오: 브리지 중지 → 엣지 버퍼링 → 재기동 후 재전송
-docker compose kill bridge && sleep 120 && docker compose start bridge
-
-# 전체 정지 (데이터 유지) / 완전 초기화
-docker compose down
-docker compose down -v && rm -rf ../pki/out
+docker build -f build-support/docker/java.Dockerfile --target test \
+  --build-arg SPEC_DIR=l35-dmz/spec04-site-stack --build-arg MODULE=bridge .
 ```
-
-## 범위
-
-MVP 범위와 컨셉 대비 단순화 항목은 [docs/spec/00-overview.md §7](docs/spec/00-overview.md), 2차 구현 항목은 [docs/spec/06-phase2.md](docs/spec/06-phase2.md)를 본다.

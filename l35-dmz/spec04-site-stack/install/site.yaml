@@ -1,0 +1,32 @@
+# 사이트 설정 (스펙 04 §3.2). Compose 설치와 Helm 설치가 같은 파일을 입력으로 쓴다.
+#   ./iiot-site install -f site.yaml            (운영 값: ra.mode: pki)
+#   ./iiot-site install -f site.yaml --dev      (개발: ra.mode: dev 허용)
+apiVersion: iiot/v1
+kind: SiteConfig
+site: HHI-D01-P03
+dns:
+  broker: mqtt.p03.local
+  ra: est.p03.local
+  registry: harbor.p03.local
+  console: site-console.p03.local
+broker:
+  nodes: 1
+  licenseFile: /etc/iiot-site/emqx.lic        # EMQX Enterprise 전용. 개발(오픈소스)에서는 쓰지 않는다
+  bridgeQueueLen: 200000
+  edgeMessagesRate: "2000/s"
+  edgeMaxConnRate: "10/s"
+  extMessagesRate: "100/s"
+bridge:
+  hostId: bridge-HHI-D01-P03
+  kafkaOfflineAfterMs: 5000
+  kafka: { packageFile: /etc/iiot-site/bridge-conn.json }   # Kafka 콘솔이 내보낸 접속 패키지 (없으면 콘솔 마법사 3단계에서 올린다)
+ra:
+  mode: dev            # pki | dev  (dev는 --dev 설치에서만 허용)
+  pkiUrl: https://pki.hd.local/api
+  tokenTtlHours: 24
+registry:
+  upstream: harbor.hd.local
+ext:
+  enabled: false
+console:
+  oidcIssuer: https://sso.hd.local/realms/iiot   # 운영: Keycloak. 개발은 설정 파일 사용자 (CONVENTIONS §6)

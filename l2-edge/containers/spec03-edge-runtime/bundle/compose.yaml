@@ -1,0 +1,208 @@
+# 공통 배포 번들 compose (스펙 03 §2, 스펙 00 §8.1 R1–R11). C15가 /opt/iiot/current/ 에 풀어
+#   docker compose --env-file render/.env -f compose.yaml up -d
+# 로 올린다. 이미지 다이제스트는 CI(bundle/ci/build-bundle.sh)가 채운다. 저장소의 0…0은 자리 표시다.
+# 변수는 .env의 허용 키만 쓴다: IIOT_REGISTRY, IIOT_BROKER_URL, COMPOSE_PROFILES, IIOT_JOURNAL_*, IIOT_CONTRACT_VER.
+# 호스트 포트는 게시하지 않는다 (R2). 개발용 재정의는 번들 밖의 dev/compose.dev.yaml에 둔다.
+# 정책 검사기(Java·Go)가 그대로 읽을 수 있게 YAML 앵커·병합 키(<<)를 쓰지 않는다.
+name: iiot-edge
+
+services:
+  # C02 로컬 버스. edge-internal에만 붙는다 (MUST)
+  localbus:
+    image: ${IIOT_REGISTRY}/iiot/mosquitto@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    profiles: [core]
+    networks: [edge-internal]
+    restart: unless-stopped
+    cpus: 0.5
+    mem_limit: 256m
+    oom_score_adj: -300
+    volumes:
+      - localbus-data:/mosquitto/data
+      - ./config/localbus/credentials:/etc/iiot-localbus:ro
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 1883 || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  # C03 업링크. edge-uplink에는 이 서비스만 붙는다 (MUST)
+  uplink:
+    image: ${IIOT_REGISTRY}/iiot/uplink-agent@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    profiles: [core]
+    networks: [edge-internal, edge-uplink]
+    restart: unless-stopped
+    cpus: 1.0
+    mem_limit: 2g
+    oom_score_adj: -300
+    depends_on:
+      localbus: { condition: service_healthy }
+    # TPM(/dev/tpmrm0, R10)은 PKCS#11 키 지원과 함께 연다. 1차 개발은 PEM 파일 키라서 매핑하지 않는다 (TPM 없는 호스트에서도 뜨게):
+    # devices:
+    #   - /dev/tpmrm0:/dev/tpmrm0
+    environment:
+      IIOT_BROKER_URL: ${IIOT_BROKER_URL}
+      IIOT_JOURNAL_RETAIN_HOURS: ${IIOT_JOURNAL_RETAIN_HOURS:-72}
+      IIOT_JOURNAL_REPLAY_FACTOR: ${IIOT_JOURNAL_REPLAY_FACTOR:-5}
+      IIOT_JOURNAL_REWIND_SECONDS: ${IIOT_JOURNAL_REWIND_SECONDS:-10}
+      IIOT_CONTRACT_VER: ${IIOT_CONTRACT_VER:-1.0}
+    volumes:
+      - /etc/iiot/certs:/etc/iiot/certs:ro
+      - /var/lib/iiot/buffer:/var/lib/iiot/buffer
+      - ./config/localbus/credentials/c03:/etc/iiot-localbus/c03:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:8080/actuator/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 60s
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  # C05 헬스·섀도
+  health:
+    image: ${IIOT_REGISTRY}/iiot/health-agent@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    profiles: [core]
+    networks: [edge-internal]
+    restart: unless-stopped
+    cpus: 0.5
+    mem_limit: 512m
+    oom_score_adj: 0
+    depends_on:
+      localbus: { condition: service_healthy }
+    environment:
+      IIOT_CONTRACT_VER: ${IIOT_CONTRACT_VER:-1.0}
+    volumes:
+      - /run/iiot:/run/iiot:ro
+      - ./config/localbus/credentials/c05:/etc/iiot-localbus/c05:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:8080/actuator/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 60s
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  # C04 명령 에이전트. 엣지 ID는 공개 인증서에서만 읽는다
+  cmd:
+    image: ${IIOT_REGISTRY}/iiot/cmd-agent@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    profiles: [cmd]
+    networks: [edge-internal, edge-ot]
+    restart: unless-stopped
+    cpus: 1.0
+    mem_limit: 1g
+    oom_score_adj: -500
+    depends_on:
+      localbus: { condition: service_healthy }
+    volumes:
+      - /etc/iiot/trust:/etc/iiot/trust:ro
+      - /etc/iiot/local:/etc/iiot/local:ro
+      - /etc/iiot/certs/edge.crt:/etc/iiot/certs/edge.crt:ro
+      - /opt/iiot/current/render/connectors:/opt/iiot/current/render/connectors:ro
+      - cmd-data:/var/lib/iiot/cmd
+      - ./config/localbus/credentials/c04:/etc/iiot-localbus/c04:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:8080/actuator/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 60s
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  # C01 수집 커넥터 (opcua). 이미지 하나, 프로파일마다 드라이버 하나
+  collector-opcua:
+    image: ${IIOT_REGISTRY}/iiot/collector@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    profiles: [conn-opcua]
+    networks: [edge-internal, edge-ot]
+    restart: unless-stopped
+    cpus: 1.0
+    mem_limit: 1g
+    oom_score_adj: 0
+    depends_on:
+      localbus: { condition: service_healthy }
+    environment:
+      COLLECTOR_DRIVER: opcua
+    volumes:
+      - /opt/iiot/current/render/connectors:/opt/iiot/current/render/connectors:ro
+      - ./config/localbus/credentials/c01:/etc/iiot-localbus/c01:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:8080/actuator/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 60s
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  # C01 수집 커넥터 (modbus). 이미지 하나, 프로파일마다 드라이버 하나
+  collector-modbus:
+    image: ${IIOT_REGISTRY}/iiot/collector@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    profiles: [conn-modbus]
+    networks: [edge-internal, edge-ot]
+    restart: unless-stopped
+    cpus: 0.5
+    mem_limit: 512m
+    oom_score_adj: 0
+    depends_on:
+      localbus: { condition: service_healthy }
+    environment:
+      COLLECTOR_DRIVER: modbus
+    volumes:
+      - /opt/iiot/current/render/connectors:/opt/iiot/current/render/connectors:ro
+      - ./config/localbus/credentials/c01:/etc/iiot-localbus/c01:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:8080/actuator/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 60s
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  # C01 수집 커넥터 (lora). 이미지 하나, 프로파일마다 드라이버 하나
+  collector-lora:
+    image: ${IIOT_REGISTRY}/iiot/collector@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    profiles: [conn-lora]
+    networks: [edge-internal, edge-ot]
+    restart: unless-stopped
+    cpus: 0.5
+    mem_limit: 512m
+    oom_score_adj: 0
+    depends_on:
+      localbus: { condition: service_healthy }
+    environment:
+      COLLECTOR_DRIVER: lora
+    volumes:
+      - /opt/iiot/current/render/connectors:/opt/iiot/current/render/connectors:ro
+      - ./config/localbus/credentials/c01:/etc/iiot-localbus/c01:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:8080/actuator/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 60s
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+networks:
+  # 외부 통신 없음. 로컬 버스는 여기에만 붙는다
+  edge-internal:
+    internal: true
+  # 설비 쪽 (C01, C04)
+  edge-ot: {}
+  # 사이트 브로커 쪽 (C03만)
+  edge-uplink: {}
+
+volumes:
+  localbus-data: {}
+  cmd-data: {}

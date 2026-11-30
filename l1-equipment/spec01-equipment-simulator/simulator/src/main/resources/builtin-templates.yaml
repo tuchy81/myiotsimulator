@@ -1,0 +1,63 @@
+# 기본 템플릿 (스펙 01 §4.2). 설정 파일의 templates에 같은 이름을 두면 그것이 우선한다.
+# Modbus 주소는 0 기준 holding register. Float·Int32는 2워드, Double·Int64는 4워드, Boolean은 1워드, String은 Modbus에 없다.
+weld-robot:          # 용접 로봇, 태그 12개
+  tags:
+    - { name: '"DB10"."Weld"."Current"',   type: Float, unit: A, modbus: 100,
+        model: { kind: sine, min: 180, max: 260, periodSec: 30, noise: 1.5 } }
+    - { name: '"DB10"."Weld"."Voltage"',   type: Float, unit: V, modbus: 102,
+        model: { kind: randomWalk, start: 24, step: 0.2, min: 18, max: 30 } }
+    - { name: '"DB10"."Weld"."CurrentSp"', type: Float, unit: A, modbus: 104,
+        model: { kind: constant, value: 240 }, writableByCommand: 1201 }
+    - { name: '"DB10"."Weld"."VoltageSp"', type: Float, unit: V, modbus: 106,
+        model: { kind: constant, value: 24 }, writableByCommand: 1202 }
+    - { name: '"DB10"."Weld"."Power"',     type: Float, unit: kW, modbus: 108,
+        model: { kind: formula, expr: 'tag("\"DB10\".\"Weld\".\"Current\"") * tag("\"DB10\".\"Weld\".\"Voltage\"") / 1000' } }
+    - { name: '"DB10"."Run"."State"',      type: Int32, modbus: 110,
+        model: { kind: step, values: [0, 1, 2], dwellSec: [5, 120, 10] } }
+    - { name: '"DB10"."Info"."Program"',   type: String,
+        model: { kind: constant, value: WELD-PRG-07 } }
+    - { name: '"DB10"."Weld"."GasFlow"',   type: Float, unit: L/min, modbus: 114,
+        model: { kind: randomWalk, start: 15, step: 0.1, min: 12, max: 18 } }
+    - { name: '"DB10"."Weld"."TipTemp"',   type: Float, unit: degC, modbus: 116,
+        model: { kind: ramp, from: 40, to: 320, durationSec: 90, repeat: true } }
+    - { name: '"DB10"."Prod"."PartCount"', type: Int32, modbus: 118,
+        model: { kind: counter, start: 0, incPerSec: 0.05, rollover: 100000 } }
+    - { name: '"DB10"."Run"."ArcOn"',      type: Boolean, modbus: 120,
+        model: { kind: formula, expr: 'tag("\"DB10\".\"Run\".\"State\"") == 1' } }
+    - { name: '"DB10"."Energy"."Total"',   type: Double, unit: kWh, modbus: 124,
+        model: { kind: counter, start: 1250.5, incPerSec: 0.002 } }
+  interlocks:
+    - when: 'tag("\"DB10\".\"Run\".\"State\"") != 1'             # 운전 중이 아니면
+      nak: 3
+    - when: 'cmd.value < 80 || cmd.value > 320'                   # 전류 설정 범위 밖
+      code: 1201
+      nak: 4
+    - when: 'cmd.value < 10 || cmd.value > 40'                    # 전압 설정 범위 밖
+      code: 1202
+      nak: 4
+  timing: { ackDelayMs: 150, doneDelayMs: 600 }
+
+pump:                # 펌프, 태그 8개
+  tags:
+    - { name: '"DB30"."Pump"."Running"',           type: Boolean, modbus: 200,
+        model: { kind: constant, value: true } }
+    - { name: '"DB30"."Pump"."Speed"',             type: Float, unit: rpm, modbus: 202,
+        model: { kind: sine, min: 1400, max: 1500, periodSec: 60, noise: 3 } }
+    - { name: '"DB30"."Pump"."SpeedSp"',           type: Float, unit: rpm, modbus: 204,
+        model: { kind: constant, value: 1450 }, writableByCommand: 2101 }
+    - { name: '"DB30"."Pump"."SuctionPressure"',   type: Float, unit: bar, modbus: 206,
+        model: { kind: randomWalk, start: 1.2, step: 0.02, min: 0.8, max: 1.6 } }
+    - { name: '"DB30"."Pump"."DischargePressure"', type: Float, unit: bar, modbus: 208,
+        model: { kind: ramp, from: 2, to: 6, durationSec: 120, repeat: true } }
+    - { name: '"DB30"."Pump"."Flow"',              type: Float, unit: m3/h, modbus: 210,
+        model: { kind: formula, expr: 'tag("\"DB30\".\"Pump\".\"Speed\"") * 0.08' } }
+    - { name: '"DB30"."Pump"."MotorTemp"',         type: Float, unit: degC, modbus: 212,
+        model: { kind: sine, min: 55, max: 68, periodSec: 300, noise: 0.2 } }
+    - { name: '"DB30"."Pump"."RunHours"',          type: Double, unit: h, modbus: 214,
+        model: { kind: counter, start: 8760, incPerSec: 0.000277778 } }
+  interlocks:
+    - when: 'tag("\"DB30\".\"Pump\".\"Running\"") != 1'
+      nak: 3
+    - when: 'cmd.value < 600 || cmd.value > 1800'
+      nak: 4
+  timing: { ackDelayMs: 150, doneDelayMs: 600 }

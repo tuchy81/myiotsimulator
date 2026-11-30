@@ -1,0 +1,43 @@
+# Kafka 단일 노드 변형 (기본. 복제 계수 1, min.insync.replicas 1). 개발 PC 용.
+x-kafka-common: &kafka-common
+  image: apache/kafka:3.9.0
+  restart: unless-stopped
+  entrypoint: ["/bin/bash", "/opt/iiot/start-kafka.sh"]
+  healthcheck:
+    test: ["CMD-SHELL", "bash -c '</dev/tcp/localhost/9093'"]
+    interval: 5s
+    timeout: 3s
+    retries: 40
+    start_period: 15s
+
+services:
+  kafka:
+    <<: *kafka-common
+    hostname: kafka
+    networks:
+      it:
+        aliases: ["${KAFKA_ALIAS:-kafka-d01.hhi.local}"]
+    environment:
+      NODE_ID: 1
+      NODE_NAME: kafka
+      VOTERS: 1@kafka:9094
+      ADVERTISED_CLIENT: ${KAFKA_BOOTSTRAP:-kafka-d01.hhi.local:9093}
+      RF: ${KAFKA_RF:-1}
+      MIN_ISR: ${KAFKA_MIN_ISR:-1}
+      DEV_PLAINTEXT: ${DEV_PLAINTEXT:-false}
+      KAFKA_HEAP_OPTS: "-Xmx${KAFKA_HEAP_MB:-384}m -Xms128m"
+      KAFKA_JVM_PERFORMANCE_OPTS: "-XX:+UseSerialGC -XX:MaxMetaspaceSize=128m -Djava.awt.headless=true"
+    volumes:
+      - ./kafka/start-kafka.sh:/opt/iiot/start-kafka.sh:ro
+      - ${PKI_DIR:-../../../../shared/dev-pki/out}:/pki:ro
+      - kafka-data:/var/lib/kafka/data
+    ports:
+      - "9093:9093"      # TLS + mTLS. 호스트에서 쓰려면 /etc/hosts 에 127.0.0.1 kafka-d01.hhi.local
+    mem_limit: 768m
+
+  kafka-console-api:
+    depends_on:
+      kafka: { condition: service_healthy }
+
+volumes:
+  kafka-data: {}

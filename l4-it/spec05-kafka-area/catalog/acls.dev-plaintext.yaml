@@ -1,0 +1,7 @@
+# 개발용 PLAINTEXT 리스너(호스트 19092)를 켰을 때만 합치는 덧씌움. 기본 설치에서는 쓰지 않는다.
+# PLAINTEXT 접속의 주체는 User:ANONYMOUS 이고 읽기 전용이다 (super user 아님).
+principals:
+  - name: ANONYMOUS
+    describe: ["*"]
+    read: ["iiot.*"]
+    groups: ["dev-*"]

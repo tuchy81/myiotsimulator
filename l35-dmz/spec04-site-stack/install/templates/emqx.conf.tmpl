@@ -1,0 +1,146 @@
+## C06 사이트 브로커 (스펙 04 §4) — site.yaml에서 생성된 파일이다. 직접 고치지 말고 site.yaml을 고친 뒤 다시 설치·적용한다.
+## 운영은 EMQX Enterprise, 개발은 emqx/emqx:5.8.3 오픈소스 (CONVENTIONS §6). Enterprise 전용 항목은 주석으로 남긴다.
+##   license { key = "file://{{broker.licenseFile|/etc/iiot-site/emqx.lic}}" }      # Enterprise 전용
+##   cluster: broker.nodes = {{broker.nodes|1}} (3노드 구성은 Kubernetes 설치에서만)
+
+node {
+  name = "emqx@127.0.0.1"
+  cookie = "iiot-site-{{site}}"
+  data_dir = "data"
+}
+
+cluster {
+  name = iiot-site
+  discovery_strategy = manual
+}
+
+## 관리 API는 내부 전용 (스펙 04 §2). 콘솔만 API Key로 쓴다.
+dashboard {
+  listeners.http.bind = 18083
+  default_username = "admin"
+  default_password = "dev-emqx-admin"
+}
+api_key {
+  bootstrap_file = "/opt/emqx/etc/api_keys"
+}
+
+mqtt {
+  max_packet_size = 256KB            # 스펙 00 §5.3 메시지 크기
+  session_expiry_interval = 2h
+  max_clientid_len = 128
+}
+
+## §4.1 zone. 클라이언트 속성(§4.2, 아키텍처 O12): edge = 인증서 CN, grp = DN의 OU.
+##   표현식 (EMQX 5.8.3에서 확인): cn / nth(1, regex_extract(dn, 'OU=([^,]+)'))
+zones {
+  edge {
+    mqtt {
+      peer_cert_as_username = cn
+      client_attrs_init = [
+        { expression = "cn", set_as_attr = "edge" },
+        { expression = "nth(1, regex_extract(dn, 'OU=([^,]+)'))", set_as_attr = "grp" }
+      ]
+    }
+  }
+  bridge {
+    mqtt {
+      peer_cert_as_username = cn
+      max_mqueue_len = {{broker.bridgeQueueLen|200000}}       # 세션 큐
+      max_inflight = 1024
+      client_attrs_init = [
+        { expression = "cn", set_as_attr = "svc" },
+        { expression = "nth(1, regex_extract(dn, 'OU=([^,]+)'))", set_as_attr = "grp" }
+      ]
+    }
+    ## 세션 힙 한도 512MB 이상
+    force_shutdown { enable = true, max_heap_size = 512MB, max_mailbox_size = 300000 }
+  }
+  ext {
+    mqtt {
+      max_packet_size = 64KB           # ext 메시지 64KB 이하
+    }
+  }
+}
+
+listeners.tcp.default.enable = false
+listeners.ws.default.enable = false
+listeners.wss.default.enable = false
+listeners.ssl.default.enable = false
+
+## edge 8883: mTLS, 인증서 CN이 사용자명. 발행률·접속률 한도.
+listeners.ssl.edge {
+  bind = "0.0.0.0:8883"
+  zone = edge
+  enable_authn = false
+  max_connections = 10000
+  max_conn_rate = "{{broker.edgeMaxConnRate|10/s}}"
+  messages_rate = "{{broker.edgeMessagesRate|2000/s}}"
+  ssl_options {
+    cacertfile = "/opt/emqx/etc/certs/site/ca.crt"
+    certfile = "/opt/emqx/etc/certs/site/server.crt"
+    keyfile = "/opt/emqx/etc/certs/site/server.key"
+    verify = verify_peer
+    fail_if_no_peer_cert = true
+    versions = ["tlsv1.3", "tlsv1.2"]
+  }
+}
+
+## bridge 8884: mTLS (bridge-{site}, 콘솔, 어댑터)
+listeners.ssl.bridge {
+  bind = "0.0.0.0:8884"
+  zone = bridge
+  enable_authn = false
+  max_connections = 100
+  ssl_options {
+    cacertfile = "/opt/emqx/etc/certs/site/ca.crt"
+    certfile = "/opt/emqx/etc/certs/site/server.crt"
+    keyfile = "/opt/emqx/etc/certs/site/server.key"
+    verify = verify_peer
+    fail_if_no_peer_cert = true
+    versions = ["tlsv1.3", "tlsv1.2"]
+  }
+}
+
+## ext 8885: TLS + 계정(내장 DB). mountpoint로 자기 접두어 밖에는 발행할 수 없다.
+listeners.ssl.ext {
+  bind = "0.0.0.0:8885"
+  zone = ext
+  enable_authn = true
+  max_connections = 1000
+  mountpoint = "ext/v1/${username}/"
+  messages_rate = "{{broker.extMessagesRate|100/s}}"
+  ssl_options {
+    cacertfile = "/opt/emqx/etc/certs/site/ca.crt"
+    certfile = "/opt/emqx/etc/certs/site/server.crt"
+    keyfile = "/opt/emqx/etc/certs/site/server.key"
+    verify = verify_none
+    versions = ["tlsv1.3", "tlsv1.2"]
+  }
+}
+
+## ext 리스너만 계정 인증을 쓴다 (edge·bridge는 enable_authn = false, mTLS만). 계정은 콘솔 D9가 REST로 만든다.
+authentication = [
+  {
+    mechanism = password_based
+    backend = built_in_database
+    user_id_type = username
+    password_hash_algorithm { name = sha256, salt_position = suffix }
+  }
+]
+
+authorization {
+  no_match = deny
+  deny_action = ignore
+  cache { enable = false }
+  sources = [
+    { type = file, enable = true, path = "/opt/emqx/etc/acl.conf" }
+  ]
+}
+
+retainer {
+  enable = true
+}
+
+log {
+  console { enable = true, level = warning }
+}

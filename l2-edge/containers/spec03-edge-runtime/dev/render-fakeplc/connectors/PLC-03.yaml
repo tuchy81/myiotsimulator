@@ -1,0 +1,15 @@
+# 시뮬레이터 없이 엣지 단독으로 돌릴 때의 커넥터 설정: 시험 키트의 가짜 PLC (Modbus TCP 504, 명령 영역 베이스 2000)
+deviceId: PLC-03
+connector: modbus
+host: fake-plc
+port: 504
+unitId: 1
+scanIntervalMs: 1000
+tags:
+  - { tag: weld/current,    address: 100, words: 2, type: Float, engUnit: A }
+  - { tag: weld/voltage,    address: 102, words: 2, type: Float, engUnit: V }
+  - { tag: weld/current_sp, address: 104, words: 2, type: Float, engUnit: A }
+  - { tag: run/state,       address: 110, words: 2, type: Int32 }
+command:
+  base: '2000'
+  whitelist: [ { commandCode: 1201, tag: weld/current_sp, min: 80.0, max: 320.0 } ]

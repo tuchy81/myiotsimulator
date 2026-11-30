@@ -1,0 +1,25 @@
+# 품질 저하: StatusCode Bad·Uncertain, 값 멈춤(freeze), 시각 오차(clockSkew).
+name: quality-degrade
+title: 품질 저하
+description: 전류를 BAD, 전압을 UNCERTAIN으로 만들고 값 멈춤을 건 뒤 원래대로 돌아오는지 확인한다.
+steps:
+  - at: 0s
+    do: { fault: { kind: quality, plc: PLC-03, tag: '"DB10"."Weld"."Current"', quality: BAD, durationSec: 8 } }
+  - at: 1s
+    expect: { plc: PLC-03, tag: '"DB10"."Weld"."Current"', quality: BAD }
+  - at: 2s
+    do: { fault: { kind: quality, plc: PLC-03, tag: '"DB10"."Weld"."Voltage"', quality: UNCERTAIN, durationSec: 6 } }
+  - at: 3s
+    expect: { plc: PLC-03, tag: '"DB10"."Weld"."Voltage"', quality: UNCERTAIN }
+  - at: 4s
+    do: { fault: { kind: freeze, plc: PLC-03, tag: '"DB10"."Weld"."GasFlow"', durationSec: 5 } }
+  - at: 5s
+    expect: { plc: PLC-03, tag: '"DB10"."Weld"."GasFlow"', changing: false }
+  - at: 5s
+    do: { fault: { kind: clockSkew, plc: PLC-03, skewMs: -30000, durationSec: 4 } }
+  - at: 10s
+    expect: { plc: PLC-03, tag: '"DB10"."Weld"."Current"', quality: GOOD, changing: true }
+  - at: 10s
+    expect: { plc: PLC-03, tag: '"DB10"."Weld"."Voltage"', quality: GOOD }
+  - at: 11s
+    expect: { plc: PLC-03, tag: '"DB10"."Weld"."GasFlow"', changing: true }

@@ -1,0 +1,12 @@
+#!/bin/sh
+set -e
+mkdir -p /etc/iiot/trust /etc/iiot/certs /etc/iiot/local /opt/iiot/releases /opt/iiot/edge-config /var/lib/iiot/agent /var/lib/iiot/buffer
+chmod 0700 /var/lib/iiot/agent
+[ -f /etc/iiot/local/cmd-switch ] || echo enabled > /etc/iiot/local/cmd-switch
+if [ -d /run/systemd/system ]; then
+  systemctl daemon-reload || true
+  systemctl enable iiot-agent.service || true
+  # 갱신 설치면 다시 띄운다. 처음 설치면 등록 전까지 대기만 한다
+  systemctl restart iiot-agent.service || true
+fi
+exit 0

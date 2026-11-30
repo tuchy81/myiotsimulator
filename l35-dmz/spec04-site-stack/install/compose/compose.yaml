@@ -1,0 +1,314 @@
+# DMZ 사이트 스택 (스펙 04 §2, Compose 설치). 직접 쓰지 말고 ../iiot-site install -f site.yaml 로 띄운다
+# (.render/.env, emqx.conf, acl.conf가 site.yaml에서 만들어진다).
+# 프로파일: ext = C08 예외 어댑터, stubs = 단독 실행용 Kafka(단일 노드 평문) + 엣지 스텁.
+# NTP(chrony)와 로그 수집기(Loki 게이트웨이)는 Compose 설치에 넣지 않는다 — README "하지 않은 것" 참고.
+name: iiot-site
+
+x-java: &java
+  restart: unless-stopped
+  mem_limit: 512m
+  build: &java-build
+    context: ${IIOT_REPO_ROOT}
+    dockerfile: build-support/docker/java.Dockerfile
+    target: runtime
+
+services:
+  # C06 사이트 브로커. 운영은 EMQX Enterprise, 개발은 오픈소스 (CONVENTIONS §6)
+  site-broker:
+    image: emqx/emqx:5.8.3
+    restart: unless-stopped
+    mem_limit: 768m
+    environment:
+      EMQX_NODE__COOKIE: iiot-site-${SITE}
+    volumes:
+      - ${IIOT_SITE_DIR}/.render/emqx.conf:/opt/emqx/etc/emqx.conf:ro
+      - ${IIOT_SITE_DIR}/.render/acl.conf:/opt/emqx/etc/acl.conf:ro
+      - ${IIOT_SITE_DIR}/.render/api_keys:/opt/emqx/etc/api_keys:ro
+      - ${IIOT_PKI_DIR}/broker:/opt/emqx/etc/certs/site:ro
+      - emqx-data:/opt/emqx/data
+    ports:
+      - "${HOST_PORT_EDGE:-8883}:8883"       # edge
+      - "${HOST_PORT_BRIDGE:-8884}:8884"     # bridge (같은 호스트 밖의 어댑터·시험용)
+      - "${HOST_PORT_EXT:-8885}:8885"        # ext
+      - "${HOST_PORT_DASHBOARD:-18083}:18083" # 관리 API·대시보드: 운영에서는 내부 전용으로 닫는다
+    networks:
+      default:
+        aliases: ["${DNS_BROKER}"]
+    healthcheck:
+      test: ["CMD", "/opt/emqx/bin/emqx", "ctl", "status"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 20s
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    mem_limit: 256m
+    environment:
+      POSTGRES_DB: site_console
+      POSTGRES_USER: site
+      POSTGRES_PASSWORD: dev-site-db
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U site -d site_console"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # Harbor 미러 대신 registry:2 (평문 HTTP). 엣지는 harbor.p03.local:5000 으로 받는다
+  registry:
+    image: registry:2
+    restart: unless-stopped
+    mem_limit: 128m
+    environment:
+      REGISTRY_STORAGE_DELETE_ENABLED: "true"
+    volumes:
+      - registry-data:/var/lib/registry
+    ports:
+      - "${HOST_PORT_REGISTRY:-5000}:5000"
+    networks:
+      default:
+        aliases: ["${DNS_REGISTRY}"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:5000/v2/"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  # C07 사이트 브리지 (Compose는 단일 인스턴스)
+  bridge:
+    <<: *java
+    image: iiot/bridge:dev
+    build:
+      <<: *java-build
+      args: { SPEC_DIR: l35-dmz/spec04-site-stack, MODULE: bridge }
+    environment:
+      BRIDGE_SITE: ${SITE}
+      BRIDGE_MQTT_URL: mqtts://${DNS_BROKER}:8884
+      BRIDGE_KAFKA_PACKAGE_FILE: /etc/iiot-site/conn/bridge-conn.json
+      BRIDGE_KAFKA_OFFLINE_AFTER_MS: ${KAFKA_OFFLINE_AFTER_MS}
+      BRIDGE_ADMIN_TOKEN: ${BRIDGE_ADMIN_TOKEN:-dev-bridge-token}
+      JAVA_OPTS: -Xmx256m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xss512k
+    volumes:
+      - ${IIOT_PKI_DIR}/bridge:/certs:ro
+      - ${IIOT_SITE_DIR}/.render/conn:/etc/iiot-site/conn:ro
+    depends_on:
+      site-broker: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:8081/actuator/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 30s
+
+  # C20 인증서 등록 프록시
+  est-proxy:
+    <<: *java
+    image: iiot/est-proxy:dev
+    mem_limit: 384m
+    build:
+      <<: *java-build
+      args: { SPEC_DIR: l35-dmz/spec04-site-stack, MODULE: est-proxy }
+    environment:
+      EST_SITE: ${SITE}
+      EST_RA_MODE: ${RA_MODE}
+      EST_PKI_URL: ${PKI_URL}
+      IIOT_INSTALL_PROFILE: ${IIOT_INSTALL_PROFILE}
+      EST_VALIDITY_OVERRIDE: ${EST_VALIDITY_OVERRIDE:-}
+      EST_DB_URL: jdbc:postgresql://postgres:5432/site_console
+      JAVA_OPTS: -Xmx192m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xss512k
+    volumes:
+      - ${IIOT_PKI_DIR}/est:/certs/est:ro
+      # 개발 모드(ra.mode: dev)에서만 쓰는 CA 키. 운영 설치에는 이 파일이 없다
+      - ${IIOT_PKI_DIR}/ca.crt:/certs/ca/ca.crt:ro
+      - ${IIOT_PKI_DIR}/ca.key:/certs/ca/ca.key:ro
+    ports:
+      - "${HOST_PORT_EST:-8443}:8443"
+    networks:
+      default:
+        aliases: ["${DNS_RA}"]
+    depends_on:
+      console-api: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:8080/actuator/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 30s
+
+  # 사이트 콘솔 API (간이 레지스트리 포함). DB 스키마는 여기서 만든다(Flyway)
+  console-api:
+    <<: *java
+    image: iiot/site-console-api:dev
+    build:
+      <<: *java-build
+      args: { SPEC_DIR: l35-dmz/spec04-site-stack, MODULE: "console:api" }
+    environment:
+      CONSOLE_SITE: ${SITE}
+      CONSOLE_TOKEN_TTL_HOURS: ${TOKEN_TTL_HOURS}
+      CONSOLE_MQTT_URL: mqtts://${DNS_BROKER}:8884
+      CONSOLE_EDGE_BROKER_URL: mqtts://${DNS_BROKER}:8883
+      EMQX_API_URL: http://site-broker:18083/api/v5
+      EMQX_API_SECRET: ${EMQX_API_SECRET:-dev-emqx-secret}
+      BRIDGE_ADMIN_URL: http://bridge:8081
+      BRIDGE_ADMIN_TOKEN: ${BRIDGE_ADMIN_TOKEN:-dev-bridge-token}
+      EST_URL: https://${DNS_RA}:8443
+      EST_HEALTH_URL: http://est-proxy:8080/actuator/health
+      EST_RA_MODE: ${RA_MODE}
+      EXT_ENABLED: ${EXT_ENABLED}
+      EXT_ADMIN_URL: http://ext-adapter:8082
+      REGISTRY_URL: http://${DNS_REGISTRY}:5000
+      REGISTRY_REF_HOST: ${DNS_REGISTRY}:5000
+      REGISTRY_UPSTREAM: ${REGISTRY_UPSTREAM}
+      CONSOLE_INTERNAL_TOKEN: ${CONSOLE_INTERNAL_TOKEN:-dev-internal-token}
+      JAVA_OPTS: -Xmx256m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xss512k
+    volumes:
+      - ${IIOT_PKI_DIR}/site-console:/certs:ro
+      - ${IIOT_PKI_DIR}/cosign:/signing:ro          # 사이트 전용 번들 서명 키 (아키텍처 O29)
+      - ${IIOT_SITE_DIR}/.render/site.yaml:/etc/iiot-site/site.yaml:ro
+      - ${IIOT_SITE_DIR}/templates:/etc/iiot-site/templates:ro
+      - ${IIOT_SITE_DIR}/.render/conn:/etc/iiot-site/conn
+    depends_on:
+      postgres: { condition: service_healthy }
+      site-broker: { condition: service_healthy }
+      registry: { condition: service_started }
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:8080/actuator/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 18
+      start_period: 40s
+
+  # 사이트 콘솔 화면 (Vue 3, nginx). 운영은 443 뒤에 둔다
+  console-ui:
+    image: iiot/site-console-ui:dev
+    restart: unless-stopped
+    mem_limit: 64m
+    build:
+      context: ${IIOT_REPO_ROOT}
+      dockerfile: build-support/docker/vue.Dockerfile
+      args: { APP_DIR: l35-dmz/spec04-site-stack/console/ui }
+    environment:
+      API_UPSTREAM: console-api:8080
+    ports:
+      - "${HOST_PORT_CONSOLE:-3001}:80"
+    depends_on:
+      console-api: { condition: service_started }
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+
+  # C08 예외 어댑터 (ext.enabled: true)
+  ext-adapter:
+    <<: *java
+    profiles: ["ext"]
+    image: iiot/ext-adapter:dev
+    mem_limit: 384m
+    build:
+      <<: *java-build
+      args: { SPEC_DIR: l35-dmz/spec04-site-stack, MODULE: ext-adapter }
+    environment:
+      EXT_SITE: ${SITE}
+      EXT_MQTT_URL: mqtts://${DNS_BROKER}:8884
+      EXT_CONSOLE_URL: http://console-api:8080
+      EXT_CONSOLE_TOKEN: ${CONSOLE_INTERNAL_TOKEN:-dev-internal-token}
+      JAVA_OPTS: -Xmx192m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xss512k
+    volumes:
+      - ${IIOT_PKI_DIR}/ext-adapter:/certs:ro
+      - ext-spool:/var/lib/iiot/ext-spool
+    depends_on:
+      site-broker: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:8082/actuator/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 30s
+
+  # ---- 단독 실행용 스텁 (스펙 04 §9) ----
+  # Kafka 대신: 단일 노드 평문 Kafka. 토픽은 kafka-init이 미리 만든다(auto-create off). 통합에서는 P5의 Kafka를 쓴다
+  kafka:
+    profiles: ["stubs"]
+    image: apache/kafka:3.9.0
+    restart: unless-stopped
+    mem_limit: 768m
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_HEAP_OPTS: -Xmx256m -Xms256m
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 20s
+
+  kafka-init:
+    profiles: ["stubs"]
+    image: apache/kafka:3.9.0
+    restart: "no"
+    mem_limit: 256m
+    depends_on:
+      kafka: { condition: service_healthy }
+    environment:
+      KAFKA_HEAP_OPTS: -Xmx128m
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        for t in iiot.raw.${SITE} iiot.device.birth.${SITE} iiot.device.lifecycle iiot.device.health iiot.cmd.result \
+                 iiot.device.shadow.reported iiot.cmd.request.${SITE} iiot.device.shadow.desired.${SITE}; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic $$t --partitions 3 --replication-factor 1
+        done
+
+  # 엣지 대신: 엣지 스텁 (Sparkplug 엣지 N대, 부하 생성 겸용). 개발 CA로 엣지 인증서를 직접 만든다
+  edge-stub:
+    <<: *java
+    profiles: ["stubs"]
+    image: iiot/edge-stub:dev
+    build:
+      <<: *java-build
+      args: { SPEC_DIR: l35-dmz/spec04-site-stack, MODULE: "testkit:edge-stub" }
+    environment:
+      STUB_SITE: ${SITE}
+      STUB_BROKER_URL: mqtts://${DNS_BROKER}:8883
+      STUB_CERT_MODE: ca
+      STUB_CA_CERT: /pki/ca.crt
+      STUB_CA_KEY: /pki/ca.key
+      STUB_EST_URL: https://${DNS_RA}:8443
+      STUB_EDGES: ${STUB_EDGES:-2}
+      STUB_DEVICES: ${STUB_DEVICES:-2}
+      STUB_TAGS: ${STUB_TAGS:-20}
+      STUB_PERIOD_MS: ${STUB_PERIOD_MS:-1000}
+      STUB_HEALTH_PERIOD_MS: ${STUB_HEALTH_PERIOD_MS:-15000}
+      JAVA_OPTS: -Xmx256m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xss512k
+    volumes:
+      - ${IIOT_PKI_DIR}/ca.crt:/pki/ca.crt:ro
+      - ${IIOT_PKI_DIR}/ca.key:/pki/ca.key:ro
+    depends_on:
+      site-broker: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:8080/actuator/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 30s
+
+volumes:
+  emqx-data:
+  pg-data:
+  registry-data:
+  ext-spool:

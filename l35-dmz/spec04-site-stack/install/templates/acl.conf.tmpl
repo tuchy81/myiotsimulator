@@ -1,0 +1,46 @@
+%% C06 사이트 브로커 ACL (스펙 04 §4.2) — site.yaml에서 생성된 파일이다.
+%% 순서대로 평가, 첫 매칭 적용, 매칭 없으면 거부(authorization.no_match = deny).
+%% ${client_attrs.edge}·${client_attrs.grp}는 edge zone(8883)에서만 채워진다(인증서 CN, DN의 OU).
+%% 다른 리스너로 들어온 클라이언트에는 이 속성이 없어서 엣지 규칙이 맞지 않는다.
+
+%% 1. DCMD는 모든 주체에 대해 차단
+{deny, all, all, ["spBv1.0/+/DCMD/#"]}.
+
+%% 2. 브리지 (CN = bridge-{site}, 8884)
+{allow, {username, "bridge-{{site}}"}, publish, ["spBv1.0/STATE/bridge-{{site}}", "spBv1.0/{{site}}/NCMD/+",
+  "iiot/v1/{{site}}/+/cmd/req", "iiot/v1/{{site}}/+/shadow/desired"]}.
+{allow, {username, "bridge-{{site}}"}, subscribe, ["spBv1.0/{{site}}/#", "iiot/v1/{{site}}/+/cmd/ack", "iiot/v1/{{site}}/+/shadow/reported"]}.
+
+%% 3. 사이트 콘솔 (CN = site-console-{site}, 읽기 전용).
+%%    site-console/authz/deny 는 콘솔이 만든 룰 엔진 규칙이 ACL 거부 이벤트를 다시 내보내는 토픽이다(발행은 룰 엔진만).
+{allow, {username, "site-console-{{site}}"}, subscribe, ["spBv1.0/{{site}}/#", "spBv1.0/STATE/#", "site-console/authz/deny"]}.
+{deny, {username, "site-console-{{site}}"}, all, ["#"]}.
+
+%% 4. 예외 어댑터 (CN = ext-adapter-{site}). 가상 엣지 ID는 EXT-로 시작한다.
+%%    MQTT 와일드카드로는 "EXT-+"를 쓸 수 없어서, 콘솔이 등록된 가상 엣지마다 규칙을 만들어 넣는다(D9 등록 시 자동 재적용).
+{allow, {username, "ext-adapter-{{site}}"}, subscribe, ["ext/v1/#", "spBv1.0/STATE/bridge-{{site}}"]}.
+%% {{EXT_VIRTUAL_EDGE_RULES}}
+{deny, {username, "ext-adapter-{{site}}"}, all, ["#"]}.
+
+%% 5. ext 장치 (8885, 계정 이름은 ext-로 시작). mountpoint 적용 전 기준으로 발행만 허용, 구독은 불가.
+{allow, {username, {re, "^ext-[a-z0-9-]+$"}}, publish, ["#"]}.
+{deny, {username, {re, "^ext-"}}, all, ["#"]}.
+
+%% 6. 엣지 (8883): 자기 그룹·자기 엣지 토픽만. 타입별 규칙 5개 + Will용 NDEATH.
+{allow, all, publish, [
+  "spBv1.0/${client_attrs.grp}/NBIRTH/${client_attrs.edge}",
+  "spBv1.0/${client_attrs.grp}/NDATA/${client_attrs.edge}",
+  "spBv1.0/${client_attrs.grp}/NDEATH/${client_attrs.edge}",
+  "spBv1.0/${client_attrs.grp}/DBIRTH/${client_attrs.edge}/#",
+  "spBv1.0/${client_attrs.grp}/DDATA/${client_attrs.edge}/#",
+  "spBv1.0/${client_attrs.grp}/DDEATH/${client_attrs.edge}/#",
+  "iiot/v1/${client_attrs.grp}/${client_attrs.edge}/cmd/ack",
+  "iiot/v1/${client_attrs.grp}/${client_attrs.edge}/shadow/reported"]}.
+{allow, all, subscribe, [
+  "spBv1.0/STATE/bridge-${client_attrs.grp}",
+  "spBv1.0/${client_attrs.grp}/NCMD/${client_attrs.edge}",
+  "iiot/v1/${client_attrs.grp}/${client_attrs.edge}/cmd/req",
+  "iiot/v1/${client_attrs.grp}/${client_attrs.edge}/shadow/desired"]}.
+
+%% 7. 그 외 전부 거부
+{deny, all}.

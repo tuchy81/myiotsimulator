@@ -1,0 +1,56 @@
+# C20 인증서 등록 프록시 (스펙 04 §6, 스펙 00 §7). EST는 HTTPS 8443, 헬스·지표는 내부 HTTP 8080.
+server:
+  port: 8443
+  ssl:
+    enabled: true
+    certificate: ${EST_TLS_CERT:/certs/est/server.crt}
+    certificate-private-key: ${EST_TLS_KEY:/certs/est/server.key}
+    # 갱신(simplereenroll)은 기존 인증서 mTLS, 최초 발급은 토큰이라 클라이언트 인증서는 "want"
+    trust-certificate: ${EST_TRUST_CA:/certs/est/ca.crt}
+    client-auth: want
+    protocol: TLS
+    enabled-protocols: TLSv1.3,TLSv1.2
+
+spring:
+  application:
+    name: est-proxy
+  main:
+    banner-mode: off
+  datasource:
+    url: ${EST_DB_URL:jdbc:postgresql://postgres:5432/site_console}
+    username: ${EST_DB_USER:site}
+    password: ${EST_DB_PASSWORD:dev-site-db}
+    hikari:
+      maximum-pool-size: 4
+      initialization-fail-timeout: -1
+
+est:
+  site: ${EST_SITE:HHI-D01-P03}
+  ra:
+    mode: ${EST_RA_MODE:pki}            # pki | dev (site.yaml ra.mode)
+    pki-url: ${EST_PKI_URL:https://pki.hd.local/api}
+    # 설치 프로파일이 dev일 때만 ra.mode=dev를 허용한다. 운영 설치(prod)에서는 기동을 거부한다 (스펙 04 §6 MUST)
+    install-profile: ${IIOT_INSTALL_PROFILE:prod}
+    ca-cert: ${EST_DEV_CA_CERT:/certs/ca/ca.crt}
+    ca-key: ${EST_DEV_CA_KEY:/certs/ca/ca.key}
+  validity-days: ${EST_VALIDITY_DAYS:365}
+  # 갱신 시험용: 값이 있으면 유효기간을 이 길이로 줄인다 (예: PT10M). dev 모드에서만 적용
+  validity-override: ${EST_VALIDITY_OVERRIDE:}
+
+management:
+  server:
+    port: 8080
+    ssl:
+      enabled: false
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus,info
+  health:
+    db:
+      enabled: false
+  metrics:
+    tags:
+      site: ${EST_SITE:HHI-D01-P03}
+      component: est-proxy
+      instance: ${HOSTNAME:est-proxy}

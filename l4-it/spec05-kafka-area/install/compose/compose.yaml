@@ -1,0 +1,120 @@
+# 사업부 Kafka 영역 (스펙 05). 프로젝트 이름 iiot-kafka.
+# Kafka 자체는 변형 파일로 붙인다:
+#   단일 노드(기본)  docker compose -f compose.yaml -f kafka.single.yaml up -d
+#   3노드            docker compose -f compose.yaml -f kafka.3node.yaml up -d
+# 보통은 ../iiot-kafka install -f ../kafka-area.yaml 이 .env 를 만들고 이 파일들을 고른다.
+name: iiot-kafka
+
+x-repo: &repo ${REPO_ROOT:-../../../..}
+
+services:
+  kafka-console-db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    networks: [it]
+    environment:
+      POSTGRES_DB: kafka_console
+      POSTGRES_USER: kafka_console
+      POSTGRES_PASSWORD: dev-kafka-console
+    volumes:
+      - console-db:/var/lib/postgresql/data
+    mem_limit: 192m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kafka_console -d kafka_console"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  kafka-console-api:
+    build:
+      context: *repo
+      dockerfile: build-support/docker/java.Dockerfile
+      target: runtime
+      args: { SPEC_DIR: l4-it/spec05-kafka-area, MODULE: "console:api" }
+    image: iiot/kafka-console-api:dev
+    restart: unless-stopped
+    networks: [it]
+    depends_on:
+      kafka-console-db: { condition: service_healthy }
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://kafka-console-db:5432/kafka_console
+      SPRING_DATASOURCE_USERNAME: kafka_console
+      SPRING_DATASOURCE_PASSWORD: dev-kafka-console
+      IIOT_AREA_FILE: /etc/iiot-kafka/kafka-area.yaml
+      IIOT_CATALOG_DIR: /etc/iiot-kafka/catalog
+      # 개발 덧씌움. 운영에서는 비운다 (S5-12)
+      IIOT_CATALOG_OVERLAYS: ${CATALOG_OVERLAYS-acls.dev.yaml}
+      IIOT_SCHEMA_DIR: /etc/iiot-kafka/schemas
+      IIOT_SCHEMA_REGISTRY_URL: ${SCHEMA_REGISTRY_URL:-}
+      # 콘솔은 관리 동작에 super user 인증서(iiot-kafka-admin), 레코드 읽기에 kafka-console 인증서를 쓴다
+      IIOT_ADMIN_CERT: /pki/kafka-clients/iiot-kafka-admin/client.crt
+      IIOT_ADMIN_KEY: /pki/kafka-clients/iiot-kafka-admin/client.key
+      IIOT_VIEWER_CERT: /pki/kafka-clients/kafka-console/client.crt
+      IIOT_VIEWER_KEY: /pki/kafka-clients/kafka-console/client.key
+      IIOT_CA_CERT: /pki/ca.crt
+      JAVA_OPTS: "-XX:MaxRAMPercentage=65 -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xss512k"
+    volumes:
+      - ${PKI_DIR:-../../../../shared/dev-pki/out}:/pki:ro
+      - ${AREA_FILE:-../kafka-area.yaml}:/etc/iiot-kafka/kafka-area.yaml:ro
+      - ../../catalog:/etc/iiot-kafka/catalog:ro
+      - ${SCHEMA_DIR:-../../../../shared/spec00-contract/schemas}:/etc/iiot-kafka/schemas:ro
+    mem_limit: 384m
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:8080/actuator/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 30
+      start_period: 40s
+
+  kafka-console-ui:
+    build:
+      context: *repo
+      dockerfile: build-support/docker/vue.Dockerfile
+      args: { APP_DIR: l4-it/spec05-kafka-area/console/ui }
+    image: iiot/kafka-console-ui:dev
+    restart: unless-stopped
+    networks: [it]
+    depends_on: [kafka-console-api]
+    environment:
+      API_UPSTREAM: kafka-console-api:8080
+    ports:
+      - "${CONSOLE_UI_PORT:-3002}:80"
+    mem_limit: 64m
+
+  # 시험 키트 (스펙 05 §7): docker compose ... run --rm kafka-testkit raw-gen --duration-s 30
+  kafka-testkit:
+    profiles: [tools]
+    build:
+      context: *repo
+      dockerfile: build-support/docker/java.Dockerfile
+      target: runtime
+      args: { SPEC_DIR: l4-it/spec05-kafka-area, MODULE: testkit }
+    image: iiot/kafka-testkit:dev
+    networks: [it]
+    entrypoint: ["java", "-XX:+UseSerialGC", "-Xmx160m", "-Xss512k", "-jar", "/app/app.jar"]
+    environment:
+      KAFKA_BOOTSTRAP: ${KAFKA_BOOTSTRAP:-kafka-d01.hhi.local:9093}
+      IIOT_CATALOG_DIR: /etc/iiot-kafka/catalog
+      IIOT_AREA_FILE: /etc/iiot-kafka/kafka-area.yaml
+    volumes:
+      - ${PKI_DIR:-../../../../shared/dev-pki/out}:/pki:ro
+      - ${AREA_FILE:-../kafka-area.yaml}:/etc/iiot-kafka/kafka-area.yaml:ro
+      - ../../catalog:/etc/iiot-kafka/catalog:ro
+    mem_limit: 256m
+
+  # 스키마 레지스트리 (선택). 사업부 복제 자리. 메모리 저장이라 내리면 비워진다.
+  kafka-schema-registry:
+    profiles: [schema]
+    image: apicurio/apicurio-registry-mem:2.6.5.Final
+    restart: unless-stopped
+    networks: [it]
+    environment:
+      JAVA_OPTIONS: "-Xmx192m"
+    mem_limit: 384m
+
+networks:
+  it:
+    name: ${IIOT_KAFKA_NETWORK:-iiot-it}
+
+volumes:
+  console-db: {}

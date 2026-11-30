@@ -1,0 +1,31 @@
+# 통합 실행용 사이트 설정. l35-dmz/spec04-site-stack/install/site.yaml 과 같고,
+# Kafka 접속 패키지만 Kafka 콘솔(스펙 05)이 내보낸 파일을 가리킨다 (up.sh가 .run/bridge-conn.json 에 받는다).
+apiVersion: iiot/v1
+kind: SiteConfig
+site: HHI-D01-P03
+dns:
+  broker: mqtt.p03.local
+  ra: est.p03.local
+  registry: harbor.p03.local
+  console: site-console.p03.local
+broker:
+  nodes: 1
+  licenseFile: /etc/iiot-site/emqx.lic
+  bridgeQueueLen: 200000
+  edgeMessagesRate: "2000/s"
+  edgeMaxConnRate: "10/s"
+  extMessagesRate: "100/s"
+bridge:
+  hostId: bridge-HHI-D01-P03
+  kafkaOfflineAfterMs: 5000
+  kafka: { packageFile: __RUN_DIR__/bridge-conn.json }
+ra:
+  mode: dev
+  pkiUrl: https://pki.hd.local/api
+  tokenTtlHours: 24
+registry:
+  upstream: harbor.hd.local
+ext:
+  enabled: false
+console:
+  oidcIssuer: https://sso.hd.local/realms/iiot

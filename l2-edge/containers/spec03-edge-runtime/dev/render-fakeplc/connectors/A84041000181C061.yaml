@@ -1,0 +1,10 @@
+# LoRa 센서 예 (conn-lora 프로파일 + dev-lora 프로파일의 LNS 브로커). device_id는 대문자 devEUI다.
+deviceId: A84041000181C061
+connector: lora
+brokerUrl: tcp://lns:1883
+topicFilter: application/+/device/+/event/up
+devEui: a84041000181c061
+expectedIntervalSec: 60
+tags:
+  - { tag: temp,     field: temperature, type: Float, engUnit: degC }
+  - { tag: humidity, field: humidity,    type: Float, engUnit: '%' }

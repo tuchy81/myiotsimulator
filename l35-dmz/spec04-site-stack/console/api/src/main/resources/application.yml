@@ -1,0 +1,85 @@
+server:
+  port: 8080
+  servlet:
+    session:
+      timeout: 8h
+
+spring:
+  application:
+    name: site-console
+  main:
+    banner-mode: off
+  datasource:
+    url: ${CONSOLE_DB_URL:jdbc:postgresql://postgres:5432/site_console}
+    username: ${CONSOLE_DB_USER:site}
+    password: ${CONSOLE_DB_PASSWORD:dev-site-db}
+    hikari:
+      maximum-pool-size: 6
+  flyway:
+    enabled: true
+
+# 사이트 콘솔 API (스펙 04 §8). 값은 설치 스크립트가 site.yaml에서 만든 환경변수로 들어온다.
+console:
+  site: ${CONSOLE_SITE:HHI-D01-P03}
+  site-file: ${CONSOLE_SITE_FILE:/etc/iiot-site/site.yaml}
+  templates-dir: ${CONSOLE_TEMPLATES_DIR:/etc/iiot-site/templates}
+  token-ttl-hours: ${CONSOLE_TOKEN_TTL_HOURS:24}
+  internal-token: ${CONSOLE_INTERNAL_TOKEN:dev-internal-token}
+  postflight-edge: ${CONSOLE_POSTFLIGHT_EDGE:CHECK-EDGE-999}
+  emqx:
+    api-url: ${EMQX_API_URL:http://site-broker:18083/api/v5}
+    api-key: ${EMQX_API_KEY:site-console}
+    api-secret: ${EMQX_API_SECRET:dev-emqx-secret}
+  bridge:
+    admin-url: ${BRIDGE_ADMIN_URL:http://bridge:8081}
+    admin-token: ${BRIDGE_ADMIN_TOKEN:dev-bridge-token}
+  est:
+    url: ${EST_URL:https://est.p03.local:8443}
+    health-url: ${EST_HEALTH_URL:http://est-proxy:8080/actuator/health}
+    mode: ${EST_RA_MODE:pki}
+    pki-url: ${EST_PKI_URL:}
+  ext:
+    admin-url: ${EXT_ADMIN_URL:http://ext-adapter:8082}
+    enabled: ${EXT_ENABLED:false}
+  mqtt:
+    url: ${CONSOLE_MQTT_URL:mqtts://mqtt.p03.local:8884}        # 콘솔의 읽기 전용 구독 (bridge 리스너)
+    edge-url: ${CONSOLE_EDGE_BROKER_URL:mqtts://mqtt.p03.local:8883}   # 엣지 설정의 brokerUrl, 사후 점검 스텁의 접속 주소
+    cert: ${CONSOLE_CERT:/certs/client.crt}
+    key: ${CONSOLE_KEY:/certs/client.key}
+    ca: ${CONSOLE_CA:/certs/ca.crt}
+  registry:
+    url: ${REGISTRY_URL:http://harbor.p03.local:5000}
+    ref-host: ${REGISTRY_REF_HOST:harbor.p03.local:5000}
+    upstream: ${REGISTRY_UPSTREAM:harbor.hd.local}
+  signing:
+    key: ${CONSOLE_SIGN_KEY:/signing/cosign.key}
+    pub: ${CONSOLE_SIGN_PUB:/signing/cosign.pub}
+  kafka:
+    package-file: ${CONSOLE_KAFKA_PACKAGE_FILE:/etc/iiot-site/conn/bridge-conn.json}
+  # 개발용 계정 user:password:role (운영: Keycloak OIDC — CONVENTIONS §6)
+  users:
+    - admin:admin:admin
+    - operator:operator:operator
+    - viewer:viewer:viewer
+
+springdoc:
+  api-docs:
+    path: /api/openapi
+  swagger-ui:
+    path: /api/docs
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus,info
+  metrics:
+    tags:
+      site: ${CONSOLE_SITE:HHI-D01-P03}
+      component: site-console
+      instance: ${HOSTNAME:console-api}
+
+logging:
+  level:
+    root: INFO
+    org.apache.kafka: WARN

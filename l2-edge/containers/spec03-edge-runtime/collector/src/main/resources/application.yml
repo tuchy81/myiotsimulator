@@ -1,0 +1,27 @@
+server:
+  port: 8080
+spring:
+  application:
+    name: collector
+  main:
+    banner-mode: off
+management:
+  endpoints.web.exposure.include: health,prometheus
+  endpoint.health.show-details: always
+  metrics.tags:
+    component: collector-${collector.driver}
+    instance: ${HOSTNAME:collector}
+collector:
+  # 프로파일마다 드라이버 하나: opcua | modbus | lora (스펙 03 §5.1)
+  driver: ${COLLECTOR_DRIVER}
+  config-dir: ${COLLECTOR_CONFIG_DIR:/opt/iiot/current/render/connectors}
+  local-bus:
+    url: ${IIOT_LOCAL_BUS_URL:tcp://localbus:1883}
+    user: ${LOCAL_BUS_USER:c01}
+    password-file: ${LOCAL_BUS_PASSWORD_FILE:/etc/iiot-localbus/c01}
+  lora:
+    miss-factor: ${LORA_MISS_FACTOR:3}
+logging:
+  level:
+    org.eclipse.milo: warn
+    com.ghgande.j2mod: error

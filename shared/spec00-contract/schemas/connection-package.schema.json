@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "iiot/v1/connection-package.schema.json",
+  "title": "Kafka 접속 패키지 (스펙 00 §6.5)",
+  "type": "object",
+  "required": ["site", "bootstrapServers", "principal", "auth", "topics", "contractVer"],
+  "properties": {
+    "site": { "type": "string", "pattern": "^[A-Z0-9-]{1,32}$" },
+    "bootstrapServers": { "type": "string" },
+    "principal": { "type": "string", "pattern": "^bridge-[A-Z0-9-]{1,32}$" },
+    "auth": { "enum": ["mtls", "oauthbearer", "plaintext"] },
+    "topics": { "type": "object", "required": ["write", "read"],
+      "properties": { "write": { "type": "array", "items": { "type": "string" } }, "read": { "type": "array", "items": { "type": "string" } } } },
+    "caCert": { "type": "string" },
+    "contractVer": { "type": "string" }
+  }
+}

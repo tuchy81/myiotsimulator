@@ -1,0 +1,15 @@
+# 렌더링된 커넥터 설정의 예 (스펙 00 §9). 운영에서는 C15가 edge-config.yaml의 devices[] 원소를 그대로 이 파일로 쓴다.
+# 대상: 스펙 01 시뮬레이터의 PLC-03 (OPC UA 4842, 네임스페이스 3, 명령 영역 "DB20"."Cmd")
+deviceId: PLC-03
+connector: opcua
+endpoint: opc.tcp://plc-sim:4842
+security: none
+scanIntervalMs: 1000
+tags:
+  - { tag: weld/current,    nodeId: 'ns=3;s="DB10"."Weld"."Current"',   type: Float, engUnit: A }
+  - { tag: weld/voltage,    nodeId: 'ns=3;s="DB10"."Weld"."Voltage"',   type: Float, engUnit: V }
+  - { tag: weld/current_sp, nodeId: 'ns=3;s="DB10"."Weld"."CurrentSp"', type: Float, engUnit: A }
+  - { tag: run/state,       nodeId: 'ns=3;s="DB10"."Run"."State"',      type: Int32 }
+command:
+  base: 'ns=3;s="DB20"."Cmd"'
+  whitelist: [ { commandCode: 1201, tag: weld/current_sp, min: 80.0, max: 320.0 } ]
