@@ -143,6 +143,34 @@ docker run --rm -v iiot-edge_uplink-journal:/var/lib/iiot/buffer -v /tmp/receive
 
 세그먼트 안의 id 빈틈(유실), 같은 기록 반복(중복), 장치별 수집 시각 역전(순서), 커서 위치와 미전송 건수를 본다. `--received`를 주면 커서 이전의 data 기록 가운데 스텁이 받지 못한 값(유실)과 두 번 이상 받은 값(재전송 중복, 허용)을 센다. 유실이나 순서 위반이 있으면 종료 코드 1.
 
+기록 내용을 풀어서 보려면 `--dump N`을 준다. 이때는 판정을 하지 않고 기록만 보여 준다.
+
+```bash
+# 가장 최근 세그먼트의 마지막 3건
+docker run --rm -v iiot-edge_uplink-journal:/var/lib/iiot/buffer iiot/edge-testkit:dev journal-inspect --dump 3
+# 특정 세그먼트의 16번부터 헬스 기록 1건
+docker run --rm -v iiot-edge_uplink-journal:/var/lib/iiot/buffer iiot/edge-testkit:dev \
+  journal-inspect --dump 1 --segment seg-2026120114 --from-id 16 --kind sys
+```
+
+```
+seg-2026120115#855  2026-12-01T15:13:59.769Z  kind=1(data)  device=PLC-03  103B
+    weld/current                 Float    180.89032      2026-12-01T15:13:59.769Z quality=GOOD
+    weld/voltage                 Float    23.241533      2026-12-01T15:13:59.769Z quality=GOOD
+```
+
+| 옵션 | 뜻 | 기본값 |
+|---|---|---|
+| `--dump N` | 보여 줄 기록 수 | (없으면 판정 모드) |
+| `--segment` | 세그먼트 이름 (`seg-2026120114`) | 가장 최근 |
+| `--from-id` | 이 id부터 N건 | 조건에 맞는 마지막 N건 |
+| `--device` | 장치 ID | 전체 |
+| `--kind` | `data`, `birth`, `conn`, `sys` | 전체 |
+
+- 저널에는 alias와 seq가 없다. 보낼 때 붙인다 (스펙 03 §7.1). 들어 있으면 `!` 표시가 붙는다.
+- 메트릭 값이 그대로 나오므로 개발·시험 환경에서만 쓴다.
+- 엣지 호스트(C15) 안의 저널은 `docker cp iiot-edge-host:/var/lib/iiot/buffer/. <디렉터리>`로 꺼내서 그 디렉터리를 마운트한다.
+
 ### 번들 정책 검사, 가짜 PLC
 
 - `policy-check --compose compose.yaml [--bundle bundle.yaml] [--final]`: 계약의 `BundlePolicy`(R1–R11) + 스펙 03 §2 표 + `edge-internal` internal + 허용 `.env` 키 + `bundle.yaml` 형식. `--final`은 다이제스트 자리 표시(0…0)가 남아 있으면 실패.

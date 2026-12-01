@@ -140,6 +140,22 @@ class TestkitTest {
     }
 
     @Test
+    void dumpShowsDecodedMetricsAndFilters(@TempDir Path dir) throws Exception {
+        writeJournal(dir, new long[] {1, 2, 3, 4, 5}, new long[] {1000, 2000, 3000, 4000, 5000}, "seg-2026112310", 5);
+        List<String> last2 = JournalInspector.dump(dir, null, 0, 2, null, null);
+        assertEquals(4, last2.size(), "기록 2건 × (머리 1줄 + 메트릭 1줄)");
+        assertTrue(last2.get(0).startsWith("seg-2026112310#4  1970-01-01T00:00:04Z  kind=1(data)  device=PLC-03"), last2.get(0));
+        assertTrue(last2.get(1).contains("weld/current") && last2.get(1).contains("Float") && last2.get(1).contains("203.0")
+                && last2.get(1).contains("quality=GOOD"), last2.get(1));
+        assertTrue(last2.get(2).startsWith("seg-2026112310#5"));
+
+        List<String> from2 = JournalInspector.dump(dir, "seg-2026112310.db", 2, 1, "PLC-03", 1);
+        assertTrue(from2.get(0).startsWith("seg-2026112310#2"), from2.get(0));
+        assertTrue(JournalInspector.dump(dir, null, 0, 5, "PLC-99", null).get(0).contains("조건에 맞는 기록이 없다"));
+        assertTrue(JournalInspector.dump(dir, "seg-1999010100", 0, 5, null, null).get(0).startsWith("no such segment"));
+    }
+
+    @Test
     void inspectorDetectsIdGapAndTimeReversal(@TempDir Path dir) throws Exception {
         writeJournal(dir, new long[] {1, 2, 4, 5}, new long[] {1000, 3000, 2000, 4000}, "seg-2026112310", 5);
         JournalInspector.Report r = JournalInspector.inspect(dir, null);
