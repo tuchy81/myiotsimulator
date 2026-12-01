@@ -170,7 +170,7 @@ func (a *Agent) writeMetrics(m HostMetrics) error {
 	return config.WriteFileAtomic(a.P.MetricsFile(), append(b, '\n'), 0o644)
 }
 
-// HealthTick 은 스펙 02 §6.5 의 1회다: unhealthy 3회 연속이면 재시작, 지표 파일 기록, RUNNING↔DEGRADED.
+// HealthTick 은 스펙 02 §6.5 의 1회다: unhealthy 2회 연속이면 재시작 (스펙은 3회. README 6장), 지표 파일 기록, RUNNING↔DEGRADED.
 func (a *Agent) HealthTick(ctx context.Context) error {
 	cs, cerr := a.Docker.Containers(ctx)
 	if cerr != nil {

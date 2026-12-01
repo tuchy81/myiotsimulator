@@ -56,10 +56,32 @@ public class InstallService {
         return m;
     }
 
+    /**
+     * 설치 점검. 평소 계정(kafka-console, 읽기 전용)으로 본다. 카탈로그의 ACL 을 적용하기 전에는 그 계정에 권한이 없으므로,
+     * 그때만 관리자 인증서를 잠깐 열어 점검한다 (연 사실은 감사 기록에 남는다. 스펙 05 §5.2).
+     */
     public Map<String, Object> check() {
+        try {
+            // 클러스터 DESCRIBE 가 있어야 되는 조회로 본다 (브로커 목록은 권한이 없어도 보인다)
+            clients.admin().describeAcls(org.apache.kafka.common.acl.AclBindingFilter.ANY).values().get(TIMEOUT_S, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            if (KafkaClients.isUnauthorized(e)) {
+                try {
+                    return clients.withSuperuser("INSTALL_CHECK", "cluster", "초기 설치: kafka-console 계정의 권한을 적용하기 전",
+                            su -> check(su, true));
+                } catch (Exception ex) {
+                    // 관리자 접속도 실패하면 아래에서 연결 실패로 표시한다
+                }
+            }
+        }
+        return check(clients.admin(), false);
+    }
+
+    private Map<String, Object> check(Admin admin, boolean bootstrap) {
         KafkaAreaConfig area = catalog.area();
         List<Map<String, Object>> items = new ArrayList<>();
-        Admin admin = clients.admin();
+        ClusterInspector insp = new ClusterInspector(admin);
+        String who = bootstrap ? "관리자 인증서 — kafka-console 권한 적용 전" : "kafka-console 인증서";
         boolean connected = false;
 
         // 1. 연결
@@ -69,9 +91,9 @@ public class InstallService {
             nodes = c.nodes().get(TIMEOUT_S, TimeUnit.SECONDS);
             String id = c.clusterId().get(TIMEOUT_S, TimeUnit.SECONDS);
             connected = true;
-            items.add(item("연결", "connect", "클러스터 연결 (mTLS, 관리자 인증서)", "MUST", true, catalog.bootstrap(), "clusterId " + id, null));
+            items.add(item("연결", "connect", "클러스터 연결 (mTLS, " + who + ")", "MUST", true, catalog.bootstrap(), "clusterId " + id, null));
         } catch (Exception e) {
-            items.add(item("연결", "connect", "클러스터 연결 (mTLS, 관리자 인증서)", "MUST", false, catalog.bootstrap(),
+            items.add(item("연결", "connect", "클러스터 연결 (mTLS, " + who + ")", "MUST", false, catalog.bootstrap(),
                     ClusterInspector.rootMessage(e), "Kafka 가 떠 있는지, 부트스트랩 주소와 인증서 경로가 맞는지 확인하세요"));
         }
         try {
@@ -141,16 +163,23 @@ public class InstallService {
             items.add(defaultDenyProbe());
             // 4. 카탈로그 적용 상태
             try {
-                int n = catalogService.topicDiff().size();
+                int n = catalogService.topicDiff(insp).size();
                 items.add(item("카탈로그", "topics", "토픽 카탈로그 적용 (차이 0건)", "MUST", n == 0, "차이 0건", "차이 " + n + "건",
                         n == 0 ? null : "마법사의 '카탈로그 적용' 또는 토픽 카탈로그 화면에서 적용하세요"));
-                int a = catalogService.aclDiff().size();
+                int a = catalogService.aclDiff(insp).size();
                 items.add(item("카탈로그", "acls", "계정·ACL 적용 (차이 0건)", "MUST", a == 0, "차이 0건", "차이 " + a + "건",
                         a == 0 ? null : "마법사의 '카탈로그 적용' 또는 계정·ACL 화면에서 적용하세요"));
             } catch (Exception e) {
                 items.add(item("카탈로그", "topics", "카탈로그 비교", "MUST", false, null, ClusterInspector.rootMessage(e), null));
             }
         }
+        // 4-1. 콘솔의 계정 (스펙 05 §5: 평소에는 읽기 전용 계정)
+        items.add(item("카탈로그", "consolePrincipal", "콘솔의 평소 계정은 읽기 전용 (kafka-console)", bootstrap ? "INFO" : "MUST", !bootstrap,
+                "kafka-console 로 조회", bootstrap ? "권한 미적용 — 카탈로그를 적용하세요" : "kafka-console 로 조회",
+                bootstrap ? "카탈로그의 ACL 을 적용하면 콘솔의 조회가 kafka-console 계정으로 바뀝니다" : null));
+        items.add(item("카탈로그", "sourceWritable", "원본(카탈로그 디렉터리)에 쓸 수 있음 (사이트 목록, 파티션 수)", "SHOULD", catalog.sourceWritable(),
+                "쓰기 가능", catalog.sourceWritable() ? "쓰기 가능" : catalog.fromDir() ? "읽기 전용" : "jar 안의 기본 카탈로그",
+                catalog.sourceWritable() ? null : "원본을 고칠 수 없으면 사이트 온보딩·폐기와 파티션 변경이 거부됩니다 (원본을 먼저 고친다. §5.1)"));
         // 5. 카탈로그 파일 자체의 규칙
         String bridge = CatalogRules.bridgeMismatch(catalog.productionAcls());
         items.add(item("카탈로그", "bridgeContract", "bridge-{site} 권한이 계약(스펙 00 §6.5)과 같음", "MUST", bridge == null, "일치", bridge == null ? "일치" : bridge, null));
@@ -177,7 +206,9 @@ public class InstallService {
         a.put("contractVer", area.contractVer());
         a.put("catalogSource", catalog.source());
         a.put("overlays", catalog.overlays());
+        a.put("areaFile", catalog.areaFile());
         out.put("area", a);
+        out.put("bootstrapMode", bootstrap);
         out.put("connected", connected);
         out.put("mustFailed", items.stream().filter(i -> "MUST".equals(i.get("level")) && !Boolean.TRUE.equals(i.get("ok"))).count());
         out.put("shouldFailed", items.stream().filter(i -> "SHOULD".equals(i.get("level")) && !Boolean.TRUE.equals(i.get("ok"))).count());
@@ -192,8 +223,8 @@ public class InstallService {
      */
     private Map<String, Object> defaultDenyProbe() {
         String title = "기본 거부: ACL 에 없는 동작은 거부 (kafka-console 계정의 토픽 생성 시도)";
-        try (Admin probe = clients.viewerAdmin()) {
-            probe.createTopics(List.of(new NewTopic("iiot.console.deny-probe", 1, (short) 1)), new CreateTopicsOptions().validateOnly(true))
+        try {
+            clients.admin().createTopics(List.of(new NewTopic("iiot.console.deny-probe", 1, (short) 1)), new CreateTopicsOptions().validateOnly(true))
                     .all().get(TIMEOUT_S, TimeUnit.SECONDS);
             return item("클러스터 기준", "defaultDeny", title, "MUST", false, "거부", "허용됨",
                     "authorizer 가 기본 허용이거나 kafka-console 이 super user 입니다. allow.everyone.if.no.acl.found=false, super.users 를 확인하세요");
@@ -209,8 +240,16 @@ public class InstallService {
     /** 카탈로그 최초 적용: 토픽(파티션 증가 제외)과 ACL(카탈로그 밖 ACL 은 그대로 둠). */
     public Map<String, Object> apply() throws Exception {
         Map<String, Object> out = new LinkedHashMap<>();
-        Map<String, Object> topics = catalogService.applyTopics(null, false);
-        Map<String, Object> acls = catalogService.applyAcls(false);
+        // 토픽과 ACL 을 관리자 접속 한 번으로 적용한다 (그 동안만 관리자 인증서를 연다. 스펙 05 §5.2)
+        Map<String, Object> both = clients.withSuperuser("INSTALL_APPLY", "catalog", "초기 설정 마법사: 카탈로그 적용", su -> {
+            ClusterInspector insp = new ClusterInspector(su);
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("topics", catalogService.applyTopics(insp, null, false));
+            m.put("acls", catalogService.applyAcls(insp, false));
+            return m;
+        });
+        @SuppressWarnings("unchecked") Map<String, Object> topics = (Map<String, Object>) both.get("topics");
+        @SuppressWarnings("unchecked") Map<String, Object> acls = (Map<String, Object>) both.get("acls");
         out.put("topics", topics);
         out.put("acls", acls);
         audit.ok("INSTALL_APPLY", "catalog", Map.of("topicsApplied", topics.get("applied"), "topicsFailed", topics.get("failed"),

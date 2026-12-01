@@ -23,7 +23,7 @@ services:
       test: ["CMD-SHELL", "nc -z 127.0.0.1 1883 || exit 1"]
       interval: 5s
       timeout: 3s
-      retries: 12
+      retries: 6
     logging:
       driver: json-file
       options: { max-size: "10m", max-file: "3" }
@@ -56,7 +56,7 @@ services:
       test: ["CMD", "curl", "-fs", "http://localhost:8080/actuator/health"]
       interval: 10s
       timeout: 3s
-      retries: 6
+      retries: 3
       start_period: 60s
     logging:
       driver: json-file
@@ -82,7 +82,7 @@ services:
       test: ["CMD", "curl", "-fs", "http://localhost:8080/actuator/health"]
       interval: 10s
       timeout: 3s
-      retries: 6
+      retries: 3
       start_period: 60s
     logging:
       driver: json-file
@@ -110,7 +110,7 @@ services:
       test: ["CMD", "curl", "-fs", "http://localhost:8080/actuator/health"]
       interval: 10s
       timeout: 3s
-      retries: 6
+      retries: 3
       start_period: 60s
     logging:
       driver: json-file
@@ -136,7 +136,7 @@ services:
       test: ["CMD", "curl", "-fs", "http://localhost:8080/actuator/health"]
       interval: 10s
       timeout: 3s
-      retries: 6
+      retries: 3
       start_period: 60s
     logging:
       driver: json-file
@@ -162,7 +162,7 @@ services:
       test: ["CMD", "curl", "-fs", "http://localhost:8080/actuator/health"]
       interval: 10s
       timeout: 3s
-      retries: 6
+      retries: 3
       start_period: 60s
     logging:
       driver: json-file
@@ -188,7 +188,7 @@ services:
       test: ["CMD", "curl", "-fs", "http://localhost:8080/actuator/health"]
       interval: 10s
       timeout: 3s
-      retries: 6
+      retries: 3
       start_period: 60s
     logging:
       driver: json-file

@@ -23,7 +23,8 @@ step "2/6 사업부 Kafka 영역 (스펙 05): 설치, 카탈로그 적용, 사�
 echo "접속 패키지: $RUN/bridge-conn.json"
 
 step "3/6 DMZ 사이트 스택 (스펙 04)"
-sed "s#__RUN_DIR__#$RUN#" "$HERE/site.yaml" > "$RUN/site.yaml"
+# 콘솔이 한도 변경을 이 파일에 먼저 적는다 (스펙 04 v1.1 §4.4). 이미 있으면 덮어쓰지 않는다.
+[[ -f "$RUN/site.yaml" ]] || sed "s#__RUN_DIR__#$RUN#" "$HERE/site.yaml" > "$RUN/site.yaml"
 "$ROOT/l35-dmz/spec04-site-stack/install/iiot-site" install -f "$RUN/site.yaml" --dev "${BUILD[@]}"
 # F4: 브리지만 IT망(Kafka)에 붙인다
 bridge="$(docker compose -p iiot-site ps -q bridge)"

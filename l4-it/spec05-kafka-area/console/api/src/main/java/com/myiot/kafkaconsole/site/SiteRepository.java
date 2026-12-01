@@ -42,6 +42,20 @@ public class SiteRepository {
                 status, status, site);
     }
 
+    public void insert(String site, String status, String actor) {
+        jdbc.update("insert into site(site_code, status, created_by, stopped_at) values (?, ?, ?, case when ? = 'STOPPED' then now() else null end)",
+                site, status, actor, status);
+    }
+
+    public void delete(String site) {
+        jdbc.update("delete from site where site_code = ?", site);
+    }
+
+    public void bridgeCert(String site, String pem, String subject, java.sql.Timestamp notAfter, String actor) {
+        jdbc.update("update site set bridge_cert_pem = ?, bridge_cert_subject = ?, bridge_cert_not_after = ?, bridge_cert_registered_by = ?, "
+                + "bridge_cert_registered_at = now() where site_code = ?", pem, subject, notAfter, actor, site);
+    }
+
     public void received(String site, long rawRecords, Long lastTsMs) {
         jdbc.update("update site set raw_records = ?, first_received_at = coalesce(first_received_at, now()), "
                         + "last_received_at = coalesce(?, last_received_at) where site_code = ?",

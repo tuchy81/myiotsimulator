@@ -117,7 +117,7 @@ site-console/client.{crt,key}    CN=site-console-HHI-D01-P03, OU=HHI-D01-P03
 ext-adapter/client.{crt,key}     CN=ext-adapter-HHI-D01-P03, OU=HHI-D01-P03
 edges/WELD-EDGE-012/client.{crt,key}   CN=WELD-EDGE-012, OU=HHI-D01-P03, SAN URI urn:iiot:HHI-D01-P03:WELD-EDGE-012
 kafka/server.{crt,key}           SAN DNS kafka-d01.hhi.local, kafka, kafka-1..3, localhost
-kafka-clients/{iiot-kafka-admin,kafka-console,c09-ingest,c10-command,dev-test}/client.{crt,key}   CN=이름
+kafka-clients/{iiot-kafka-admin,kafka-console,kafka-console-maint,c09-ingest,c10-command,dev-test}/client.{crt,key}   CN=이름
 cmd-sign/cmd-sign-2026q4.{key,pub}     명령 서명 Ed25519 (kid = 파일 이름)
 cosign/cosign.{key,pub}                번들 서명 ECDSA P-256 (암호 없는 PKCS#8 / SPKI PEM)
 trust/{cmd-sign-2026q4.pub,cosign.pub,ca-roots.pem}   엣지 /etc/iiot/trust 에 놓을 것

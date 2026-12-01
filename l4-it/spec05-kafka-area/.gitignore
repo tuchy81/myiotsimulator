@@ -3,3 +3,5 @@ install/compose/.env
 install/out/
 console/ui/node_modules/
 console/ui/dist/
+# 콘솔이 관리하는 사이트 목록 (환경마다 다르다. 스펙 05 §5.1)
+catalog/sites.yaml

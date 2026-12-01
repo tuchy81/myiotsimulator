@@ -14,5 +14,5 @@ dependencies {
 
 // 카탈로그 파일을 클래스패스에도 넣는다 (디렉터리를 마운트하지 않았을 때의 기본값, 단위 테스트)
 tasks.processResources {
-    from("../catalog") { into("catalog") }
+    from("../catalog") { into("catalog"); exclude("sites.yaml") }
 }

@@ -21,9 +21,15 @@ import org.apache.kafka.common.resource.ResourceType;
 public record AclCatalog(List<Principal> principals) {
     public static final String SITE_VAR = "{site}";
 
+    /** cluster 에 쓸 수 있는 값. 읽기 동작만 카탈로그로 줄 수 있다 (변경 권한은 카탈로그로 주지 않는다). */
+    public static final Map<String, AclOperation> CLUSTER_OPS = Map.of(
+            "describe", AclOperation.DESCRIBE, "describeConfigs", AclOperation.DESCRIBE_CONFIGS);
+
     public record Principal(String name, List<String> write, List<String> read, List<String> describe,
-                            String group, List<String> groups) {
+                            String group, List<String> groups, List<String> delete, List<String> cluster) {
         public Principal {
+            delete = delete == null ? List.of() : List.copyOf(delete);
+            cluster = cluster == null ? List.of() : List.copyOf(cluster);
             write = write == null ? List.of() : List.copyOf(write);
             read = read == null ? List.of() : List.copyOf(read);
             describe = describe == null ? List.of() : List.copyOf(describe);
@@ -44,7 +50,7 @@ public record AclCatalog(List<Principal> principals) {
 
         Principal forSite(String site) {
             return new Principal(name.replace(SITE_VAR, site), sub(write, site), sub(read, site), sub(describe, site),
-                    group == null ? null : group.replace(SITE_VAR, site), sub(groups, site));
+                    group == null ? null : group.replace(SITE_VAR, site), sub(groups, site), sub(delete, site), cluster);
         }
 
         private static List<String> sub(List<String> l, String site) {
@@ -53,7 +59,7 @@ public record AclCatalog(List<Principal> principals) {
 
         Principal merge(Principal o) {
             return new Principal(name, union(write, o.write), union(read, o.read), union(describe, o.describe),
-                    group != null ? group : o.group, union(groups, o.groups));
+                    group != null ? group : o.group, union(groups, o.groups), union(delete, o.delete), union(cluster, o.cluster));
         }
 
         private static List<String> union(List<String> a, List<String> b) {
@@ -71,6 +77,11 @@ public record AclCatalog(List<Principal> principals) {
         AclCatalog c = Yaml.read(yaml, AclCatalog.class);
         for (Principal p : c.principals()) {
             if (p.name() == null || p.name().isBlank()) throw new IllegalArgumentException("acls.yaml: principal name missing");
+            for (String op : p.cluster()) {
+                if (!CLUSTER_OPS.containsKey(op)) {
+                    throw new IllegalArgumentException("acls.yaml: " + p.name() + ": cluster 에는 " + new TreeSet<>(CLUSTER_OPS.keySet()) + " 만 쓸 수 있습니다: " + op);
+                }
+            }
         }
         return c;
     }
@@ -144,6 +155,12 @@ public record AclCatalog(List<Principal> principals) {
             }
         }
         for (String g : p.allGroups()) out.add(resource(p.name(), ResourceType.GROUP, g, AclOperation.READ));
+        // v1.1: delete → 토픽 DELETE (레코드 삭제용, 스펙 05 §5 kafka-console-maint)
+        for (String t : p.delete()) out.add(resource(p.name(), ResourceType.TOPIC, t, AclOperation.DELETE));
+        // v1.1: cluster → 클러스터 읽기 동작 (describeConfigs: 브로커 설정 읽기 = 클러스터 기준 어긋남 검사)
+        for (String op : p.cluster()) {
+            out.add(AclRule.allow(p.name(), ResourceType.CLUSTER, AclRule.CLUSTER_NAME, PatternType.LITERAL, CLUSTER_OPS.get(op)));
+        }
         return out;
     }
 

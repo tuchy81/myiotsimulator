@@ -13,14 +13,22 @@ import org.apache.kafka.common.acl.AclPermissionType;
  * <ul>
  *   <li>dev-test 계정이 없어야 한다.</li>
  *   <li>iiot.cmd.request.* 쓰기 권한은 c10-command 만 가진다.</li>
- *   <li>kafka-console 에는 쓰기 권한이 없다.</li>
+ *   <li>kafka-console 은 읽기 전용이다 (READ, DESCRIBE, DESCRIBE_CONFIGS 만).</li>
+ *   <li>kafka-console-maint 는 스펙이 적은 것만 가진다 (v1.1): iiot.device.birth.* 쓰기(+ IdempotentWrite),
+ *       iiot.dlq.*·iiot.unmapped.* 삭제. 그 밖의 권한은 위반이다.</li>
  * </ul>
  */
 public final class CatalogRules {
     public static final String DEV_PRINCIPAL = "dev-test";
     public static final String CMD_PRINCIPAL = "c10-command";
     public static final String CONSOLE_PRINCIPAL = "kafka-console";
+    public static final String MAINT_PRINCIPAL = "kafka-console-maint";
     public static final String CMD_REQUEST_PREFIX = "iiot.cmd.request.";
+    /** kafka-console-maint 에 허용되는 ACL 전부 (스펙 05 §5). principal 자리는 비워 둔다. */
+    public static final java.util.Set<String> MAINT_ALLOWED = java.util.Set.of(
+            "TOPIC|iiot.device.birth.|PREFIXED|WRITE", "TOPIC|iiot.dlq.|PREFIXED|DELETE", "TOPIC|iiot.unmapped.|PREFIXED|DELETE",
+            "CLUSTER|" + AclRule.CLUSTER_NAME + "|LITERAL|IDEMPOTENT_WRITE");
+    private static final java.util.Set<String> CONSOLE_READ_OPS = java.util.Set.of("READ", "DESCRIBE", "DESCRIBE_CONFIGS");
     /** 규칙 검사에서 사이트 치환에 쓰는 표본 사이트. */
     private static final String SAMPLE_SITE = "AAA-D00-P00";
 
@@ -53,6 +61,15 @@ public final class CatalogRules {
         TreeSet<String> v = new TreeSet<>();
         for (AclRule r : rules) {
             if (!AclPermissionType.ALLOW.name().equals(r.permission())) continue;
+            if (r.principal().equals(MAINT_PRINCIPAL)
+                    && !MAINT_ALLOWED.contains(r.resourceType() + "|" + r.resourceName() + "|" + r.patternType() + "|" + r.operation())) {
+                v.add(MAINT_PRINCIPAL + " 계정에는 iiot.device.birth.* 쓰기와 iiot.dlq.*·iiot.unmapped.* 삭제만 줄 수 있습니다: "
+                        + r.operation() + " " + r.resourceType() + " " + r.patternType() + " " + r.resourceName());
+            }
+            if (r.principal().equals(CONSOLE_PRINCIPAL) && !CONSOLE_READ_OPS.contains(r.operation())
+                    && !("TOPIC".equals(r.resourceType()) && (r.operation().equals("WRITE") || r.operation().equals("ALL")))) {
+                v.add(CONSOLE_PRINCIPAL + " 계정은 읽기 전용입니다: " + r.operation() + " " + r.resourceType() + " " + r.resourceName());
+            }
             boolean writes = r.operation().equals(AclOperation.WRITE.name()) || r.operation().equals(AclOperation.ALL.name());
             if (!writes) continue;
             if (r.mayCoverTopicPrefix(CMD_REQUEST_PREFIX) && !r.principal().equals(CMD_PRINCIPAL)) {

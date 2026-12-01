@@ -29,7 +29,7 @@ import org.apache.kafka.common.config.ConfigResource;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
-/** 클러스터 상태 표본 (K2 대시보드의 원천). 15초마다 AdminClient 로 읽는다. JMX 수집기 없이도 동작한다. */
+/** 클러스터 상태 표본 (K2 대시보드의 원천). 15초마다 읽기 전용 계정(kafka-console)의 AdminClient 로 읽는다. JMX 수집기 없이도 동작한다. */
 @Service
 public class ClusterService {
     private static final int TIMEOUT_S = 10;
@@ -42,7 +42,7 @@ public class ClusterService {
     public record Snapshot(boolean ok, String error, long ts, String clusterId, Integer controllerId, List<Broker> brokers,
                            int expectedBrokers, int topics, int partitions, int underReplicated, int offline,
                            List<String> underReplicatedPartitions, Map<String, Long> topicBytes, Map<String, Long> topicEndOffsets,
-                           Map<String, TopicDescription> descriptions) {}
+                           Map<String, TopicDescription> descriptions, boolean unauthorized) {}
 
     private final KafkaClients clients;
     private final CatalogHolder catalog;
@@ -57,7 +57,7 @@ public class ClusterService {
 
     public Snapshot snapshot() {
         Snapshot s = snapshot;
-        if (s == null || System.currentTimeMillis() - s.ts() > 20_000) s = refresh();
+        if (s == null || !s.ok() || System.currentTimeMillis() - s.ts() > 20_000) s = refresh();
         return s;
     }
 
@@ -145,11 +145,11 @@ public class ClusterService {
                 samples.keySet().retainAll(ends.keySet());
             }
             snapshot = new Snapshot(true, null, now, clusterId, ctrl == null ? null : ctrl.id(), brokers, expected, d.size(), partitions,
-                    urp, offline, urpList, topicBytes, ends, d);
+                    urp, offline, urpList, topicBytes, ends, d, false);
         } catch (Exception e) {
             Snapshot prev = snapshot;
             snapshot = new Snapshot(false, ClusterInspector.rootMessage(e), now, prev == null ? null : prev.clusterId(), null, List.of(),
-                    expected, 0, 0, 0, 0, List.of(), Map.of(), Map.of(), Map.of());
+                    expected, 0, 0, 0, 0, List.of(), Map.of(), Map.of(), Map.of(), KafkaClients.isUnauthorized(e));
         }
         return snapshot;
     }
@@ -195,11 +195,18 @@ public class ClusterService {
         List<String> names = s.descriptions().keySet().stream().filter(n -> !n.startsWith("__")).sorted().toList();
         Map<String, Config> cfg = new HashMap<>();
         if (!names.isEmpty()) {
-            clients.admin().describeConfigs(names.stream().map(n -> new ConfigResource(ConfigResource.Type.TOPIC, n)).toList())
-                    .all().get(TIMEOUT_S, TimeUnit.SECONDS).forEach((r, c) -> cfg.put(r.name(), c));
+            // 표본을 뜬 뒤에 지워진 토픽(사이트 폐기, 카탈로그 밖 토픽 삭제)이 있을 수 있다. 그런 토픽은 빼고 돌려준다
+            for (var e : clients.admin().describeConfigs(names.stream().map(n -> new ConfigResource(ConfigResource.Type.TOPIC, n)).toList()).values().entrySet()) {
+                try {
+                    cfg.put(e.getKey().name(), e.getValue().get(TIMEOUT_S, TimeUnit.SECONDS));
+                } catch (java.util.concurrent.ExecutionException ex) {
+                    if (!(ex.getCause() instanceof org.apache.kafka.common.errors.UnknownTopicOrPartitionException)) throw ex;
+                }
+            }
         }
         List<Map<String, Object>> out = new ArrayList<>();
         for (String n : names) {
+            if (!cfg.containsKey(n)) continue;
             TopicDescription td = s.descriptions().get(n);
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("name", n);

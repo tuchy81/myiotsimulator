@@ -19,20 +19,29 @@ public class Components {
     private final EmqxClient emqx;
     private final BridgeClient bridge;
     private final Db db;
+    private final BrokerOpsService ops;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
 
-    public Components(ConsoleProperties props, EmqxClient emqx, BridgeClient bridge, Db db) {
+    public Components(ConsoleProperties props, EmqxClient emqx, BridgeClient bridge, Db db, BrokerOpsService ops) {
         this.props = props;
         this.emqx = emqx;
         this.bridge = bridge;
         this.db = db;
+        this.ops = ops;
     }
 
     public List<Map<String, Object>> status() {
         List<Map<String, Object>> out = new ArrayList<>();
         try {
             JsonNode node = emqx.get("/nodes").get(0);
-            out.add(c("broker", "C06 사이트 브로커", "UP", "EMQX " + node.path("edition").asText("") + ", 접속 " + node.path("connections").asLong(0), node.path("version").asText(null)));
+            String lic;
+            try {
+                License l = ops.license();
+                lic = ", 라이선스 " + (l.expiryAt() == null ? l.editionLabel() : "만료 " + java.time.Instant.ofEpochMilli(l.expiryAt()).toString().substring(0, 10) + " (" + l.daysLeft() + "일 남음)");
+            } catch (RuntimeException e) {
+                lic = "";
+            }
+            out.add(c("broker", "C06 사이트 브로커", "UP", "EMQX " + node.path("edition").asText("") + ", 접속 " + node.path("connections").asLong(0) + lic, node.path("version").asText(null)));
         } catch (RuntimeException e) {
             out.add(c("broker", "C06 사이트 브로커", "DOWN", e.getMessage(), null));
         }
@@ -42,7 +51,7 @@ public class Components {
             boolean ok = "RUNNING".equals(st.path("phase").asText()) && st.path("state").path("online").asBoolean();
             String detail = st.path("phase").asText() + (st.path("phaseDetail").isNull() ? "" : " — " + st.path("phaseDetail").asText())
                     + ", STATE " + (st.path("state").path("online").asBoolean() ? "online" : "offline");
-            out.add(c("bridge", "C07 사이트 브리지", ok ? "UP" : "DOWN", detail, "1.0.0"));
+            out.add(c("bridge", "C07 사이트 브리지", ok ? "UP" : "DOWN", detail, "1.1.0"));
         }
         out.add(probe("est-proxy", "C20 인증서 등록 프록시", props.est().healthUrl(), "ra.mode=" + props.est().mode()));
         if (props.ext().enabled()) out.add(probe("ext-adapter", "C08 예외 어댑터", props.ext().adminUrl() + "/actuator/health", null));
@@ -53,7 +62,7 @@ public class Components {
         } catch (RuntimeException e) {
             out.add(c("console-db", "콘솔 DB", "DOWN", e.getMessage(), null));
         }
-        out.add(c("console", "사이트 콘솔", "UP", "API", "1.0.0"));
+        out.add(c("console", "사이트 콘솔", "UP", "API", "1.1.0"));
         return out;
     }
 

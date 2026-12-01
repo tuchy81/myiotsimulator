@@ -12,11 +12,38 @@ public class CatalogController {
     private final CatalogService service;
     private final CatalogHolder holder;
     private final AuditLog audit;
+    private final com.myiot.kafkaconsole.site.SiteService sites;
+    private final com.myiot.kafkaconsole.ops.ConfirmTokens tokens;
+    private final com.myiot.kafkaconsole.monitor.ClusterService cluster;
 
-    public CatalogController(CatalogService service, CatalogHolder holder, AuditLog audit) {
+    public CatalogController(CatalogService service, CatalogHolder holder, AuditLog audit, com.myiot.kafkaconsole.site.SiteService sites,
+                             com.myiot.kafkaconsole.ops.ConfirmTokens tokens, com.myiot.kafkaconsole.monitor.ClusterService cluster) {
         this.service = service;
         this.holder = holder;
         this.audit = audit;
+        this.sites = sites;
+        this.tokens = tokens;
+        this.cluster = cluster;
+    }
+
+    public record AcceptRequest(String topic, String reason) {}
+
+    public record DeleteRequest(String reason, String approver, String confirmToken) {}
+
+    /** 실제 파티션 수가 원본보다 많을 때 원본을 실제에 맞춘다 (사유 필수. 스펙 05 §5.1). */
+    @PostMapping("/api/catalog/partitions/accept")
+    public Map<String, Object> accept(@RequestBody AcceptRequest body) throws Exception {
+        return service.acceptPartitions(body.topic(), body.reason());
+    }
+
+    /** 카탈로그 밖 토픽 삭제 (reason, 승인자). 처음에는 409 CONFIRM_REQUIRED 로 영향과 confirmToken 을 돌려준다. */
+    @DeleteMapping("/api/topics/{name}")
+    public Map<String, Object> deleteTopic(@PathVariable String name, @RequestBody(required = false) DeleteRequest body,
+                                           @RequestParam(required = false) String reason, @RequestParam(required = false) String approver,
+                                           @RequestParam(required = false) String confirmToken) throws Exception {
+        return service.deleteExtraTopic(name, body != null && body.reason() != null ? body.reason() : reason,
+                body != null && body.approver() != null ? body.approver() : approver,
+                body != null && body.confirmToken() != null ? body.confirmToken() : confirmToken, tokens, cluster);
     }
 
     public record ApplyRequest(List<String> topics, Boolean confirmPartitionIncrease) {}
@@ -56,6 +83,7 @@ public class CatalogController {
     @PostMapping("/api/catalog/reload")
     public Map<String, Object> reload() throws Exception {
         holder.reload();
+        sites.syncFromSource();
         audit.ok("CATALOG_RELOAD", holder.source(), Map.of("overlays", holder.overlays()));
         return Map.of("source", holder.source(), "overlays", holder.overlays(), "loadedAt", holder.loadedAt());
     }

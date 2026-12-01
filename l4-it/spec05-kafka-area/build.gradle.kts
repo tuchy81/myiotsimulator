@@ -24,7 +24,12 @@ subprojects {
         addTestListener(object : TestListener {
             override fun beforeSuite(suite: TestDescriptor) {}
             override fun beforeTest(testDescriptor: TestDescriptor) {}
-            override fun afterTest(testDescriptor: TestDescriptor, result: TestResult) {}
+            override fun afterTest(testDescriptor: TestDescriptor, result: TestResult) {
+                // 실패한 테스트는 -q 로 돌려도 이름과 이유가 보이게 한다
+                if (result.resultType == TestResult.ResultType.FAILURE) {
+                    println("FAILED ${testDescriptor.className}.${testDescriptor.name}: ${result.exception}")
+                }
+            }
             override fun afterSuite(suite: TestDescriptor, result: TestResult) {
                 if (suite.parent == null) {
                     println("TEST ${project.path}: ${result.testCount} tests, ${result.failedTestCount} failed, " +

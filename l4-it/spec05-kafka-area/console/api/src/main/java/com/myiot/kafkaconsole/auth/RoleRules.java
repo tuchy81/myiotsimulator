@@ -14,6 +14,16 @@ public final class RoleRules {
     public record Rule(String method, String pattern, String role) {}
 
     public static final List<Rule> RULES = List.of(
+            // v1.1 운영 조작(§6.6)·사이트 폐기·클러스터 기준: admin
+            new Rule("*", "/api/cluster/**", "admin"),
+            new Rule("DELETE", "/api/topics/**", "admin"),
+            new Rule("DELETE", "/api/sites/**", "admin"),
+            new Rule("POST", "/api/groups/**", "admin"),
+            new Rule("POST", "/api/dlq/purge", "admin"),
+            new Rule("POST", "/api/unmapped/purge", "admin"),
+            new Rule("*", "/api/edges/**", "admin"),
+            // v1.1 키 흐름 추적(§6.7)은 레코드 뷰어(K7)와 같은 역할
+            new Rule("GET", "/api/trace", "operator"),
             // K1 설치 점검, K3 토픽 카탈로그, K5 계정·ACL: admin
             new Rule("*", "/api/install/**", "admin"),
             new Rule("*", "/api/catalog/**", "admin"),

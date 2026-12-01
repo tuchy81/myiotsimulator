@@ -33,17 +33,43 @@ iiot:
     overlays: ${IIOT_CATALOG_OVERLAYS:}
     # 콘솔 자신이 붙는 주소. 비우면 kafka-area.yaml 의 bootstrap.
     bootstrap: ${IIOT_KAFKA_BOOTSTRAP:}
-    # 관리 동작용 super user 인증서 (iiot-kafka-admin)
+    # 클러스터 관리자(슈퍼유저) 인증서 (iiot-kafka-admin). 평소에는 쓰지 않는다. 카탈로그·ACL 적용처럼
+    # 관리자 권한이 꼭 필요한 동작을 하는 동안만 열고, 연 사실을 감사 기록에 남긴다 (스펙 05 §5.2)
     admin-cert: ${IIOT_ADMIN_CERT:/pki/kafka-clients/iiot-kafka-admin/client.crt}
     admin-key: ${IIOT_ADMIN_KEY:/pki/kafka-clients/iiot-kafka-admin/client.key}
-    # 레코드 읽기용 인증서 (kafka-console: describe *, read iiot.*, 쓰기 권한 없음)
+    # 평소 계정 (kafka-console: 읽기 전용). 모든 조회가 이 인증서로 나간다 (스펙 05 §5 MUST)
     viewer-cert: ${IIOT_VIEWER_CERT:/pki/kafka-clients/kafka-console/client.crt}
     viewer-key: ${IIOT_VIEWER_KEY:/pki/kafka-clients/kafka-console/client.key}
+    # 운영 조작 계정 (kafka-console-maint). §6.6 의 레코드 삭제와 폐기 엣지 키 정리를 실행하는 순간에만 쓴다
+    maint-cert: ${IIOT_MAINT_CERT:/pki/kafka-clients/kafka-console-maint/client.crt}
+    maint-key: ${IIOT_MAINT_KEY:/pki/kafka-clients/kafka-console-maint/client.key}
     ca-cert: ${IIOT_CA_CERT:/pki/ca.crt}
     schema-dir: ${IIOT_SCHEMA_DIR:/etc/iiot-kafka/schemas}
     schema-registry-url: ${IIOT_SCHEMA_REGISTRY_URL:}
     record-max: 500
     record-window-minutes: 60
+    # ---- v1.1 (시험에서는 환경변수로 줄인다) ----
+    # 어긋남 검사 주기 (스펙 05 §5.1: 5분)
+    drift-interval-seconds: ${IIOT_DRIFT_INTERVAL_S:300}
+    # 토픽 크기 표본 주기와 급증 경보 (§6.4: 7일 평균의 2배 초과). 표본이 min-samples 개 모이기 전에는 경보하지 않는다
+    usage-sample-seconds: ${IIOT_USAGE_SAMPLE_S:3600}
+    usage-min-samples: ${IIOT_USAGE_MIN_SAMPLES:24}
+    usage-min-bytes: ${IIOT_USAGE_MIN_BYTES:1048576}
+    # 인증서 만료 경보 (§6.4: 30일 전부터)
+    cert-warn-days: ${IIOT_CERT_WARN_DAYS:30}
+    # 브리지 인증서를 읽을 파일·디렉터리 (쉼표로 구분). CN 이 bridge-{site} 인 인증서를 그 사이트 것으로 본다. 화면에서 등록한 것이 우선
+    bridge-cert-paths: ${IIOT_BRIDGE_CERT_PATHS:}
+    # 폐기 엣지 키 정리 조건: lifecycle 사건이 이 시간 이상 없어야 한다 (§6.6: 7일)
+    retire-idle-seconds: ${IIOT_RETIRE_IDLE_S:604800}
+    # 사이트 폐기 조건: iiot.raw.{site} 의 마지막 레코드가 이 시간보다 오래돼야 "유입 0" 으로 본다 (§6.3)
+    decommission-quiet-seconds: ${IIOT_DECOMMISSION_QUIET_S:300}
+    # 브로커가 남기는 관리자 계정 사용 로그 (authorizer 감사 로그 중 User:iiot-kafka-admin 줄). 비우면 감지하지 않는다 (§5.2)
+    admin-audit-dir: ${IIOT_ADMIN_AUDIT_DIR:}
+    admin-principal: ${IIOT_ADMIN_PRINCIPAL:iiot-kafka-admin}
+    # 관리자 계정 사용 경보를 유지하는 시간 (마지막 사용 뒤)
+    admin-use-hold-hours: ${IIOT_ADMIN_USE_HOLD_H:24}
+    # 설치한 Kafka 이미지 (K1 버전 표시용)
+    kafka-image: ${IIOT_KAFKA_IMAGE:}
     # 개발 환경: Keycloak 대신 설정 파일 사용자 (CONVENTIONS §6)
     users:
       - { username: admin, password: admin, role: admin }

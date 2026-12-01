@@ -32,7 +32,7 @@ d=$(curl -fs -b "$kj" localhost:3002/api/catalog/diff | js 'd["driftCount"]')
 echo "4. 허브 stub: 표준화, UNS, AAS"
 o=$(curl -fs localhost:3003/api/overview | js '(d["rawConsumed"], d["stdProduced"], d["unmappedProduced"])')
 [[ -n "$o" ]] && pass "raw 수신, std 발행, 미매핑: $o" || fail "허브 stub (3003)"
-u=$(curl -fs localhost:3003/api/uns | js '{k.split("/")[-1]: round(v["value"], 2) for k, v in d.items()}')
+u=$(curl -fs localhost:3003/api/uns | js '{k.split("/")[-1]: (round(v["value"], 2) if isinstance(v["value"], (int, float)) else v["value"]) for k, v in d.items()}')
 [[ "$u" == *current* ]] && pass "UNS 현재값: $u" || fail "UNS 값 없음"
 a=$(curl -fs localhost:3003/api/aas/shells | js '[x["id"] for x in d["result"]]')
 [[ "$a" == *AST-000731* ]] && pass "AAS Shell: $a" || fail "AAS Shell 없음"

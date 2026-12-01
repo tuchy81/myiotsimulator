@@ -21,10 +21,13 @@ spring:
 # 사이트 콘솔 API (스펙 04 §8). 값은 설치 스크립트가 site.yaml에서 만든 환경변수로 들어온다.
 console:
   site: ${CONSOLE_SITE:HHI-D01-P03}
-  site-file: ${CONSOLE_SITE_FILE:/etc/iiot-site/site.yaml}
+  site-file: ${CONSOLE_SITE_FILE:/etc/iiot-site/site.yaml}      # 브로커 설정의 원본. 한도 변경 때 콘솔이 이 파일을 고친다 (쓰기 가능해야 한다)
   templates-dir: ${CONSOLE_TEMPLATES_DIR:/etc/iiot-site/templates}
   token-ttl-hours: ${CONSOLE_TOKEN_TTL_HOURS:24}
   internal-token: ${CONSOLE_INTERNAL_TOKEN:dev-internal-token}
+  # 설정 어긋남 검사 주기 (스펙 04 §4.4: 5분). 시험에서만 줄인다
+  drift-interval-ms: ${CONSOLE_DRIFT_INTERVAL_MS:300000}
+  drift-initial-delay-ms: ${CONSOLE_DRIFT_INITIAL_DELAY_MS:45000}
   postflight-edge: ${CONSOLE_POSTFLIGHT_EDGE:CHECK-EDGE-999}
   emqx:
     api-url: ${EMQX_API_URL:http://site-broker:18083/api/v5}

@@ -19,3 +19,5 @@ pre.json { margin: 0; padding: 10px; background: #f6f8fa; border-radius: 4px; ma
 .hint { color: #909399; font-size: 12px; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 @media (max-width: 1100px) { .grid2 { grid-template-columns: 1fr; } }
+
+.el-table .warning-row { --el-table-tr-bg-color: #fdf6ec; }

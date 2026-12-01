@@ -46,10 +46,11 @@ public final class Main {
 
                 catalog-check  클러스터와 카탈로그의 차이를 출력한다. 차이가 있으면 종료 코드 1, 오류는 2
                   --catalog-dir DIR [--overlay acls.dev.yaml] [--area kafka-area.yaml | --rf N]
-                  --sites A,B | (생략하면 iiot.raw.* 토픽에서 추정)  [--stopped-sites C]
-                  --production               운영 규칙도 검사 (dev-test 없음, iiot.cmd.request.* 쓰기는 c10-command 만)
+                  --sites A,B | (생략하면 catalog/sites.yaml, 그것도 없으면 iiot.raw.* 토픽에서 추정)  [--stopped-sites C]
+                  --production               운영 규칙도 검사 (dev-test 없음, iiot.cmd.request.* 쓰기는 c10-command 만,
+                                             kafka-console 읽기 전용, kafka-console-maint 는 스펙이 적은 권한만)
                   --offline                  클러스터 없이 카탈로그 파일의 규칙만 검사
-                  --cert --key --ca          (기본 /pki/kafka-clients/iiot-kafka-admin/client.{crt,key})
+                  --cert --key --ca          (기본 /pki/kafka-clients/kafka-console/client.{crt,key} — 읽기 전용 계정)
                 """);
         return code;
     }

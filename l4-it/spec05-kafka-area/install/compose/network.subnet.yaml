@@ -1,0 +1,7 @@
+# 네트워크 서브넷 지정 (선택). Docker 기본 주소 풀이 다 찼을 때("all predefined address pools have been fully subnetted") 쓴다.
+# 환경변수 IIOT_KAFKA_SUBNET 을 주고 iiot-kafka install/render 를 부르면 이 파일이 더해진다 (예: 10.212.5.0/24).
+networks:
+  it:
+    ipam:
+      config:
+        - subnet: ${IIOT_KAFKA_SUBNET:-10.212.5.0/24}

@@ -113,9 +113,17 @@ public class EdgeSessions {
 
     /** 엣지마다 minIntervalMs에 1회로 제한. 요청했으면 true. */
     public boolean requestRebirth(EdgeSession s, String reason) {
+        return requestRebirth(s, reason, false);
+    }
+
+    /**
+     * @param force 60초 제한을 건너뛴다. 세션 큐를 비운 뒤(스펙 04 §8.2.1)에만 쓴다: 큐의 메시지를 일부러 버렸으므로
+     *              직전에 Rebirth를 보냈더라도 그 응답(BIRTH)이 버려졌을 수 있다.
+     */
+    public boolean requestRebirth(EdgeSession s, String reason, boolean force) {
         long now = clock.getAsLong();
         synchronized (s) {
-            if (s.lastRebirthTs != 0 && now - s.lastRebirthTs < minIntervalMs) return false;
+            if (!force && s.lastRebirthTs != 0 && now - s.lastRebirthTs < minIntervalMs) return false;
             if (!sender.send(s.edgeNodeId, now)) return false;
             s.lastRebirthTs = now;
         }
@@ -129,6 +137,11 @@ public class EdgeSessions {
     /** 수동 Rebirth (관리 API). 같은 제한을 받는다. */
     public boolean manualRebirth(String edge) {
         return requestRebirth(session(edge), "manual");
+    }
+
+    /** 세션 큐를 비운 뒤의 Rebirth (관리 API ?force=true). 60초 제한을 받지 않는다. */
+    public boolean forcedRebirth(String edge) {
+        return requestRebirth(session(edge), "after session purge", true);
     }
 
     public List<Map<String, Object>> list() {

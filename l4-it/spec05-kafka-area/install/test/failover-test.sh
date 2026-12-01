@@ -18,12 +18,31 @@ call() {
     ${data:+-d "$data"} -w '\n%{http_code}' "http://localhost:8080$path")"
   CODE="${out##*$'\n'}"; BODY="${out%$'\n'*}"
 }
-cleanup() { dc --profile tools down -v --remove-orphans >/dev/null 2>&1; "$INSTALL/iiot-kafka" render -f "$INSTALL/kafka-area.yaml" >/dev/null; rm -rf "$TMP"; }
+# 새 클러스터에서 시작한다. 스택이 떠 있으면 건드리지 않고 그만두고, 볼륨만 남아 있으면 지우고 시작한다 (smoke-test.sh 와 같다)
+if [ -n "$(docker ps -q --filter label=com.docker.compose.project=iiot-kafka)" ]; then
+  echo "iiot-kafka 스택이 떠 있습니다. 먼저 내리세요 (install/iiot-kafka down)." >&2; rm -rf "$TMP"; exit 2
+fi
+OLD_VOLUMES="$(docker volume ls -q --filter label=com.docker.compose.project=iiot-kafka)"
+[ -z "$OLD_VOLUMES" ] || { echo "이전 실행이 남긴 iiot-kafka 볼륨을 지우고 새로 시작합니다: $(echo $OLD_VOLUMES)"; docker volume rm $OLD_VOLUMES >/dev/null || exit 2; }
+cleanup() { dc --profile tools down -v --remove-orphans >/dev/null 2>&1; unset IIOT_CATALOG_DIR_HOST; "$INSTALL/iiot-kafka" render -f "$INSTALL/kafka-area.yaml" >/dev/null; rm -rf "$TMP"; }
+# v1.1: 콘솔이 원본(sites.yaml)을 고치므로 카탈로그 사본으로 돌린다
+chmod 755 "$TMP"; cp -r "$INSTALL/../catalog" "$TMP/catalog"; rm -f "$TMP/catalog/sites.yaml"
+export IIOT_CATALOG_DIR_HOST="$TMP/catalog"
 trap cleanup EXIT
 
 echo "=== 3노드 설치 ==="
 "$INSTALL/iiot-kafka" render -f "$INSTALL/kafka-area.3node.yaml" || exit 1
-dc up -d kafka-1 kafka-2 kafka-3 kafka-console-db kafka-console-api || { bad "compose up"; exit 1; }
+up() { dc up -d kafka-1 kafka-2 kafka-3 kafka-console-db kafka-console-api; }
+if ! up 2>"$TMP/up.log"; then
+  cat "$TMP/up.log" >&2
+  if grep -q "address pools" "$TMP/up.log" && [ -z "${IIOT_KAFKA_SUBNET:-}" ]; then
+    export IIOT_KAFKA_SUBNET=10.212.5.0/24
+    "$INSTALL/iiot-kafka" render -f "$INSTALL/kafka-area.3node.yaml" || exit 1
+    up || { bad "compose up"; exit 1; }
+  else
+    bad "compose up"; exit 1
+  fi
+fi
 for i in $(seq 1 60); do [ "$(dc ps --format '{{.Health}}' kafka-console-api 2>/dev/null)" = "healthy" ] && break; sleep 3; done
 expect "kafka-console-api 상태" "$(dc ps --format '{{.Health}}' kafka-console-api)" "healthy"
 call admin POST /api/auth/login '{"username":"admin","password":"admin"}'

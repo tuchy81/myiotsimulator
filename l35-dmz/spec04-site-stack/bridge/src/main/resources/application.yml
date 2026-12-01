@@ -21,6 +21,7 @@ bridge:
   rebirth-min-interval-ms: ${BRIDGE_REBIRTH_MIN_INTERVAL_MS:60000}
   kafka-offline-after-ms: ${BRIDGE_KAFKA_OFFLINE_AFTER_MS:5000}
   kafka-recover-after-ms: ${BRIDGE_KAFKA_RECOVER_AFTER_MS:10000}
+  trace-ttl-ms: ${BRIDGE_TRACE_TTL_MS:1800000}        # 메시지 흐름 추적 자동 중지 (스펙 04 §8.2.2: 30분). 시험에서만 줄인다
   kafka:
     package-file: ${BRIDGE_KAFKA_PACKAGE_FILE:/etc/iiot-site/bridge-conn.json}
     cert: ${BRIDGE_KAFKA_CERT:${BRIDGE_CERT:/certs/client.crt}}

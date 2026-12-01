@@ -1,0 +1,8 @@
+# IIOT_SITE_SUBNET 이 있을 때만 iiot-site가 덧붙이는 파일. Docker의 기본 주소 풀이 바닥나
+# "all predefined address pools have been fully subnetted" 로 네트워크가 만들어지지 않는 PC에서 대역을 직접 정한다 (CONVENTIONS).
+#   IIOT_SITE_SUBNET=10.211.4.0/24 ./iiot-site install -f site.yaml --dev
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${IIOT_SITE_SUBNET}

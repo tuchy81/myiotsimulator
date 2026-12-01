@@ -1,7 +1,7 @@
 # myiotsimulator — 표준 IIoT 플랫폼 1차 개발 (v1.0)
 
 설비(L0–L1)에서 사업부 Kafka(L4)까지의 메시지 경로를 아키텍처 v1.0의 다섯 파트로 나눠 구현하고, Docker Compose로 한 PC에서 재현한다.
-기준 문서는 [docs/specs-v1.0](docs/specs-v1.0/iiot-architecture-v1.0.md)이다. 운영 환경(Kubernetes, 사내 PKI, TPM, Keycloak 등)은 아직 다루지 않는다.
+기준 문서는 [docs/specs-v1.0](docs/specs-v1.0/iiot-architecture-v1.0.md)이다 (스펙 04·05는 v1.1, 나머지는 v1.0). 운영 환경(Kubernetes, 사내 PKI, TPM, Keycloak 등)은 아직 다루지 않는다.
 
 ```
 plc-sim ─▶ C01 수집 ─▶ C02 로컬 버스 ◀─ C03 업링크 ──F1──▶ C06 EMQX ◀── C07 브리지 ──F4──▶ Kafka ◀── 허브 stub

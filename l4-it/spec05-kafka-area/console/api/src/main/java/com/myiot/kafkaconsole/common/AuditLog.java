@@ -26,8 +26,25 @@ public class AuditLog {
     }
 
     public void record(String actor, String role, String action, String target, String result, Object detail) {
-        jdbc.update("insert into audit_log(actor, role, action, target, result, detail) values (?,?,?,?,?,?)",
-                actor, role, action, target, result, detail == null ? null : detail instanceof String s ? s : Json.writeString(detail));
+        record(actor, role, action, target, result, null, detail);
+    }
+
+    /** 사유가 있는 기록 (v1.1 운영 조작. 변경 전후 값은 detail 의 before/after 에 넣는다). */
+    public void record(String actor, String role, String action, String target, String result, String reason, Object detail) {
+        jdbc.update("insert into audit_log(actor, role, action, target, result, reason, detail) values (?,?,?,?,?,?,?)",
+                actor, role, action, target, result, reason, detail == null ? null : detail instanceof String s ? s : Json.writeString(detail));
+    }
+
+    public void ok(String action, String target, String reason, Object detail) {
+        record(currentUser(), currentRole(), action, target, "OK", reason, detail);
+    }
+
+    public void failed(String action, String target, String reason, Object detail) {
+        record(currentUser(), currentRole(), action, target, "FAILED", reason, detail);
+    }
+
+    public void denied(String action, String target, String reason, Object detail) {
+        record(currentUser(), currentRole(), action, target, "DENIED", reason, detail);
     }
 
     public void history(String kind, String summary, Object detail) {
@@ -36,7 +53,7 @@ public class AuditLog {
     }
 
     public List<Map<String, Object>> list(int limit, String action, String actor) {
-        StringBuilder sql = new StringBuilder("select id, ts, actor, role, action, target, result, detail from audit_log where 1=1");
+        StringBuilder sql = new StringBuilder("select id, ts, actor, role, action, target, result, reason, detail from audit_log where 1=1");
         List<Object> args = new java.util.ArrayList<>();
         if (action != null && !action.isBlank()) { sql.append(" and action = ?"); args.add(action); }
         if (actor != null && !actor.isBlank()) { sql.append(" and actor = ?"); args.add(actor); }

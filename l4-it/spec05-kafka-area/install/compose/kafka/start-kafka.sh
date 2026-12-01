@@ -4,6 +4,7 @@
 #   - 모든 리스너 TLS + mTLS 필수, 주체 = 인증서 CN
 #   - StandardAuthorizer, 기본 거부, super user 는 iiot-kafka-admin 과 브로커(CN=kafka)뿐
 #   - 토픽 자동 생성 끔
+# v1.1 (스펙 05 §5.2): 관리자(슈퍼유저) 계정이 쓰인 흔적을 파일로 남긴다. Kafka 콘솔이 그 파일을 읽어 경보한다.
 set -euo pipefail
 
 : "${NODE_ID:=1}"
@@ -16,6 +17,9 @@ set -euo pipefail
 : "${DEV_PLAINTEXT:=false}"
 : "${PKI_DIR:=/pki}"
 : "${DATA_DIR:=/var/lib/kafka/data}"
+: "${AUTO_CREATE_TOPICS:=false}"          # 기준은 false. 시험에서만 true 로 올려 본다 (S5-14)
+: "${ADMIN_PRINCIPAL:=iiot-kafka-admin}"
+: "${AUDIT_DIR:=/usr/logs}"
 
 # 개발 PKI 는 키와 인증서가 따로 있다. Kafka 의 PEM 키스토어는 한 파일에 키(PKCS#8)와 인증서 체인이 있어야 한다.
 umask 077
@@ -56,10 +60,10 @@ ssl.principal.mapping.rules=RULE:^.*CN=([^,]+).*\$/\$1/,DEFAULT
 # 인가: 기본 거부. ACL 에 없는 접근은 거부한다
 authorizer.class.name=org.apache.kafka.metadata.authorizer.StandardAuthorizer
 allow.everyone.if.no.acl.found=false
-super.users=User:iiot-kafka-admin;User:kafka
+super.users=User:${ADMIN_PRINCIPAL};User:kafka
 
 # 토픽은 카탈로그로만 만든다
-auto.create.topics.enable=false
+auto.create.topics.enable=${AUTO_CREATE_TOPICS}
 delete.topic.enable=true
 num.partitions=1
 default.replication.factor=${RF}
@@ -76,6 +80,30 @@ log.cleaner.dedupe.buffer.size=8388608
 num.network.threads=2
 num.io.threads=4
 PROPS
+
+# 관리자 계정 사용 로그 (스펙 05 §5.2 "사용이 감지되면 경보").
+# authorizer 감사 로그(kafka.authorizer.logger)는 허용된 요청을 DEBUG 로 남긴다. 그 가운데 관리자 주체의 줄만 걸러
+# ${AUDIT_DIR}/iiot-admin-use.log 에 쓴다 (5MB × 2 로 돌린다). 다른 주체의 줄과 표준 출력에는 영향이 없다.
+cat /opt/kafka/config/log4j.properties > /tmp/log4j.properties
+cat >> /tmp/log4j.properties <<LOG4J
+
+log4j.logger.kafka.authorizer.logger=DEBUG, authorizerAppender, adminUseAppender
+log4j.additivity.kafka.authorizer.logger=false
+log4j.appender.authorizerAppender.Threshold=INFO
+log4j.appender.adminUseAppender=org.apache.log4j.RollingFileAppender
+log4j.appender.adminUseAppender.File=${AUDIT_DIR}/iiot-admin-use.log
+log4j.appender.adminUseAppender.MaxFileSize=5MB
+log4j.appender.adminUseAppender.MaxBackupIndex=2
+log4j.appender.adminUseAppender.layout=org.apache.log4j.PatternLayout
+log4j.appender.adminUseAppender.layout.ConversionPattern=%d{yyyy-MM-dd'T'HH:mm:ss.SSSZ} %m%n
+log4j.appender.adminUseAppender.filter.1=org.apache.log4j.varia.StringMatchFilter
+log4j.appender.adminUseAppender.filter.1.StringToMatch=Principal = User:${ADMIN_PRINCIPAL} is
+log4j.appender.adminUseAppender.filter.1.AcceptOnMatch=true
+log4j.appender.adminUseAppender.filter.2=org.apache.log4j.varia.DenyAllFilter
+LOG4J
+export KAFKA_LOG4J_OPTS="-Dlog4j.configuration=file:/tmp/log4j.properties"
+# 콘솔 컨테이너가 로그 파일을 읽을 수 있게 한다 (위의 077 은 서버 키 파일용)
+umask 022
 
 /opt/kafka/bin/kafka-storage.sh format --ignore-formatted -t "${CLUSTER_ID}" -c /tmp/server.properties
 exec /opt/kafka/bin/kafka-server-start.sh /tmp/server.properties

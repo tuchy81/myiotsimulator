@@ -152,6 +152,11 @@ public class MqttLink {
                 });
     }
 
+    /** 지금 원하는 상태(online/offline)를 같은 timestamp로 다시 발행한다. */
+    public CompletableFuture<Mqtt5PublishResult> republishState() {
+        return publishState(wantOnline, stateReason);
+    }
+
     public CompletableFuture<Mqtt5PublishResult> publish(String topic, byte[] payload, MqttQos qos, boolean retain) {
         if (client == null || !connected) return CompletableFuture.failedFuture(new IllegalStateException("MQTT not connected"));
         return client.publishWith().topic(topic).qos(qos).retain(retain).payload(payload).send();

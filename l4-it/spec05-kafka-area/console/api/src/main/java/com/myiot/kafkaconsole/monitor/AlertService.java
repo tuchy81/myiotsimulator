@@ -38,12 +38,24 @@ public class AlertService {
     private final SiteRepository sites;
     private final JdbcTemplate jdbc;
     private final AuditLog audit;
+    private final com.myiot.kafkaconsole.drift.DriftService drift;
+    private final CertService certs;
+    private final UsageService usage;
+    private final AdminUseDetector adminUse;
     private volatile long urpSince;
-    private volatile int topicDrift = -1, aclDrift = -1;
+    private volatile int topicDrift = -1, aclDrift = -1, clusterDrift = -1;
     private volatile long evaluatedAt;
+    /** 긴급 변경은 24시간 안에 원본에 반영하거나 되돌려야 한다 (스펙 05 §5.2). 그보다 오래된 어긋남 경보는 CRIT 로 올린다. */
+    public static final long DRIFT_GRACE_MS = 24 * 3_600_000L;
+    private static final java.util.Set<String> DRIFT_RULES = java.util.Set.of("CATALOG_DRIFT", "CLUSTER_BASELINE_DRIFT");
 
     public AlertService(ClusterService cluster, GroupService groups, HealthWatcher health, CatalogService catalog,
-                        SiteRepository sites, JdbcTemplate jdbc, AuditLog audit) {
+                        SiteRepository sites, JdbcTemplate jdbc, AuditLog audit, com.myiot.kafkaconsole.drift.DriftService drift,
+                        CertService certs, UsageService usage, AdminUseDetector adminUse) {
+        this.drift = drift;
+        this.certs = certs;
+        this.usage = usage;
+        this.adminUse = adminUse;
         this.cluster = cluster;
         this.groups = groups;
         this.health = health;
@@ -57,14 +69,39 @@ public class AlertService {
 
     public int aclDrift() { return aclDrift; }
 
+    public int clusterDrift() { return clusterDrift; }
+
+    public Long driftCheckedAt() {
+        var r = drift.latest();
+        return r == null ? null : r.checkedAt();
+    }
+
     public long evaluatedAt() { return evaluatedAt; }
+
+    /** 어긋남 검사 결과가 달라지면 30초 주기를 기다리지 않고 바로 평가한다 (스펙 05 §5.1 "5분 이내 경보"). */
+    @org.springframework.context.event.EventListener
+    public void onDriftChanged(com.myiot.kafkaconsole.drift.DriftService.Changed e) {
+        evaluate();
+    }
 
     @Scheduled(fixedDelay = 30_000, initialDelay = 20_000)
     public synchronized void evaluate() {
         long now = System.currentTimeMillis();
         Map<String, Cond> firing = new LinkedHashMap<>();
         ClusterService.Snapshot s = cluster.snapshot();
-        if (!s.ok()) {
+        // 평소 계정(kafka-console)에 읽기 권한이 없다: 카탈로그를 적용하기 전이면 정상이고, 적용한 뒤라면 누가 권한을 거둔 것이다.
+        // (브로커 목록은 권한 없이도 보이므로 어긋남 검사의 결과로 판단한다)
+        com.myiot.kafkaconsole.drift.DriftService.Result probe = drift.latest();
+        if ((!s.ok() && s.unauthorized()) || (probe != null && !probe.ok() && probe.unauthorized())) {
+            Integer installed = jdbc.queryForObject("select count(*) from apply_history where kind = 'INSTALL'", Integer.class);
+            if (installed != null && installed > 0) {
+                firing.put("CONSOLE_UNAUTHORIZED|kafka-console", new Cond("CRIT", "콘솔의 읽기 전용 계정(kafka-console)에 권한이 없습니다. 계정·ACL 화면에서 차이를 적용하세요: "
+                        + (probe != null && probe.error() != null ? probe.error() : s.error())));
+            }
+        }
+        if (!s.ok() && s.unauthorized()) {
+            // 위에서 처리했다
+        } else if (!s.ok()) {
             firing.put("CLUSTER_UNREACHABLE|cluster", new Cond("CRIT", "클러스터에 연결할 수 없습니다: " + s.error()));
         } else {
             // 브로커 중단: 1대 이상
@@ -93,23 +130,63 @@ public class AlertService {
                 ratio(firing, "DLQ_RATIO", "DLQ", site, cluster.delta(KafkaTopics.dlq(site), RATIO_WINDOW_MS), raw[1]);
                 ratio(firing, "UNMAPPED_RATIO", "미매핑", site, cluster.delta(KafkaTopics.unmapped(site), RATIO_WINDOW_MS), raw[1]);
             }
-            // 카탈로그 차이: 1건 이상
-            try {
-                List<CatalogDiff.Drift> td = catalog.topicDiff();
+            // 원본과의 어긋남 (스펙 05 §5.1): 어긋남 검사(DriftService)가 주기마다 본 결과를 쓴다
+            com.myiot.kafkaconsole.drift.DriftService.Result dr = drift.latest();
+            if (dr != null && dr.ok()) {
+                List<CatalogDiff.Drift> td = dr.topics();
                 topicDrift = td.size();
                 if (!td.isEmpty()) {
                     firing.put("CATALOG_DRIFT|topics", new Cond("WARN", "토픽 카탈로그 차이 " + td.size() + "건: "
-                            + String.join(", ", td.stream().limit(5).map(d -> d.topic() + "(" + d.kind() + ")").toList())));
+                            + String.join(", ", td.stream().limit(5).map(d -> d.topic() + "(" + d.kind() + (d.key() == null ? "" : " " + d.key()) + ")").toList())));
                 }
-                List<AclDiff.Drift> ad = catalog.aclDiff();
+                List<AclDiff.Drift> ad = dr.acls();
                 aclDrift = ad.size();
                 if (!ad.isEmpty()) {
                     firing.put("CATALOG_DRIFT|acls", new Cond("WARN", "ACL 카탈로그 차이 " + ad.size() + "건: "
-                            + String.join(", ", ad.stream().limit(5).map(d -> d.rule().principal() + "(" + d.kind() + ")").distinct().toList())));
+                            + String.join(", ", ad.stream().limit(5).map(d -> d.rule().principal() + "(" + (d.category() == null ? d.kind() : d.category()) + ")").distinct().toList())));
+                }
+                // 클러스터 기준 어긋남: 1건 이상 (§6.4)
+                clusterDrift = dr.cluster().size();
+                if (!dr.cluster().isEmpty()) {
+                    firing.put("CLUSTER_BASELINE_DRIFT|cluster", new Cond("CRIT", "클러스터 기준 어긋남 " + dr.cluster().size() + "건: "
+                            + String.join(", ", dr.cluster().stream().map(d -> d.key() + "=" + d.actual() + " (기준 " + d.expected() + ")").distinct().limit(5).toList())));
+                }
+            }
+            // 토픽 크기 급증: 7일 평균의 2배 초과 (§6.4)
+            try {
+                for (Map<String, Object> u : usage.usage()) {
+                    if (Boolean.TRUE.equals(u.get("surge"))) {
+                        firing.put("TOPIC_SIZE_SURGE|" + u.get("topic"), new Cond("WARN", "토픽 " + u.get("topic") + " 크기 " + u.get("sizeBytes")
+                                + " 바이트 — 7일 평균(" + u.get("avg7dBytes") + ")의 " + u.get("ratio") + "배"));
+                    }
                 }
             } catch (Exception e) {
-                log.debug("drift evaluation failed: {}", ClusterInspector.rootMessage(e));
+                log.debug("usage evaluation failed: {}", e.toString());
             }
+        }
+        // 인증서 만료: 30일 전부터 (브로커 리스너, 브리지. 콘솔 자신의 인증서도 같이 본다) (§6.4)
+        try {
+            for (Map<String, Object> c : certs.list(false)) {
+                String st = String.valueOf(c.get("state"));
+                if (!"WARN".equals(st) && !"EXPIRED".equals(st)) continue;
+                firing.put("CERT_EXPIRY|" + c.get("name"), new Cond("EXPIRED".equals(st) ? "CRIT" : "WARN",
+                        "인증서 " + c.get("name") + ("EXPIRED".equals(st) ? " 가 만료됐습니다" : " 만료 " + c.get("daysLeft") + "일 전")
+                                + " (만료 " + new Timestamp(((Number) c.get("notAfter")).longValue()) + ", " + c.get("subject") + ")"));
+            }
+        } catch (Exception e) {
+            log.debug("cert evaluation failed: {}", e.toString());
+        }
+        // 관리자 계정 사용: 콘솔 밖에서 1회 이상 (§5.2, §6.4)
+        try {
+            Map<String, Object> au = adminUse.recent();
+            long hits = ((Number) au.get("hits")).longValue();
+            if (hits > 0) {
+                firing.put("ADMIN_ACCOUNT_USE|cluster", new Cond("CRIT", "관리자 계정이 콘솔 밖에서 쓰였습니다: 요청 " + hits + "건, 마지막 "
+                        + new Timestamp(((Number) au.get("lastAt")).longValue()) + ", 주소 " + au.get("hosts") + ", 요청 종류 " + au.get("requests")
+                        + ". 사용자·사유를 확인해 기록하세요"));
+            }
+        } catch (Exception e) {
+            log.debug("admin use evaluation failed: {}", e.toString());
         }
         // 컨슈머 랙 60초 초과
         for (Map<String, Object> g : groups.cached()) {
@@ -146,10 +223,14 @@ public class AlertService {
 
     private void sync(Map<String, Cond> firing) {
         try {
-            List<Map<String, Object>> open = jdbc.queryForList("select id, rule, target from alert where state = 'FIRING'");
+            List<Map<String, Object>> open = jdbc.queryForList("select id, rule, target, first_at from alert where state = 'FIRING'");
             for (Map<String, Object> row : open) {
                 String key = row.get("rule") + "|" + row.get("target");
                 Cond c = firing.remove(key);
+                if (c != null && DRIFT_RULES.contains(String.valueOf(row.get("rule"))) && row.get("first_at") instanceof Timestamp f
+                        && System.currentTimeMillis() - f.getTime() > DRIFT_GRACE_MS) {
+                    c = new Cond("CRIT", c.message() + " — 24시간이 넘었습니다. 원본에 반영하거나 되돌리세요 (스펙 05 §5.2)");
+                }
                 if (c == null) {
                     jdbc.update("update alert set state = 'RESOLVED', resolved_at = now() where id = ?", row.get("id"));
                 } else {
@@ -197,7 +278,12 @@ public class AlertService {
                 Map.of("rule", "SITE_SILENT", "label", "사이트 무수신", "condition", "iiot.device.health 에 5분간 그 사이트 레코드 없음"),
                 Map.of("rule", "DLQ_RATIO", "label", "DLQ 비율", "condition", "5분 창에서 1% 초과 (2차부터 의미 있음)"),
                 Map.of("rule", "UNMAPPED_RATIO", "label", "미매핑 비율", "condition", "5분 창에서 1% 초과 (2차부터 의미 있음)"),
-                Map.of("rule", "CATALOG_DRIFT", "label", "카탈로그 차이", "condition", "1건 이상"),
+                Map.of("rule", "CATALOG_DRIFT", "label", "카탈로그 차이", "condition", "1건 이상 (24시간 넘으면 CRIT)"),
+                Map.of("rule", "CLUSTER_BASELINE_DRIFT", "label", "클러스터 기준 어긋남", "condition", "1건 이상"),
+                Map.of("rule", "CERT_EXPIRY", "label", "인증서 만료 (브로커 리스너, 브리지)", "condition", "30일 전부터"),
+                Map.of("rule", "ADMIN_ACCOUNT_USE", "label", "관리자 계정 사용", "condition", "콘솔 밖에서 1회 이상 (24시간 유지)"),
+                Map.of("rule", "TOPIC_SIZE_SURGE", "label", "토픽 크기 급증", "condition", "7일 평균의 2배 초과"),
+                Map.of("rule", "CONSOLE_UNAUTHORIZED", "label", "콘솔 계정 권한 없음", "condition", "카탈로그 적용 뒤 kafka-console 의 읽기 권한이 사라짐"),
                 Map.of("rule", "CLUSTER_UNREACHABLE", "label", "클러스터 연결", "condition", "AdminClient 연결 실패"));
     }
 }

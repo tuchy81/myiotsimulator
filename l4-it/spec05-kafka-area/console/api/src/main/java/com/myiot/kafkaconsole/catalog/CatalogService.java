@@ -48,7 +48,11 @@ public class CatalogService {
     }
 
     public List<CatalogDiff.Drift> topicDiff() throws Exception {
-        return CatalogDiff.topics(expectedTopics(), clients.inspector().actualTopics());
+        return topicDiff(clients.inspector());
+    }
+
+    public List<CatalogDiff.Drift> topicDiff(ClusterInspector insp) throws Exception {
+        return CatalogDiff.topics(expectedTopics(), insp.actualTopics());
     }
 
     public Map<String, Object> topicDiffView() throws Exception {
@@ -89,7 +93,13 @@ public class CatalogService {
      * (늘리면 key 가 다른 파티션으로 재분배되고 되돌릴 수 없다. 스펙 05 §4).
      */
     public Map<String, Object> applyTopics(Collection<String> topics, boolean confirmPartitionIncrease) throws Exception {
-        ClusterInspector insp = clients.inspector();
+        // 관리자 권한이 필요한 동작이다 (토픽 생성·설정 변경). 그 동안만 관리자 인증서를 연다 (스펙 05 §5.2)
+        return clients.withSuperuser("CATALOG_APPLY", "topics", "토픽 카탈로그 차이 적용",
+                su -> applyTopics(new ClusterInspector(su), topics, confirmPartitionIncrease));
+    }
+
+    /** 이미 연 관리자 접속으로 적용한다 (초기 설정 마법사가 토픽과 ACL 을 한 번에 적용할 때). */
+    public Map<String, Object> applyTopics(ClusterInspector insp, Collection<String> topics, boolean confirmPartitionIncrease) throws Exception {
         Map<String, TopicSpec> exp = expectedTopics().stream().collect(Collectors.toMap(TopicSpec::name, s -> s));
         List<CatalogDiff.Drift> drift = CatalogDiff.topics(exp.values(), insp.actualTopics());
         List<Map<String, Object>> results = new ArrayList<>();
@@ -100,12 +110,14 @@ public class CatalogService {
             r.put("topic", d.topic());
             r.put("kind", d.kind());
             r.put("key", d.key());
+            r.put("before", d.actual());      // 변경 전후 값 (스펙 05 §5.1 MUST)
+            r.put("after", d.applicable() ? d.expected() : d.actual());
             try {
                 if (!d.applicable()) {
                     r.put("status", "SKIPPED");
                     r.put("detail", switch (d.kind()) {
-                        case EXTRA -> "카탈로그 밖 토픽은 콘솔이 지우지 않습니다. 필요 없으면 관리자가 직접 지우거나 카탈로그에 넣으세요";
-                        case PARTITION_EXCEEDS -> "파티션은 줄일 수 없습니다. 카탈로그 파일의 파티션 수를 실제 값으로 고치세요";
+                        case EXTRA -> "카탈로그 밖 토픽은 자동으로 지우지 않습니다. 승인을 받아 '카탈로그 밖 토픽 삭제'로 지우세요";
+                        case PARTITION_EXCEEDS -> "파티션은 줄일 수 없습니다. '원본을 실제에 맞추기'로 카탈로그의 파티션 수를 고치세요 (사유 필요)";
                         case RF_DIFF -> "복제 계수 변경은 파티션 재할당이 필요해 자동으로 적용하지 않습니다";
                         default -> "자동 적용 대상이 아닙니다";
                     });
@@ -172,7 +184,13 @@ public class CatalogService {
             }
             impact.add("파티션 수는 다시 줄일 수 없습니다.");
             impact.add("이 토픽을 읽는 컨슈머 그룹은 리밸런스가 일어납니다.");
-            if (target != spec.partitions()) impact.add("카탈로그 값(" + spec.partitions() + ")과 달라집니다. catalog/topics.yaml 도 같은 값으로 고쳐야 차이가 사라집니다.");
+            if (target > spec.partitions()) {
+                String entry = com.myiot.kafkaarea.catalog.TopicCatalogEditor.entryNameOf(catalog.topics(), topic);
+                impact.add("원본을 먼저 고칩니다: catalog/topics.yaml 의 " + entry + " 파티션 " + spec.partitions() + " → " + target + ". 그다음 클러스터에 적용합니다.");
+                if (entry != null && entry.contains("{site}")) {
+                    impact.add("사이트별 항목이므로 다른 사이트의 같은 토픽도 '파티션 증가 필요'로 나옵니다. 사이트마다 확인 후 적용하세요.");
+                }
+            }
         }
         m.put("impact", impact);
         return m;
@@ -196,12 +214,25 @@ public class CatalogService {
             audit.record(AuditLog.currentUser(), AuditLog.currentRole(), "PARTITION_INCREASE", topic, "DENIED", impact);
             throw ApiException.conflict("CONFIRM_REQUIRED", "파티션 증가는 영향 확인(confirm=true)이 있어야 적용합니다");
         }
+        // 원본을 먼저 고친다 (스펙 05 §5.1 MUST). 원본을 못 고치면 클러스터에도 적용하지 않는다
+        String entry = com.myiot.kafkaarea.catalog.TopicCatalogEditor.entryNameOf(catalog.topics(), topic);
+        int catalogBefore = (Integer) impact.get("catalog");
+        if (target > catalogBefore) {
+            catalog.setTopicPartitions(entry, target);
+            audit.ok("CATALOG_SOURCE_EDIT", "topics.yaml:" + entry, "파티션 증가 요청 " + topic,
+                    Map.of("key", "partitions", "before", catalogBefore, "after", target));
+        }
         try {
-            clients.inspector().increasePartitions(topic, target);
+            clients.withSuperuser("PARTITION_INCREASE", topic, "파티션 증가 " + impact.get("current") + " → " + target, su -> {
+                new ClusterInspector(su).increasePartitions(topic, target);
+                return null;
+            });
         } catch (Exception e) {
             audit.failed("PARTITION_INCREASE", topic, Map.of("target", target, "error", ClusterInspector.rootMessage(e)));
             throw e;
         }
+        impact.put("before", impact.get("current"));
+        impact.put("after", target);
         audit.ok("PARTITION_INCREASE", topic, impact);
         audit.history("PARTITIONS", topic + " 파티션 " + impact.get("current") + " → " + target, impact);
         impact.put("applied", true);
@@ -215,7 +246,11 @@ public class CatalogService {
     }
 
     public List<AclDiff.Drift> aclDiff() throws Exception {
-        return AclDiff.diff(expectedAcls(), clients.inspector().actualAcls());
+        return aclDiff(clients.inspector());
+    }
+
+    public List<AclDiff.Drift> aclDiff(ClusterInspector insp) throws Exception {
+        return AclDiff.diff(expectedAcls(), insp.actualAcls());
     }
 
     /** 주체별 권한과 카탈로그와의 차이 (K5). */
@@ -253,6 +288,7 @@ public class CatalogService {
         out.put("productionViolations", CatalogRules.productionViolations(catalog.productionAcls()));
         out.put("effectiveViolations", CatalogRules.productionViolations(catalog.acls()));
         out.put("superUsers", List.of("iiot-kafka-admin"));
+        out.put("consolePrincipals", Map.of("readOnly", CatalogRules.CONSOLE_PRINCIPAL, "maintenance", CatalogRules.MAINT_PRINCIPAL));
         out.put("certRotationGuide", "Kafka 주체는 인증서 CN 입니다. 같은 CN 으로 새 인증서를 발급받아 교체하면 ACL 은 그대로 유지됩니다. "
                 + "CN 을 바꾸면 카탈로그(acls.yaml)의 주체 이름을 고친 뒤 차이를 적용하세요. 유출된 인증서는 사내 PKI 에서 폐기하고, "
                 + "급하면 해당 사이트를 '중지'해 권한을 거둡니다.");
@@ -268,7 +304,11 @@ public class CatalogService {
 
     /** ACL 차이 적용. 없는 것은 만들고, removeExtra 가 true 이면 카탈로그 밖 ACL 을 지운다. */
     public Map<String, Object> applyAcls(boolean removeExtra) throws Exception {
-        ClusterInspector insp = clients.inspector();
+        return clients.withSuperuser("ACL_APPLY", "acls", removeExtra ? "ACL 차이 적용 (원본에 없는 ACL 회수 포함)" : "ACL 차이 적용",
+                su -> applyAcls(new ClusterInspector(su), removeExtra));
+    }
+
+    public Map<String, Object> applyAcls(ClusterInspector insp, boolean removeExtra) throws Exception {
         Set<AclRule> exp = expectedAcls();
         List<AclDiff.Drift> drift = AclDiff.diff(exp, insp.actualAcls());
         List<AclRule> create = drift.stream().filter(d -> d.kind() == AclDiff.Kind.MISSING).map(AclDiff.Drift::rule).toList();
@@ -276,6 +316,7 @@ public class CatalogService {
         Map<String, Object> detail = new LinkedHashMap<>();
         detail.put("created", create);
         detail.put("deleted", delete);
+        detail.put("before", Map.of("missing", create.size(), "extra", drift.size() - create.size()));
         try {
             insp.createAcls(create);
             insp.deleteAcls(delete);
@@ -296,6 +337,91 @@ public class CatalogService {
         }
         out.put("remaining", remaining);
         return out;
+    }
+
+    // ---------- v1.1: 원본을 실제에 맞추기, 카탈로그 밖 토픽 삭제 ----------
+
+    /**
+     * 실제 파티션 수가 원본보다 많을 때: 줄일 수 없으므로 원본(topics.yaml)을 실제에 맞춰 고치고 사유를 남긴다 (스펙 05 §5.1).
+     * 클러스터는 건드리지 않는다.
+     */
+    public Map<String, Object> acceptPartitions(String topic, String reason) throws Exception {
+        com.myiot.kafkaconsole.ops.ConfirmTokens.requireReason(reason);
+        CatalogDiff.Drift d = topicDiff().stream().filter(x -> x.topic().equals(topic) && x.kind() == CatalogDiff.Kind.PARTITION_EXCEEDS)
+                .findFirst().orElseThrow(() -> ApiException.conflict("NO_PARTITION_EXCESS", "이 토픽의 파티션 수는 원본보다 많지 않습니다: " + topic));
+        String entry = com.myiot.kafkaarea.catalog.TopicCatalogEditor.entryNameOf(catalog.topics(), topic);
+        int actual = Integer.parseInt(d.actual());
+        int before = catalog.setTopicPartitions(entry, actual);
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("file", "topics.yaml");
+        detail.put("entry", entry);
+        detail.put("key", "partitions");
+        detail.put("before", before);
+        detail.put("after", actual);
+        audit.ok("CATALOG_SOURCE_EDIT", "topics.yaml:" + entry, reason, detail);
+        audit.history("PARTITIONS", "원본을 실제에 맞춤: " + entry + " 파티션 " + before + " → " + actual + " (사유: " + reason + ")", detail);
+        detail.put("remaining", topicDiff());
+        return detail;
+    }
+
+    /** 카탈로그 밖 토픽 삭제의 조건 (스펙 05 §6.6): 카탈로그에 없는 토픽만, 승인자는 요청자와 다른 사람. 문제가 없으면 null. */
+    public static String extraTopicDeleteProblem(String topic, boolean inCatalog, boolean exists, String requester, String approver) {
+        if (topic == null || topic.isBlank()) return "토픽을 지정하세요";
+        if (topic.startsWith("__")) return "Kafka 내부 토픽은 지울 수 없습니다: " + topic;
+        if (inCatalog) return "카탈로그에 있는 토픽은 지울 수 없습니다 (사이트 토픽은 사이트 폐기로 지웁니다): " + topic;
+        if (!exists) return "그런 토픽이 없습니다: " + topic;
+        if (approver == null || approver.isBlank()) return "승인자를 지정하세요 (카탈로그 밖 토픽은 승인 후에만 지웁니다)";
+        if (approver.trim().equalsIgnoreCase(requester)) return "승인자는 요청자와 다른 사람이어야 합니다";
+        return null;
+    }
+
+    /** 카탈로그 밖 토픽 삭제 (admin, 사유·승인자 필수, 영향 확인 후). 자동으로는 지우지 않는다. */
+    public Map<String, Object> deleteExtraTopic(String topic, String reason, String approver, String confirmToken,
+                                                com.myiot.kafkaconsole.ops.ConfirmTokens tokens,
+                                                com.myiot.kafkaconsole.monitor.ClusterService cluster) throws Exception {
+        com.myiot.kafkaconsole.ops.ConfirmTokens.requireReason(reason);
+        List<ActualTopic> actual = clients.inspector().actualTopics();
+        ActualTopic a = actual.stream().filter(t -> t.name().equals(topic)).findFirst().orElse(null);
+        boolean inCatalog = expectedTopics().stream().anyMatch(t -> t.name().equals(topic))
+                || com.myiot.kafkaarea.catalog.TopicCatalogEditor.entryNameOf(catalog.topics(), topic) != null && sites.allCodes().contains(
+                        com.myiot.contracts.KafkaTopics.siteOf(topic));
+        String problem = extraTopicDeleteProblem(topic, inCatalog, a != null, AuditLog.currentUser(), approver);
+        if (problem != null) {
+            audit.denied("TOPIC_DELETE", topic, reason, Map.of("problem", problem));
+            throw ApiException.conflict("TOPIC_DELETE_REFUSED", problem);
+        }
+        var snap = cluster.refresh();
+        Map<String, Object> impact = new LinkedHashMap<>();
+        impact.put("topic", topic);
+        impact.put("partitions", a.partitions());
+        impact.put("records", snap.topicEndOffsets().getOrDefault(topic, 0L));
+        impact.put("sizeBytes", snap.topicBytes().getOrDefault(topic, 0L));
+        impact.put("approver", approver.trim());
+        impact.put("warning", "토픽과 그 안의 레코드가 모두 사라지고 되돌릴 수 없습니다");
+        String opKey = "TOPIC_DELETE|" + topic + "|" + approver.trim();
+        if (confirmToken == null || confirmToken.isBlank()) {
+            throw new com.myiot.kafkaconsole.ops.ConfirmRequiredException("삭제 영향을 확인한 뒤 confirmToken 을 붙여 다시 요청하세요", impact, tokens.issue(opKey));
+        }
+        tokens.consume(confirmToken, opKey);
+        try {
+            clients.withSuperuser("TOPIC_DELETE", topic, reason, su -> {
+                new ClusterInspector(su).deleteTopics(List.of(topic));
+                return null;
+            });
+        } catch (Exception e) {
+            audit.failed("TOPIC_DELETE", topic, reason, Map.of("error", ClusterInspector.rootMessage(e), "impact", impact));
+            throw e;
+        }
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("approver", approver.trim());
+        detail.put("before", impact);
+        detail.put("after", "삭제됨");
+        audit.ok("TOPIC_DELETE", topic, reason, detail);
+        audit.history("TOPICS", "카탈로그 밖 토픽 삭제 " + topic + " (승인 " + approver.trim() + ")", detail);
+        for (int i = 0; i < 40 && clients.inspector().actualTopics().stream().anyMatch(t -> t.name().equals(topic)); i++) Thread.sleep(250);
+        cluster.refresh();
+        detail.put("deleted", true);
+        return detail;
     }
 
     public List<Map<String, Object>> history(int limit) {

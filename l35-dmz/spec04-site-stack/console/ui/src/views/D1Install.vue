@@ -5,7 +5,7 @@ import { api } from '../api'
 import { useAuth } from '../auth'
 import PageHead from '../components/PageHead.vue'
 import StatusTag from '../components/StatusTag.vue'
-import type { KafkaPackage, WizardState } from '../types'
+import type { KafkaPackage, License, WizardState } from '../types'
 import { act, errMsg, fmtTime, readFileText, usePolling } from '../util'
 
 const auth = useAuth()
@@ -13,11 +13,15 @@ const wiz = ref<WizardState | null>(null)
 const pkg = ref<KafkaPackage | null>(null)
 const busy = ref('')
 const pkgText = ref('')
+const license = ref<License | null>(null)
 
 const { error, refresh } = usePolling(async () => {
-  const [w, p] = await Promise.all([api.get<WizardState>('/wizard'), api.get<KafkaPackage>('/kafka/package')])
+  const [w, p, l] = await Promise.all([
+    api.get<WizardState>('/wizard'), api.get<KafkaPackage>('/kafka/package'), api.get<License>('/broker/license').catch(() => null),
+  ])
   wiz.value = w
   pkg.value = p
+  license.value = l
 })
 
 const steps = computed(() => [...(wiz.value?.steps ?? [])].sort((a, b) => a.order - b.order))
@@ -147,5 +151,14 @@ async function uploadPackage() {
       <el-table-column prop="component" label="구성요소" />
       <el-table-column prop="version" label="버전" />
     </el-table>
+    <div style="margin-top: 10px">
+      브로커 라이선스 만료일:
+      <template v-if="license?.expiryAt">
+        <b>{{ fmtTime(license.expiryAt).slice(0, 10) }}</b>
+        <el-tag size="small" :type="license.expiryAlarm ? 'danger' : 'success'" style="margin-left: 6px">{{ license.daysLeft }}일 남음</el-tag>
+        <span class="muted" style="margin-left: 6px">{{ license.editionLabel }}{{ license.source ? ' · ' + license.source : '' }}</span>
+      </template>
+      <template v-else><b>{{ license ? '해당 없음' : '-' }}</b> <span class="muted">{{ license?.editionLabel ?? '' }}</span></template>
+    </div>
   </el-card>
 </template>

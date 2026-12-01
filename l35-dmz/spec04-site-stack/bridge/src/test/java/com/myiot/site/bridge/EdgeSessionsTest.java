@@ -79,4 +79,15 @@ class EdgeSessionsTest {
         assertTrue(sessions.manualRebirth("E1"));
         assertFalse(sessions.manualRebirth("E1"));
     }
+
+    @Test
+    void forcedRebirthAfterSessionPurgeIgnoresThe60SecondLimit() {
+        sessions.onMessage(MsgType.NBIRTH, "E1", null, 0L, 3L);
+        assertTrue(sessions.manualRebirth("E1"));
+        assertFalse(sessions.manualRebirth("E1"), "수동 Rebirth는 60초 제한");
+        assertTrue(sessions.forcedRebirth("E1"), "세션 큐를 비운 뒤에는 제한 없이 보낸다 (스펙 04 §8.2.1)");
+        assertEquals(List.of("E1", "E1"), sent);
+        connected = false;
+        assertFalse(sessions.forcedRebirth("E1"), "연결이 없으면 보내지 못한다");
+    }
 }

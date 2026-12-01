@@ -99,7 +99,7 @@ onUnmounted(() => window.clearInterval(timer))
         <el-input v-model="filter.action" placeholder="동작 (예: SITE_ONBOARD)" clearable style="width: 220px" @change="loadAudit" />
         <el-input v-model="filter.actor" placeholder="사용자" clearable style="width: 160px" @change="loadAudit" />
         <el-button @click="loadAudit">조회</el-button>
-        <span class="hint">변경 동작과 내보내기, 거부된 변경 시도가 모두 남습니다.</span>
+        <span class="hint">변경 동작과 내보내기, 거부된 변경 시도가 모두 남습니다. 운영 조작은 사유와 변경 전후 값이, 관리자 인증서를 연 것은 ADMIN_CREDENTIAL_USE 로 남습니다.</span>
       </div>
       <div class="section">
         <el-table :data="audit" size="small" empty-text="감사 기록이 없습니다">
@@ -108,7 +108,8 @@ onUnmounted(() => window.clearInterval(timer))
           <el-table-column label="사용자" prop="actor" width="120" />
           <el-table-column label="역할" prop="role" width="100" />
           <el-table-column label="동작" prop="action" width="190" />
-          <el-table-column label="대상" prop="target" min-width="260" />
+          <el-table-column label="대상" prop="target" min-width="220" />
+          <el-table-column label="사유" prop="reason" min-width="200" />
           <el-table-column label="결과" width="90"><template #default="{ row }"><el-tag :type="resultTag(row.result)" size="small">{{ resultLabel(row.result) }}</el-tag></template></el-table-column>
         </el-table>
       </div>

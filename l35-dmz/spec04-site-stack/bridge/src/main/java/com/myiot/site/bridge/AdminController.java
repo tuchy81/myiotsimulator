@@ -20,9 +20,10 @@ public class AdminController {
     private final EdgeSessions sessions;
     private final BridgeEvents events;
     private final LeaderElector leader;
+    private final MessageTrace trace;
 
     public AdminController(BridgeProperties props, BridgeLifecycle lifecycle, MqttLink mqtt, KafkaUplink kafka, UplinkRouter router,
-                           Downlink downlink, EdgeSessions sessions, BridgeEvents events, LeaderElector leader) {
+                           Downlink downlink, EdgeSessions sessions, BridgeEvents events, LeaderElector leader, MessageTrace trace) {
         this.props = props;
         this.lifecycle = lifecycle;
         this.mqtt = mqtt;
@@ -32,6 +33,7 @@ public class AdminController {
         this.sessions = sessions;
         this.events = events;
         this.leader = leader;
+        this.trace = trace;
     }
 
     @GetMapping("/status")
@@ -74,11 +76,53 @@ public class AdminController {
     }
 
     @PostMapping("/edges/{edge}/rebirth")
-    public ResponseEntity<?> rebirth(@PathVariable String edge) {
+    public ResponseEntity<?> rebirth(@PathVariable String edge, @RequestParam(defaultValue = "false") boolean force) {
         if (!IdRules.isNodeId(edge)) return ResponseEntity.badRequest().body(Map.of("message", "invalid edge id"));
-        boolean ok = sessions.manualRebirth(edge);
+        // force: 세션 큐를 비운 뒤 콘솔이 쓴다 (스펙 04 §8.2.1). 그 밖의 수동 Rebirth는 60초 제한을 받는다
+        boolean ok = force ? sessions.forcedRebirth(edge) : sessions.manualRebirth(edge);
         return ResponseEntity.ok(Map.of("requested", ok, "message",
                 ok ? "NCMD Rebirth sent" : "not sent: 60초 안에 이미 보냈거나 브로커에 연결되어 있지 않음"));
+    }
+
+    /** 메시지 흐름 추적 시작 (스펙 04 §5.3, §8.2.2). 최대 5대, 6번째는 409. 30분 뒤 스스로 꺼진다. */
+    @PostMapping("/edges/{edge}/trace")
+    public ResponseEntity<?> traceStart(@PathVariable String edge) {
+        if (!IdRules.isNodeId(edge)) return ResponseEntity.badRequest().body(Map.of("message", "invalid edge id"));
+        try {
+            Map<String, Object> v = trace.start(edge);
+            events.emit("TRACE_START", edge, "message trace started (until " + v.get("expiresAt") + ")");
+            return ResponseEntity.ok(v);
+        } catch (MessageTrace.LimitExceeded e) {
+            return ResponseEntity.status(409).body(Map.of("message", e.getMessage(), "tracing", trace.active()));
+        }
+    }
+
+    @DeleteMapping("/edges/{edge}/trace")
+    public Map<String, Object> traceStop(@PathVariable String edge) {
+        boolean was = trace.stop(edge);
+        if (was) events.emit("TRACE_STOP", edge, "message trace stopped");
+        return BridgeEvents.map("edgeNodeId", edge, "active", false, "stopped", was);
+    }
+
+    /** 최근 200건의 머리 정보 (최신순). 메트릭 이름·값과 명령 봉투 내용은 들어 있지 않다. */
+    @GetMapping("/edges/{edge}/trace")
+    public Map<String, Object> traceView(@PathVariable String edge) {
+        return trace.view(edge);
+    }
+
+    /**
+     * 현재 STATE를 다시 발행한다 (retain). 콘솔이 retained STATE를 지운 뒤 부른다 (스펙 04 §8.2.1: 지운 뒤 브리지가 현재 상태를 다시 발행하는지 확인).
+     * 스펙 §5.3 표에는 없는, 이 구현이 더한 엔드포인트다.
+     */
+    @PostMapping("/state/republish")
+    public Map<String, Object> republishState() {
+        boolean ok;
+        try {
+            ok = mqtt.republishState().get(5, java.util.concurrent.TimeUnit.SECONDS).getError().isEmpty();
+        } catch (Exception e) {
+            ok = false;
+        }
+        return BridgeEvents.map("republished", ok, "online", mqtt.isStateOnline(), "timestamp", mqtt.stateTimestamp());
     }
 
     /** 액티브 양보는 Kubernetes(Lease) 설치에서만 뜻이 있다 (스펙 04 §3.1). */

@@ -21,9 +21,16 @@ public class MonitorController {
     private final SiteService sites;
     private final CatalogHolder catalog;
     private final AuditLog audit;
+    private final com.myiot.kafkaconsole.drift.DriftService drift;
+    private final UsageService usage;
+    private final AdminUseDetector adminUse;
 
     public MonitorController(ClusterService cluster, GroupService groups, AlertService alerts, SiteService sites,
-                             CatalogHolder catalog, AuditLog audit) {
+                             CatalogHolder catalog, AuditLog audit, com.myiot.kafkaconsole.drift.DriftService drift, UsageService usage,
+                             AdminUseDetector adminUse) {
+        this.drift = drift;
+        this.usage = usage;
+        this.adminUse = adminUse;
         this.cluster = cluster;
         this.groups = groups;
         this.alerts = alerts;
@@ -100,6 +107,8 @@ public class MonitorController {
         Map<String, Object> drift = new LinkedHashMap<>();
         drift.put("topics", alerts.topicDrift());
         drift.put("acls", alerts.aclDrift());
+        drift.put("cluster", alerts.clusterDrift());
+        drift.put("checkedAt", alerts.driftCheckedAt());
         drift.put("evaluatedAt", alerts.evaluatedAt());
         out.put("drift", drift);
         List<Map<String, Object>> sl = sites.list();
@@ -120,6 +129,12 @@ public class MonitorController {
     @GetMapping("/api/topics")
     public List<Map<String, Object>> topics() throws Exception {
         return cluster.topics();
+    }
+
+    /** 토픽별 크기와 7일 추세 (K3). */
+    @GetMapping("/api/topics/usage")
+    public List<Map<String, Object>> usage() {
+        return usage.usage();
     }
 
     @GetMapping("/api/topics/{name}")
@@ -157,6 +172,8 @@ public class MonitorController {
     @PostMapping("/api/alerts/evaluate")
     public Map<String, Object> evaluate() {
         cluster.refresh();
+        drift.check();          // 어긋남 검사도 지금 한 번 더 한다 (평소에는 주기마다)
+        adminUse.scan();
         alerts.evaluate();
         audit.ok("ALERT_EVALUATE", "alerts", Map.of("firing", alerts.firing().size()));
         return Map.of("evaluatedAt", alerts.evaluatedAt(), "firing", alerts.firing().size());

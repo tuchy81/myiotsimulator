@@ -1,7 +1,7 @@
 # Kafka 3노드 변형: KRaft 겸용 노드(컨트롤러+브로커) 3개를 한 호스트에. RF=3, min.insync.replicas=2.
 # 스펙의 "컨트롤러 3 + 브로커 3" 을 겸용 노드 3개로 줄인 것이다 (개발·시험용).
 x-kafka-common: &kafka-common
-  image: apache/kafka:3.9.0
+  image: ${KAFKA_IMAGE:-apache/kafka:3.9.0}
   restart: unless-stopped
   entrypoint: ["/bin/bash", "/opt/iiot/start-kafka.sh"]
   healthcheck:
@@ -31,6 +31,7 @@ services:
       - ./kafka/start-kafka.sh:/opt/iiot/start-kafka.sh:ro
       - ${PKI_DIR:-../../../../shared/dev-pki/out}:/pki:ro
       - kafka-1-data:/var/lib/kafka/data
+      - kafka-1-audit:/usr/logs
   kafka-2:
     <<: *kafka-common
     hostname: kafka-2
@@ -40,6 +41,7 @@ services:
       - ./kafka/start-kafka.sh:/opt/iiot/start-kafka.sh:ro
       - ${PKI_DIR:-../../../../shared/dev-pki/out}:/pki:ro
       - kafka-2-data:/var/lib/kafka/data
+      - kafka-2-audit:/usr/logs
   kafka-3:
     <<: *kafka-common
     hostname: kafka-3
@@ -49,14 +51,22 @@ services:
       - ./kafka/start-kafka.sh:/opt/iiot/start-kafka.sh:ro
       - ${PKI_DIR:-../../../../shared/dev-pki/out}:/pki:ro
       - kafka-3-data:/var/lib/kafka/data
+      - kafka-3-audit:/usr/logs
 
   kafka-console-api:
     depends_on:
       kafka-1: { condition: service_healthy }
       kafka-2: { condition: service_healthy }
       kafka-3: { condition: service_healthy }
+    volumes:      # 관리자 계정 사용 로그 (브로커마다 하나. 스펙 05 §5.2)
+      - kafka-1-audit:/var/log/iiot-kafka-audit/1:ro
+      - kafka-2-audit:/var/log/iiot-kafka-audit/2:ro
+      - kafka-3-audit:/var/log/iiot-kafka-audit/3:ro
 
 volumes:
   kafka-1-data: {}
   kafka-2-data: {}
   kafka-3-data: {}
+  kafka-1-audit: {}
+  kafka-2-audit: {}
+  kafka-3-audit: {}

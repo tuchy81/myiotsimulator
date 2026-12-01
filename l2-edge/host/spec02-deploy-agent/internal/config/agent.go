@@ -46,7 +46,7 @@ type Agent struct {
 
 func Defaults() Agent {
 	return Agent{
-		Intervals:         Intervals{Sync: Duration(5 * time.Minute), Health: Duration(30 * time.Second), CertCheck: Duration(24 * time.Hour)},
+		Intervals:         Intervals{Sync: Duration(5 * time.Minute), Health: Duration(20 * time.Second), CertCheck: Duration(24 * time.Hour)},
 		HealthGateSeconds: 120,
 		KeepReleases:      3,
 	}

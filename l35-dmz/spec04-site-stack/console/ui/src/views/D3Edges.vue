@@ -6,7 +6,7 @@ import { useAuth } from '../auth'
 import PageHead from '../components/PageHead.vue'
 import Sparkline from '../components/Sparkline.vue'
 import StatusTag from '../components/StatusTag.vue'
-import type { EdgeDetail, EdgeRow } from '../types'
+import type { EdgeDetail, EdgeRow, TraceView } from '../types'
 import { act, confirm, fmtNum, fmtTime, shortDigest, usePolling } from '../util'
 
 const auth = useAuth()
@@ -14,11 +14,15 @@ const edges = ref<EdgeRow[]>([])
 const selected = ref('')
 const detail = ref<EdgeDetail | null>(null)
 const open = ref(false)
+const trace = ref<TraceView | null>(null)
+const KAFKA_LABEL: Record<string, string> = { OK: '기록됨', PENDING: '대기', DROPPED: '버려짐', NONE: '보낼 것 없음', IGNORED: '중계 안 함' }
 
 async function loadDetail() {
   if (!open.value || !selected.value) return
   const d = await api.get<EdgeDetail>(`/edges/${encodeURIComponent(selected.value)}`)
   if (d.edgeNodeId === selected.value) detail.value = d
+  const t = await api.get<TraceView>(`/edges/${encodeURIComponent(selected.value)}/trace`).catch(() => null)
+  if (t && t.edgeNodeId === selected.value) trace.value = t
 }
 const { error, refresh } = usePolling(async () => {
   edges.value = await api.get<EdgeRow[]>('/edges')
@@ -28,6 +32,7 @@ const { error, refresh } = usePolling(async () => {
 function show(row: EdgeRow) {
   selected.value = row.edgeNodeId
   detail.value = null
+  trace.value = null
   open.value = true
   refresh()
 }
@@ -39,6 +44,16 @@ async function rebirth(edge: string) {
   if (!(await confirm(`${edge}에 Rebirth를 요청할까요?`))) return
   const r = await act(() => api.post<{ requested: boolean; message?: string }>(`/edges/${encodeURIComponent(edge)}/rebirth`))
   if (r) (r.requested ? ElMessage.success : ElMessage.warning)(r.message || (r.requested ? 'Rebirth를 요청했습니다' : '요청하지 못했습니다'))
+  refresh()
+}
+// 메시지 흐름 추적 (스펙 04 §8.2.2): 머리 정보만, 30분 뒤 자동 중지, 동시에 5대까지
+async function traceStart(edge: string) {
+  const r = await act(() => api.post<TraceView>(`/edges/${encodeURIComponent(edge)}/trace`), '추적을 시작했습니다 (30분 뒤 자동 중지)')
+  if (r) trace.value = r
+  refresh()
+}
+async function traceStop(edge: string) {
+  await act(() => api.del(`/edges/${encodeURIComponent(edge)}/trace`), '추적을 중지했습니다')
   refresh()
 }
 async function disconnect(edge: string) {
@@ -128,6 +143,31 @@ const healthRows = computed(() => Object.entries(detail.value?.health?.metrics ?
           <Sparkline :values="t.values" :max="t.max" :width="320" :height="36" />
         </el-col>
       </el-row>
+
+      <h4>
+        최근 메시지 흐름
+        <el-tag size="small" :type="trace?.active ? 'success' : 'info'" style="margin-left: 6px">{{ trace?.active ? '추적 중' : '꺼짐' }}</el-tag>
+        <span v-if="trace?.active" class="muted" style="margin-left: 6px">{{ fmtTime(trace.expiresAt) }}에 자동 중지 · {{ trace.count }}/{{ trace.ringSize }}건</span>
+        <span style="float: right">
+          <el-button v-if="!trace?.active" size="small" :disabled="!auth.can('operator')" @click="traceStart(detail.edgeNodeId)">추적 시작</el-button>
+          <el-button v-else size="small" type="warning" plain :disabled="!auth.can('operator')" @click="traceStop(detail.edgeNodeId)">추적 중지</el-button>
+        </span>
+      </h4>
+      <div class="muted" style="margin-bottom: 6px">
+        브리지가 받은 메시지의 머리 정보만 보여 줍니다(메트릭 이름·값, 명령 봉투 내용은 모으지 않습니다). 동시에 {{ trace?.maxEdges ?? 5 }}대까지
+        <span v-if="trace?.tracing?.length"> · 추적 중: {{ trace.tracing.join(', ') }}</span>
+      </div>
+      <el-table :data="trace?.entries ?? []" size="small" border class="card" max-height="280" :empty-text="trace?.active ? '아직 받은 메시지가 없습니다' : '추적이 꺼져 있습니다'">
+        <el-table-column label="수신 시각" width="170"><template #default="{ row }">{{ fmtTime(row.ts) }}</template></el-table-column>
+        <el-table-column prop="msgType" label="타입" width="110" />
+        <el-table-column label="장치" min-width="90"><template #default="{ row }">{{ row.deviceId ?? '-' }}</template></el-table-column>
+        <el-table-column label="seq" width="60"><template #default="{ row }">{{ row.seq ?? '-' }}</template></el-table-column>
+        <el-table-column prop="size" label="크기(B)" width="80" />
+        <el-table-column label="재전송" width="70"><template #default="{ row }">{{ row.isHistorical === null ? '-' : row.isHistorical ? '예' : '' }}</template></el-table-column>
+        <el-table-column label="Kafka" width="110">
+          <template #default="{ row }">{{ KAFKA_LABEL[row.kafka] ?? row.kafka }}{{ row.kafkaLatencyMs !== null ? ` ${row.kafkaLatencyMs}ms` : '' }}</template>
+        </el-table-column>
+      </el-table>
 
       <h4>장치</h4>
       <el-table :data="detail.devices ?? []" size="small" border class="card" empty-text="장치 없음">

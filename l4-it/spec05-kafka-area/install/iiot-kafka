@@ -29,6 +29,10 @@ usage() {
   down [-v]                      내린다 (-v: 볼륨까지 지움)
 
 환경변수: CONSOLE_URL (기본 http://localhost:<consoleUiPort>), CONSOLE_USER/CONSOLE_PASSWORD (기본 admin/admin)
+  install/render 때: IIOT_CATALOG_DIR_HOST (카탈로그 디렉터리. 기본 ../catalog — 콘솔이 sites.yaml 을 여기에 쓴다),
+                     IIOT_KAFKA_SUBNET (예 10.212.5.0/24. Docker 주소 풀이 찼을 때만),
+                     DRIFT_INTERVAL_S, USAGE_SAMPLE_S, USAGE_MIN_SAMPLES, USAGE_MIN_BYTES, CERT_WARN_DAYS, RETIRE_IDLE_S,
+                     DECOMMISSION_QUIET_S, BRIDGE_CERT_PATHS (시험에서 주기·기준을 줄일 때)
 USAGE
   exit 2
 }
@@ -119,7 +123,7 @@ pki = dev.get('pkiDir', '../../../shared/dev-pki/out')
 if not os.path.isabs(pki):
     pki = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(path)), pki))
 for need in ('ca.crt', 'kafka/server.crt', 'kafka/server.key', 'kafka-clients/iiot-kafka-admin/client.crt',
-             'kafka-clients/kafka-console/client.crt'):
+             'kafka-clients/kafka-console/client.crt', 'kafka-clients/kafka-console-maint/client.crt'):
     if not os.path.isfile(os.path.join(pki, need)):
         fail('PKI 파일이 없습니다: ' + os.path.join(pki, need) +
              ' (docker compose -f shared/dev-pki/compose.yaml run --rm pki-init 로 만드세요)')
@@ -132,7 +136,22 @@ if dev.get('devOverlay', False):
 if plaintext:
     overlays.append('acls.dev-plaintext.yaml')
 schema = bool(dev.get('schemaRegistry', False))
-files = ['compose.yaml', 'kafka.%s.yaml' % variant] + (['kafka.dev-plaintext.yaml'] if plaintext else [])
+# 카탈로그 디렉터리(원본). 콘솔이 sites.yaml 과 topics.yaml 의 파티션 수를 고치므로 쓸 수 있어야 한다 (스펙 05 §5.1)
+catalog_dir = os.environ.get('IIOT_CATALOG_DIR_HOST') or os.path.join(repo, 'l4-it/spec05-kafka-area/catalog')
+catalog_dir = os.path.abspath(catalog_dir)
+for need in ('topics.yaml', 'acls.yaml'):
+    if not os.path.isfile(os.path.join(catalog_dir, need)):
+        fail('카탈로그 파일이 없습니다: ' + os.path.join(catalog_dir, need))
+if not os.access(catalog_dir, os.W_OK):
+    sys.stderr.write('경고: 카탈로그 디렉터리에 쓸 수 없습니다: %s (사이트 온보딩·폐기가 거부됩니다)\n' % catalog_dir)
+# Docker 기본 주소 풀이 찼을 때만 서브넷을 직접 준다
+subnet = os.environ.get('IIOT_KAFKA_SUBNET', '').strip()
+files = ['compose.yaml', 'kafka.%s.yaml' % variant] + (['kafka.dev-plaintext.yaml'] if plaintext else []) \
+    + (['network.subnet.yaml'] if subnet else [])
+# 시험에서 주기·기준을 줄이는 값 (환경변수로 받는다. 없으면 스펙 값)
+tunables = [(k, os.environ[k]) for k in ('DRIFT_INTERVAL_S', 'USAGE_SAMPLE_S', 'USAGE_MIN_SAMPLES', 'USAGE_MIN_BYTES',
+                                           'CERT_WARN_DAYS', 'RETIRE_IDLE_S', 'DECOMMISSION_QUIET_S', 'BRIDGE_CERT_PATHS',
+                                           'KAFKA_IMAGE') if k in os.environ]
 lines = [
     '# iiot-kafka 가 ' + os.path.abspath(path) + ' 에서 만든 파일. 손으로 고치지 않는다.',
     'COMPOSE_PROJECT_NAME=iiot-kafka',
@@ -152,7 +171,11 @@ lines = [
     'CATALOG_OVERLAYS=' + ','.join(overlays),
     'SCHEMA_REGISTRY_URL=' + ('http://kafka-schema-registry:8080' if schema else ''),
     'CONSOLE_UI_PORT=%d' % int(dev.get('consoleUiPort', 3002)),
-]
+    'CATALOG_DIR=' + catalog_dir,
+    # 콘솔 API 는 카탈로그 디렉터리의 주인으로 돈다 (원본을 고칠 수 있게)
+    'CONSOLE_UID=%d' % os.stat(catalog_dir).st_uid,
+    'CONSOLE_GID=%d' % os.stat(catalog_dir).st_gid,
+] + (['IIOT_KAFKA_SUBNET=' + subnet] if subnet else []) + ['%s=%s' % kv for kv in tunables]
 open(env_file, 'w', encoding='utf-8').write('\n'.join(lines) + '\n')
 print('설정: 사업부 %s, 변형 %s (브로커 %d, RF %d, min.insync %d), 부트스트랩 %s, 덧씌움 [%s]%s' % (
     cfg.get('division'), variant, brokers, rf, isr, bootstrap, ','.join(overlays),

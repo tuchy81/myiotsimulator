@@ -701,16 +701,14 @@ func TestPrune(t *testing.T) {
 	}
 }
 
-// S2-07, S2-14: unhealthy 3회 연속 → 재시작. 지표 파일 모양.
+// S2-07, S2-14: unhealthy 2회 연속 → 재시작. 지표 파일 모양.
 func TestHealthTickAndMetrics(t *testing.T) {
 	e, b, cfg := running(t)
 	ctx := context.Background()
 	e.d.cs[0].Health = "unhealthy"
 	svc := e.d.cs[0].Service
-	for i := 0; i < 2; i++ {
-		if err := e.a.HealthTick(ctx); err != nil {
-			t.Fatal(err)
-		}
+	if err := e.a.HealthTick(ctx); err != nil {
+		t.Fatal(err)
 	}
 	if len(e.d.restarted) != 0 || e.state().State != state.Degraded {
 		t.Fatalf("restarted=%v state=%s", e.d.restarted, e.state().State)
@@ -736,7 +734,7 @@ func TestHealthTickAndMetrics(t *testing.T) {
 	if len(c0) != 4 || c0["name"] != svc || c0["state"] != "running" || c0["health"] != "unhealthy" {
 		t.Fatalf("container: %v", c0)
 	}
-	// 3회째: 재시작
+	// 2회째: 재시작
 	e.a.HealthTick(ctx)
 	if len(e.d.restarted) != 1 || e.d.restarted[0] != "id-"+svc {
 		t.Fatalf("restarted=%v", e.d.restarted)

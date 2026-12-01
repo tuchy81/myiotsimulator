@@ -14,9 +14,47 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api/sites")
 public class SiteController {
     private final SiteService service;
+    private final com.myiot.kafkaconsole.ops.ConfirmTokens tokens;
+    private final com.myiot.kafkaconsole.monitor.CertService certs;
 
-    public SiteController(SiteService service) {
+    public SiteController(SiteService service, com.myiot.kafkaconsole.ops.ConfirmTokens tokens, com.myiot.kafkaconsole.monitor.CertService certs) {
         this.service = service;
+        this.tokens = tokens;
+        this.certs = certs;
+    }
+
+    public record Decommission(String reason, String approver, String confirmToken) {}
+
+    public record BridgeCert(String pem) {}
+
+    /**
+     * 사이트 폐기 (admin, 스펙 05 §6.3). 중지 상태이고 iiot.raw.{site} 유입이 0 이어야 한다. 가장 긴 보존 기간(30일) 전이면 approver 필수.
+     * 처음에는 409 CONFIRM_REQUIRED 로 영향 범위와 confirmToken 을 돌려준다.
+     */
+    @DeleteMapping("/{site}")
+    public Map<String, Object> decommission(@PathVariable String site, @RequestBody(required = false) Decommission body,
+                                            @RequestParam(required = false) String reason, @RequestParam(required = false) String approver,
+                                            @RequestParam(required = false) String confirmToken) throws Exception {
+        return service.decommission(site, body != null && body.reason() != null ? body.reason() : reason,
+                body != null && body.approver() != null ? body.approver() : approver,
+                body != null && body.confirmToken() != null ? body.confirmToken() : confirmToken, tokens);
+    }
+
+    /** 브리지 인증서 등록 (만료일을 보려는 것. 콘솔은 인증서를 발급하지 않는다). CN 은 bridge-{site} 여야 한다. */
+    @PostMapping("/{site}/bridge-cert")
+    public Map<String, Object> bridgeCert(@PathVariable String site, @RequestBody BridgeCert body) {
+        return certs.registerBridgeCert(site, body.pem());
+    }
+
+    /** 사람이 해야 하는 후속 조치 (사이트 폐기 뒤 PKI 폐기 요청 등). */
+    @GetMapping("/followups")
+    public List<Map<String, Object>> followUps() {
+        return service.followUps();
+    }
+
+    @PostMapping("/followups/{id}/done")
+    public Map<String, Object> followUpDone(@PathVariable long id) {
+        return service.followUpDone(id);
     }
 
     public record AddSite(String site) {}

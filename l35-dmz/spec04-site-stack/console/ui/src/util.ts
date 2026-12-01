@@ -91,6 +91,19 @@ export async function confirm(message: string, title = '확인'): Promise<boolea
   }
 }
 
+/** 사유 입력 (필수). 취소하면 null. */
+export async function askReason(message: string, title = '사유 입력'): Promise<string | null> {
+  try {
+    const r = await ElMessageBox.prompt(message, title, {
+      type: 'warning', confirmButtonText: '계속', cancelButtonText: '취소', inputPlaceholder: '사유 (감사 기록에 남습니다)',
+      inputValidator: (v: string) => (v && v.trim() ? true : '사유를 입력해야 합니다'),
+    })
+    return String(r.value).trim()
+  } catch {
+    return null
+  }
+}
+
 export async function copyText(text: string): Promise<void> {
   try {
     await navigator.clipboard.writeText(text)

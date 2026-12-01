@@ -9,7 +9,8 @@
 #   --no-build  이미지를 다시 만들지 않는다
 #
 # 환경변수: IIOT_PKI_DIR(인증서 디렉터리, 기본 저장소의 shared/dev-pki/out), IIOT_REPO_ROOT, IIOT_DOCKER_LOCK(빌드·기동 직렬화용 잠금 파일),
-#           HOST_PORT_EDGE/BRIDGE/EXT/DASHBOARD/EST/REGISTRY/CONSOLE (호스트 포트 바꾸기)
+#           HOST_PORT_EDGE/BRIDGE/EXT/DASHBOARD/EST/REGISTRY/CONSOLE (호스트 포트 바꾸기), IIOT_SITE_SUBNET(compose 네트워크 대역을 고정할 때),
+#           CONSOLE_DRIFT_INTERVAL_MS(어긋남 검사 주기, 기본 5분), BRIDGE_TRACE_TTL_MS(흐름 추적 자동 중지, 기본 30분) — 시험에서만 줄인다
 # 필요: docker compose v2, python3
 set -euo pipefail
 
@@ -18,8 +19,11 @@ REPO_ROOT="${IIOT_REPO_ROOT:-$(cd "$HERE/../../.." && pwd)}"
 PKI_DIR="${IIOT_PKI_DIR:-$REPO_ROOT/shared/dev-pki/out}"
 RENDER="$HERE/.render"
 COMPOSE=(docker compose -p iiot-site --env-file "$RENDER/.env" -f "$HERE/compose/compose.yaml")
+# 네트워크 대역 고정 (선택). 설치 때 준 값은 .render/.env 에 남아 status·down 에서도 같은 파일 구성을 쓴다
+if [[ -z "${IIOT_SITE_SUBNET:-}" && -f "$RENDER/.env" ]]; then IIOT_SITE_SUBNET="$(grep '^IIOT_SITE_SUBNET=' "$RENDER/.env" | cut -d= -f2 || true)"; fi
+if [[ -n "${IIOT_SITE_SUBNET:-}" ]]; then export IIOT_SITE_SUBNET; COMPOSE+=(-f "$HERE/compose/compose.subnet.yaml"); fi
 
-usage() { sed -n '2,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 cmd="${1:-}"; [[ -n "$cmd" ]] || usage 1; shift || true
 # compose: 뒤의 인자를 그대로 docker compose에 넘긴다 (예: ./iiot-site compose exec -T kafka …)
@@ -48,11 +52,16 @@ render() {
   [[ $DEV -eq 1 ]] && profile=dev
   [[ $STUBS -eq 1 ]] && profiles="stubs"
   local pkg
+  # 콘솔이 원본(site.yaml)을 직접 읽고 쓴다 (스펙 04 §4.4: 한도 변경은 원본을 먼저 고친다). 받은 파일의 절대 경로를 그대로 마운트한다.
+  SITE_FILE="$(cd "$(dirname "$SITE_FILE")" && pwd)/$(basename "$SITE_FILE")"
   pkg="$(python3 "$HERE/lib/render.py" "$SITE_FILE" "$HERE/templates" "$RENDER" \
-        "IIOT_INSTALL_PROFILE=$profile" "IIOT_REPO_ROOT=$REPO_ROOT" "IIOT_PKI_DIR=$PKI_DIR" "IIOT_SITE_DIR=$HERE")"
+        "IIOT_INSTALL_PROFILE=$profile" "IIOT_REPO_ROOT=$REPO_ROOT" "IIOT_PKI_DIR=$PKI_DIR" "IIOT_SITE_DIR=$HERE" "IIOT_SITE_FILE=$SITE_FILE")"
+  # 콘솔 컨테이너 사용자(uid 1001)가 site.yaml을 고칠 수 있어야 한다. 개발 설치의 지름길이다(운영: 콘솔 계정 소유의 파일이나 ConfigMap 쓰기 권한).
+  chmod a+rw "$SITE_FILE" 2>/dev/null || echo "[iiot-site] 경고: $SITE_FILE 의 권한을 바꾸지 못했습니다. 콘솔이 쓸 수 없으면 한도 변경이 거부됩니다" >&2
   # ext.enabled: true 이면 어댑터 프로파일을 켠다
   if grep -q '^EXT_ENABLED=true' "$RENDER/.env"; then profiles="${profiles:+$profiles,}ext"; fi
   echo "COMPOSE_PROFILES=$profiles" >> "$RENDER/.env"
+  if [[ -n "${IIOT_SITE_SUBNET:-}" ]]; then echo "IIOT_SITE_SUBNET=$IIOT_SITE_SUBNET" >> "$RENDER/.env"; fi
   # EMQX 관리 API 키 (콘솔 전용, 개발 기본값)
   echo "site-console:${EMQX_API_SECRET:-dev-emqx-secret}:administrator" > "$RENDER/api_keys"
   # Kafka 접속 패키지: site.yaml의 bridge.kafka.packageFile이 있으면 가져다 놓는다. 없으면 콘솔 마법사 3단계에서 올린다.
@@ -67,7 +76,7 @@ render() {
   for f in ca.crt broker/server.crt broker/server.key est/server.crt est/server.key bridge/client.crt site-console/client.crt cosign/cosign.key; do
     [[ -f "$PKI_DIR/$f" ]] || { echo "인증서 없음: $PKI_DIR/$f  (개발: docker compose -f shared/dev-pki/compose.yaml run --rm pki-init)" >&2; exit 1; }
   done
-  echo "[iiot-site] 설정 생성: $RENDER (emqx.conf, acl.conf, api_keys, .env)"
+  echo "[iiot-site] 설정 생성: $RENDER (emqx.conf, acl.conf, api_keys, .env), 원본: $SITE_FILE"
 }
 
 case "$cmd" in

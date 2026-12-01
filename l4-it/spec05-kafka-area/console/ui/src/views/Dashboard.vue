@@ -46,10 +46,10 @@ onUnmounted(() => window.clearInterval(timer))
         <div class="value">{{ o.inflow.recordsPerSec ?? '-' }} <span style="font-size: 13px">건/초</span></div>
         <div class="sub">{{ o.inflow.bytesPerSec != null ? fmtBytes(o.inflow.bytesPerSec) + '/초 (디스크 증가분)' : '표본 수집 중' }}</div>
       </div>
-      <div class="stat" :class="o.drift.topics + o.drift.acls > 0 ? 'warn' : 'good'">
+      <div class="stat" :class="o.drift.topics + o.drift.acls + Math.max(0, o.drift.cluster ?? 0) > 0 ? 'warn' : 'good'">
         <div class="label">카탈로그 차이</div>
-        <div class="value">{{ o.drift.topics < 0 ? '-' : o.drift.topics + o.drift.acls }}</div>
-        <div class="sub">토픽 {{ o.drift.topics < 0 ? '-' : o.drift.topics }} · ACL {{ o.drift.acls < 0 ? '-' : o.drift.acls }}</div>
+        <div class="value">{{ o.drift.topics < 0 ? '-' : o.drift.topics + o.drift.acls + Math.max(0, o.drift.cluster ?? 0) }}</div>
+        <div class="sub">토픽 {{ o.drift.topics < 0 ? '-' : o.drift.topics }} · ACL {{ o.drift.acls < 0 ? '-' : o.drift.acls }} · 클러스터 기준 {{ (o.drift.cluster ?? -1) < 0 ? '-' : o.drift.cluster }}</div>
       </div>
       <div class="stat" :class="o.alerts.length > 0 ? 'warn' : 'good'">
         <div class="label">경보</div>

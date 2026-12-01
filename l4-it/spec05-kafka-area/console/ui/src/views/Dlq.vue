@@ -2,7 +2,9 @@
 // K8 DLQ·미매핑: 사유별·엣지별 건수, 추세, 표본 레코드 / 내보내기 (재처리는 2차)
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { api, query } from '../api'
-import { fmtNum, fmtTimeMs, pretty, showError } from '../util'
+import { ElMessage } from 'element-plus'
+import { askReason, confirmed, fmtNum, fmtTimeMs, pretty, showError } from '../util'
+import { useAuth } from '../stores/auth'
 import TrendBars from '../components/TrendBars.vue'
 
 const kind = ref<'dlq' | 'unmapped'>('dlq')
@@ -24,6 +26,50 @@ async function load() {
     loading.value = false
   }
 }
+// v1.1 운영 조작 (admin, 스펙 05 §6.6): 레코드 삭제(지정 시각 이전만), 폐기 엣지의 birth 키 정리
+const auth = useAuth()
+const purge = reactive({ before: new Date() as Date | null })
+const retire = reactive({ site: '', edge: '' })
+
+async function doPurge() {
+  const site = form.site
+  if (!site) {
+    ElMessage.warning('삭제할 사이트를 고르세요')
+    return
+  }
+  if (!purge.before) {
+    ElMessage.warning('어느 시각 이전을 지울지 고르세요')
+    return
+  }
+  const a = await askReason(`${kind.value === 'dlq' ? 'DLQ' : '미매핑'} 레코드 삭제: ${site}`)
+  if (!a) return
+  try {
+    const r = await confirmed('레코드 삭제', (confirmToken) => api.post(`/${kind.value}/purge`, { site, before: purge.before!.getTime(), reason: a.reason, confirmToken }),
+      (i) => `${i.topic} 에서 ${i.records}건을 지웁니다 (지정 시각 이전). 사유별 건수는 삭제 전에 감사 기록에 남깁니다. 되돌릴 수 없습니다.`)
+    if (r) {
+      ElMessage.success(`${r.deleted}건을 지웠습니다`)
+      await load()
+    }
+  } catch (e) {
+    showError(e)
+  }
+}
+async function doRetire() {
+  if (!retire.site || !retire.edge.trim()) {
+    ElMessage.warning('사이트와 엣지 ID 를 넣으세요')
+    return
+  }
+  const a = await askReason(`폐기 엣지의 키 정리: ${retire.edge}`)
+  if (!a) return
+  try {
+    const r = await confirmed('폐기 엣지의 키 정리', (confirmToken) => api.post(`/edges/${retire.site}/${encodeURIComponent(retire.edge.trim())}/retire`, { reason: a.reason, confirmToken }),
+      (i) => `${i.topic} 의 key ${i.keys.length}개에 빈 값을 기록합니다. compact 정리 뒤 BIRTH 가 지워집니다.`)
+    if (r) ElMessage.success(`key ${r.tombstones.length}개에 빈 값을 기록했습니다`)
+  } catch (e) {
+    showError(e)
+  }
+}
+
 function exportTopic(format: string) {
   const site = form.site || sites.value[0]
   if (!site) return
@@ -35,6 +81,7 @@ watch(kind, load)
 onMounted(async () => {
   try {
     sites.value = (await api.get('/sites')).map((s: any) => s.site)
+    retire.site = sites.value[0] ?? ''
   } catch (e) {
     showError(e)
   }
@@ -65,6 +112,25 @@ onMounted(async () => {
   </div>
   <el-alert type="info" :closable="false" style="margin-bottom: 12px"
     title="DLQ 와 미매핑 레코드는 2차의 수집 서비스(C09)가 씁니다. 1차에서는 허브 stub 이 쓰지 않으면 비어 있습니다. 내보내기는 고른 사이트(없으면 첫 사이트)의 최근 500건입니다." />
+
+  <div v-if="auth.can('admin')" class="section">
+    <h3>운영 조작 <span class="hint">· admin 전용 · 사유 필수 · 실행 전에 영향 범위를 보여줍니다 · 감사 기록에 남습니다</span></h3>
+    <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 8px">
+      <b>레코드 삭제</b>
+      <span class="hint">위에서 고른 사이트({{ form.site || '고르지 않음' }})의 {{ kind === 'dlq' ? 'iiot.dlq' : 'iiot.unmapped' }} 토픽에서</span>
+      <el-date-picker v-model="purge.before" type="datetime" placeholder="이 시각 이전" style="width: 210px" />
+      <span class="hint">이전의 레코드만</span>
+      <el-button type="danger" plain @click="doPurge">삭제…</el-button>
+      <span class="hint">그 밖의 토픽은 삭제할 수 없습니다.</span>
+    </div>
+    <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap">
+      <b>폐기 엣지의 키 정리</b>
+      <el-select v-model="retire.site" style="width: 170px"><el-option v-for="s in sites" :key="s" :label="s" :value="s" /></el-select>
+      <el-input v-model="retire.edge" placeholder="엣지 ID (예: WELD-EDGE-012)" style="width: 240px" />
+      <el-button type="danger" plain @click="doRetire">정리…</el-button>
+      <span class="hint">iiot.device.birth.{site} 에서 그 엣지의 key 에 빈 값을 기록합니다. lifecycle 에 7일 이상 사건이 없을 때만 됩니다.</span>
+    </div>
+  </div>
 
   <template v-if="data">
     <div class="cards">

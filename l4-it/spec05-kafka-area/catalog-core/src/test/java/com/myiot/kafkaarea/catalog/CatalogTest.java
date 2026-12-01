@@ -168,7 +168,8 @@ class CatalogTest {
         AclRule extra = new AclRule("someone", "TOPIC", "iiot.raw." + SITE, "LITERAL", "WRITE", "ALLOW", "*");
         act.add(extra);
         List<AclDiff.Drift> d = AclDiff.diff(exp, act);
-        assertEquals(List.of(new AclDiff.Drift(AclDiff.Kind.MISSING, removed), new AclDiff.Drift(AclDiff.Kind.EXTRA, extra)), d);
+        // v1.1: EXTRA 에는 종류가 붙는다 (원본에 없는 계정 / 넓어진 권한)
+        assertEquals(List.of(new AclDiff.Drift(AclDiff.Kind.MISSING, removed), new AclDiff.Drift(AclDiff.Kind.EXTRA, extra, AclDiff.UNKNOWN_PRINCIPAL)), d);
         assertTrue(AclDiff.diff(exp, exp).isEmpty());
     }
 
@@ -287,5 +288,176 @@ class CatalogTest {
                 bootstrap: k:9093
                 cluster: { controllers: 1, brokers: 1, defaults: { replicationFactor: 3, minInsyncReplicas: 2 } }
                 """));
+    }
+
+    // ---------- v1.1: 계정 (스펙 05 §5), S5-12 의 새 주체 ----------
+
+    @Test
+    void maintPrincipalHasExactlyWhatTheSpecLists() throws Exception {
+        AclCatalog.Principal m = acls().find("kafka-console-maint");
+        assertNotNull(m);
+        assertEquals(List.of("iiot.device.birth.*"), m.write());
+        assertEquals(List.of("iiot.dlq.*", "iiot.unmapped.*"), m.delete());
+        assertTrue(m.read().isEmpty() && m.describe().isEmpty() && m.allGroups().isEmpty() && m.cluster().isEmpty());
+        Set<AclRule> rules = AclCatalog.render(m);
+        assertEquals(Set.of(
+                new AclRule("kafka-console-maint", "TOPIC", "iiot.device.birth.", "PREFIXED", "WRITE", "ALLOW", "*"),
+                new AclRule("kafka-console-maint", "CLUSTER", "kafka-cluster", "LITERAL", "IDEMPOTENT_WRITE", "ALLOW", "*"),
+                new AclRule("kafka-console-maint", "TOPIC", "iiot.dlq.", "PREFIXED", "DELETE", "ALLOW", "*"),
+                new AclRule("kafka-console-maint", "TOPIC", "iiot.unmapped.", "PREFIXED", "DELETE", "ALLOW", "*")), rules);
+        // 삭제 권한은 raw·std·명령 토픽에 닿지 않는다
+        for (String t : List.of("iiot.raw." + SITE, "iiot.std." + SITE, "iiot.cmd.request." + SITE, "iiot.device.birth." + SITE)) {
+            assertTrue(rules.stream().noneMatch(r -> r.operation().equals("DELETE") && r.coversTopic(t)), t);
+        }
+        assertTrue(rules.stream().noneMatch(r -> r.operation().equals("WRITE") && r.mayCoverTopicPrefix("iiot.cmd.request.")));
+    }
+
+    @Test
+    void consolePrincipalIsReadOnlyWithDocumentedExtension() throws Exception {
+        Set<AclRule> rules = AclCatalog.render(acls().find("kafka-console"));
+        assertEquals(Set.of("READ", "DESCRIBE", "DESCRIBE_CONFIGS"), rules.stream().map(AclRule::operation).collect(Collectors.toSet()));
+        // 스펙 발췌에 더한 것은 클러스터 DESCRIBE_CONFIGS 하나 (브로커 설정 읽기)
+        assertTrue(rules.contains(new AclRule("kafka-console", "CLUSTER", "kafka-cluster", "LITERAL", "DESCRIBE_CONFIGS", "ALLOW", "*")));
+        // cluster 에는 읽기 동작만 적을 수 있다
+        assertThrows(IllegalArgumentException.class, () -> AclCatalog.parse("principals:\n  - name: x\n    cluster: [alter]\n"));
+        assertThrows(IllegalArgumentException.class, () -> AclCatalog.parse("principals:\n  - name: x\n    cluster: [alterConfigs]\n"));
+    }
+
+    @Test
+    void s5_12RulesWithMaintPrincipal() throws Exception {
+        assertEquals(List.of(), CatalogRules.productionViolations(acls()));
+        assertEquals(List.of(), CatalogRules.productionViolations(acls().render(List.of(SITE))));
+        // 스펙에 없는 권한을 하나라도 더 주면 위반이다
+        for (String extra : List.of("    read: [\"iiot.raw.*\"]\n", "    describe: [\"*\"]\n", "    groups: [\"c09-*\"]\n",
+                "    delete: [\"iiot.raw.*\"]\n", "    delete: [\"iiot.*\"]\n", "    write: [iiot.device.lifecycle]\n",
+                "    write: [\"iiot.dlq.*\"]\n", "    cluster: [describeConfigs]\n")) {
+            AclCatalog c = AclCatalog.parse("principals:\n  - name: kafka-console-maint\n" + extra);
+            assertFalse(CatalogRules.productionViolations(c).isEmpty(), extra);
+        }
+        // 실제 클러스터의 ACL 로도 잡는다 (누가 직접 넓힌 경우)
+        Set<AclRule> widened = new java.util.TreeSet<>(acls().render(List.of(SITE)));
+        widened.add(new AclRule("kafka-console-maint", "TOPIC", "iiot.raw.", "PREFIXED", "DELETE", "ALLOW", "*"));
+        assertEquals(1, CatalogRules.productionViolations(widened).size());
+        // kafka-console 에 삭제·변경 권한을 주는 것도 위반
+        Set<AclRule> console = new java.util.TreeSet<>(acls().render(List.of(SITE)));
+        console.add(new AclRule("kafka-console", "TOPIC", "iiot.dlq.", "PREFIXED", "DELETE", "ALLOW", "*"));
+        console.add(new AclRule("kafka-console", "CLUSTER", "kafka-cluster", "LITERAL", "ALTER_CONFIGS", "ALLOW", "*"));
+        assertEquals(2, CatalogRules.productionViolations(console).size());
+        // 명령 토픽 쓰기는 여전히 c10-command 뿐
+        AclCatalog rogue = AclCatalog.parse("principals:\n  - name: kafka-console-maint\n    write: [\"iiot.cmd.request.*\"]\n");
+        assertTrue(CatalogRules.productionViolations(rogue).stream().anyMatch(v -> v.contains("c10-command")));
+    }
+
+    // ---------- v1.1: 어긋남의 새 종류 (스펙 05 §5.1) ----------
+
+    @Test
+    void aclDriftDistinguishesWidenedAndUnknownPrincipal() throws Exception {
+        Set<AclRule> exp = acls().render(List.of(SITE));
+        Set<AclRule> act = new java.util.TreeSet<>(exp);
+        AclRule widened = new AclRule("c09-ingest", "TOPIC", "iiot.cmd.result", "LITERAL", "WRITE", "ALLOW", "*");
+        AclRule unknown = new AclRule("someone", "TOPIC", "iiot.raw." + SITE, "LITERAL", "READ", "ALLOW", "*");
+        act.add(widened);
+        act.add(unknown);
+        List<AclDiff.Drift> d = AclDiff.diff(exp, act);
+        assertEquals(2, d.size());
+        assertEquals(AclDiff.WIDENED, d.stream().filter(x -> x.rule().equals(widened)).findFirst().orElseThrow().category());
+        assertEquals(AclDiff.UNKNOWN_PRINCIPAL, d.stream().filter(x -> x.rule().equals(unknown)).findFirst().orElseThrow().category());
+        assertTrue(d.stream().allMatch(x -> x.kind() == AclDiff.Kind.EXTRA));
+    }
+
+    static KafkaAreaConfig area(int brokers, int rf, int isr) {
+        return KafkaAreaConfig.parse("kind: KafkaAreaConfig\nbootstrap: k:9093\ncluster: { controllers: " + brokers + ", brokers: " + brokers
+                + ", defaults: { replicationFactor: " + rf + ", minInsyncReplicas: " + isr + " } }\n");
+    }
+
+    static Map<String, ClusterBaseline.Entry> broker(Map<String, String> expected) {
+        Map<String, ClusterBaseline.Entry> m = new java.util.HashMap<>();
+        expected.forEach((k, v) -> m.put(k, new ClusterBaseline.Entry(v, "STATIC_BROKER_CONFIG")));
+        return m;
+    }
+
+    @Test
+    void clusterBaselineDiff() {
+        Map<String, String> exp = ClusterBaseline.expected(area(3, 3, 2));
+        assertEquals("false", exp.get("auto.create.topics.enable"));
+        assertEquals("2", exp.get("min.insync.replicas"));
+        assertEquals("3", exp.get("default.replication.factor"));
+        assertEquals("required", exp.get("ssl.client.auth"));
+        Map<Integer, Map<String, ClusterBaseline.Entry>> actual = new java.util.TreeMap<>();
+        for (int id = 1; id <= 3; id++) actual.put(id, broker(exp));
+        assertTrue(ClusterBaseline.diff(exp, actual).isEmpty());
+
+        // 명령줄 도구로 min.insync.replicas 를 1 로 (클러스터 기본값) → 브로커 3대 모두, 되돌릴 수 있음
+        for (int id = 1; id <= 3; id++) actual.get(id).put("min.insync.replicas", new ClusterBaseline.Entry("1", "DYNAMIC_DEFAULT_BROKER_CONFIG"));
+        List<ClusterBaseline.Drift> d = ClusterBaseline.diff(exp, actual);
+        assertEquals(3, d.size());
+        assertTrue(d.stream().allMatch(x -> x.key().equals("min.insync.replicas") && x.revertible() && x.scope().equals("CLUSTER_DEFAULT")
+                && x.expected().equals("2") && x.actual().equals("1")));
+
+        // 브로커 하나에만 건 값
+        for (int id = 1; id <= 3; id++) actual.put(id, broker(exp));
+        actual.get(2).put("min.insync.replicas", new ClusterBaseline.Entry("1", "DYNAMIC_BROKER_CONFIG"));
+        d = ClusterBaseline.diff(exp, actual);
+        assertEquals(1, d.size());
+        assertEquals(2, d.get(0).brokerId());
+        assertEquals("BROKER", d.get(0).scope());
+
+        // 토픽 자동 생성이 켜진 브로커 (정적 설정) → 어긋남이지만 콘솔이 되돌릴 수 없다
+        actual.put(2, broker(exp));
+        actual.get(1).put("auto.create.topics.enable", new ClusterBaseline.Entry("true", "STATIC_BROKER_CONFIG"));
+        d = ClusterBaseline.diff(exp, actual);
+        assertEquals(1, d.size());
+        assertFalse(d.get(0).revertible());
+        assertEquals("STATIC", d.get(0).scope());
+        // 설정이 아예 안 보이는 경우도 어긋남
+        actual.get(1).remove("ssl.client.auth");
+        assertEquals(2, ClusterBaseline.diff(exp, actual).size());
+    }
+
+    @Test
+    void partitionExcessIsFixedInTheSourceNotTheCluster() throws Exception {
+        String yaml = res("topics.yaml");
+        TopicCatalog c = TopicCatalog.parse(yaml);
+        // 실제 파티션이 원본보다 많다 → PARTITION_EXCEEDS, 클러스터에는 적용할 수 없다
+        List<TopicSpec> exp = c.expand(List.of(SITE), (short) 1);
+        List<ActualTopic> act = new ArrayList<>();
+        for (TopicSpec s : exp) act.add(s.name().equals("iiot.cmd.result") ? new ActualTopic(s.name(), 9, 1, s.configs()) : actual(s));
+        List<CatalogDiff.Drift> d = CatalogDiff.topics(exp, act);
+        assertEquals(1, d.size());
+        assertEquals(CatalogDiff.Kind.PARTITION_EXCEEDS, d.get(0).kind());
+        assertFalse(d.get(0).applicable());
+        // 원본을 실제에 맞춘다: 그 줄의 숫자만 바뀌고 나머지는 그대로
+        assertEquals("iiot.cmd.result", TopicCatalogEditor.entryNameOf(c, "iiot.cmd.result"));
+        String edited = TopicCatalogEditor.setPartitions(yaml, "iiot.cmd.result", 9);
+        TopicCatalog c2 = TopicCatalog.parse(edited);
+        assertEquals(9, TopicCatalogEditor.partitionsOf(c2, "iiot.cmd.result"));
+        assertTrue(CatalogDiff.topics(c2.expand(List.of(SITE), (short) 1), act).isEmpty());
+        assertEquals(yaml.lines().count(), edited.lines().count());
+        assertEquals(1, java.util.stream.IntStream.range(0, (int) yaml.lines().count())
+                .filter(i -> !yaml.lines().toList().get(i).equals(edited.lines().toList().get(i))).count());
+        assertTrue(edited.contains("# 토픽 카탈로그"), "주석은 남는다");
+        // 사이트별 항목은 틀 이름으로 고친다
+        assertEquals("iiot.raw.{site}", TopicCatalogEditor.entryNameOf(c, "iiot.raw." + SITE));
+        assertEquals("iiot.device.birth.{site}", TopicCatalogEditor.entryNameOf(c, "iiot.device.birth." + SITE));
+        assertNull(TopicCatalogEditor.entryNameOf(c, "manual.test"));
+        TopicCatalog c3 = TopicCatalog.parse(TopicCatalogEditor.setPartitions(yaml, "iiot.raw.{site}", 24));
+        assertEquals(24, c3.siteTopics(SITE, (short) 1).stream().filter(t -> t.name().equals("iiot.raw." + SITE)).findFirst().orElseThrow().partitions());
+        assertEquals(6, TopicCatalogEditor.partitionsOf(c3, "iiot.device.birth.{site}"));
+        // 줄일 수는 없다
+        assertThrows(IllegalArgumentException.class, () -> TopicCatalogEditor.setPartitions(yaml, "iiot.cmd.result", 3));
+        assertThrows(IllegalArgumentException.class, () -> TopicCatalogEditor.setPartitions(yaml, "no.such.topic", 3));
+    }
+
+    @Test
+    void siteListIsTheSourceForPerSiteExpansion() {
+        SiteList l = SiteList.parse("").with("HHI-D01-P04", SiteList.ACTIVE).with(SITE, SiteList.ACTIVE).with("HHI-D01-P04", SiteList.STOPPED);
+        assertEquals(List.of(SITE, "HHI-D01-P04"), l.codes());
+        assertEquals(List.of(SITE), l.activeCodes(), "중지한 사이트는 계정·ACL 대상이 아니다");
+        SiteList back = SiteList.parse(l.toYaml());
+        assertEquals(l, back);
+        assertEquals(List.of(SITE), back.without("HHI-D01-P04").codes());
+        assertTrue(SiteList.parse(new SiteList(List.of()).toYaml()).sites().isEmpty());
+        assertThrows(IllegalArgumentException.class, () -> SiteList.parse("sites:\n  - { code: HHI-D01-P03, status: gone }\n"));
+        assertThrows(IllegalArgumentException.class, () -> SiteList.parse("sites:\n  - { code: A-1, status: active }\n  - { code: A-1 }\n"));
     }
 }

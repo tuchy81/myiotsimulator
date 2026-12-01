@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """site.yaml(스펙 04 §3.2)에서 EMQX 설정과 compose 환경 파일을 만든다.
 
+원본과 생성기 (스펙 04 §4.4): 브로커 설정의 내용은 templates/*.tmpl 에만 있다. 이 스크립트(설치 시점)와 콘솔(SiteConfig.java, 실행 중
+적용·어긋남 검사)은 둘 다 그 템플릿의 {{키|기본값}} 자리를 site.yaml 값으로 채울 뿐이고, 설정 값이나 기본값을 따로 갖지 않는다.
+
 치환 규칙은 콘솔(SiteConfig.java)과 같다: {{키}} 또는 {{키|기본값}}, 키는 site.yaml의 점 경로.
 PyYAML이 없으면 site.yaml이 쓰는 범위(들여쓰기 맵, 한 줄 { } 맵, 스칼라)만 읽는 작은 파서를 쓴다.
 사용: render.py <site.yaml> <templates 디렉터리> <출력 디렉터리> [KEY=VALUE ...]   (뒤의 KEY=VALUE는 .env에 덧붙인다)
@@ -114,7 +117,10 @@ def main():
     acl = render(acl.replace("%% {{EXT_VIRTUAL_EDGE_RULES}}", "%% (가상 엣지 규칙 없음 — 콘솔 D9에서 소스를 등록하면 채워진다)"), v)
     open(os.path.join(out_dir, "emqx.conf"), "w", encoding="utf-8").write(emqx)
     open(os.path.join(out_dir, "acl.conf"), "w", encoding="utf-8").write(acl)
-    open(os.path.join(out_dir, "site.yaml"), "w", encoding="utf-8").write(open(site_file, encoding="utf-8").read())
+    # site.yaml은 복사하지 않는다: 콘솔이 받은 그 파일을 원본으로 읽고 쓴다 (스펙 04 §4.4, IIOT_SITE_FILE)
+    stale = os.path.join(out_dir, "site.yaml")
+    if os.path.exists(stale):
+        os.remove(stale)
     env = {
         "SITE": site,
         "DNS_BROKER": v.get("dns.broker", "mqtt.p03.local"),

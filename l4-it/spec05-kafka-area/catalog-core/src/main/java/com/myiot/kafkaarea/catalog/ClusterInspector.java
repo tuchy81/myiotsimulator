@@ -103,6 +103,30 @@ public class ClusterInspector {
         admin.deleteAcls(rules.stream().map(r -> r.toBinding().toFilter()).toList()).all().get(TIMEOUT_S, TimeUnit.SECONDS);
     }
 
+    public void deleteTopics(Collection<String> names) throws Exception {
+        if (names.isEmpty()) return;
+        admin.deleteTopics(names).all().get(TIMEOUT_S * 2, TimeUnit.SECONDS);
+    }
+
+    /** 브로커별 유효 설정 (값과 출처). 클러스터 기준 비교용 (스펙 05 §5.1). Cluster DESCRIBE_CONFIGS 가 있어야 한다. */
+    public Map<Integer, Map<String, ClusterBaseline.Entry>> brokerConfigs() throws Exception {
+        Map<Integer, Map<String, ClusterBaseline.Entry>> out = new java.util.TreeMap<>();
+        List<ConfigResource> res = new ArrayList<>();
+        for (var n : admin.describeCluster().nodes().get(TIMEOUT_S, TimeUnit.SECONDS)) res.add(new ConfigResource(ConfigResource.Type.BROKER, String.valueOf(n.id())));
+        for (var e : admin.describeConfigs(res).all().get(TIMEOUT_S, TimeUnit.SECONDS).entrySet()) {
+            Map<String, ClusterBaseline.Entry> m = new HashMap<>();
+            for (ConfigEntry ce : e.getValue().entries()) m.put(ce.name(), new ClusterBaseline.Entry(ce.value(), String.valueOf(ce.source())));
+            out.put(Integer.parseInt(e.getKey().name()), m);
+        }
+        return out;
+    }
+
+    /** 동적 브로커 설정을 지운다 (정적 설정 = 설치 기준으로 돌아간다). brokerId 가 null 이면 클러스터 기본(entity-default). */
+    public void deleteBrokerConfig(Integer brokerId, String key) throws Exception {
+        admin.incrementalAlterConfigs(Map.of(new ConfigResource(ConfigResource.Type.BROKER, brokerId == null ? "" : String.valueOf(brokerId)),
+                List.of(new AlterConfigOp(new ConfigEntry(key, ""), AlterConfigOp.OpType.DELETE)))).all().get(TIMEOUT_S, TimeUnit.SECONDS);
+    }
+
     public static String rootMessage(Throwable e) {
         Throwable t = e;
         while (t.getCause() != null) t = t.getCause();

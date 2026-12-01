@@ -58,7 +58,7 @@ flock /tmp/iiot-docker.lock l2-edge/host/spec02-deploy-agent/packaging/build-deb
 ```
 iiot-agent [--root DIR] [--dev] <명령>
   enroll --edge <id> --registry <host[:port]> --ra <https://…> [--token <t>]   0 / 10 토큰 / 11 ID 불일치 / 12 PKI 불가 / 20 번들 오류
-         [--plain-http] [--sync-interval 5m] [--health-interval 30s] [--cert-check-interval 24h] [--health-gate 120] [--keep-releases 3] [--no-sync]
+         [--plain-http] [--sync-interval 5m] [--health-interval 20s] [--cert-check-interval 24h] [--health-gate 120] [--keep-releases 3] [--no-sync]
   status [--json]      0 = RUNNING 이고 모든 컨테이너 healthy, 1 = 그 밖
   sync                 0 / 20 / 21
   rollback             0 / 22
@@ -94,7 +94,7 @@ iiot-agent [--root DIR] [--dev] <명령>
 - **롤백**: 직전 조합으로 다시 렌더링하고 `up`. 상태 `ROLLED_BACK`.
 - **전원 차단**: 적용 전에 `pending` 을 `state.json` 에 적는다. 다음 실행(데몬 기동 또는 `sync`)이 `pending` 을 보면 링크를 적용 완료된 릴리스로 되돌리고,
   반쯤 푼 릴리스를 지우고, 1단계부터 다시 한다.
-- **헬스 감시**: `health` 간격마다 컨테이너 상태를 읽어 3회 연속 unhealthy 면 `docker restart`. `/run/iiot/host-metrics.json` 을 임시 파일 + rename 으로 쓴다.
+- **헬스 감시**: `health` 간격마다 컨테이너 상태를 읽어 2회 연속 unhealthy 면 `docker restart` (기본 간격 20초. 스펙 §6.5 의 30초·3회와 다르다. 6장 참고). `/run/iiot/host-metrics.json` 을 임시 파일 + rename 으로 쓴다.
   unhealthy·정지 컨테이너가 있거나 인증서 잔여 7일 이하면 `DEGRADED`.
 - **인증서 갱신**: `certCheck` 간격마다 잔여 30일 이하이면 같은 키로 `simplereenroll`(현재 인증서 mTLS) → 파일 교체 → `uplink` 서비스 재시작.
   실패하면 `certRenewFailures` 증가, 503 이면 5분 뒤 재시도.
@@ -199,7 +199,7 @@ flock /tmp/iiot-docker.lock $KIT/tests/acceptance.sh
 | `IIOT_EDGE_ID` | 엣지 ID | `WELD-EDGE-012` |
 | `IIOT_ENROLL_TOKEN` / `IIOT_ENROLL_TOKEN_FILE` | 1회용 토큰 | C20 이 발급한 값 |
 | `IIOT_AUTO_ENROLL` | `true` 면 시작할 때 `enroll` 실행 (기본 `false`) | `true` 또는 수동 |
-| `IIOT_SYNC_INTERVAL`, `IIOT_HEALTH_INTERVAL`, `IIOT_CERT_CHECK_INTERVAL`, `IIOT_HEALTH_GATE` | `agent.yaml` 값 (enroll 때 기록). 비우면 5m / 30s / 24h / 120 | `30s`, `30s`, `1h`, `120` |
+| `IIOT_SYNC_INTERVAL`, `IIOT_HEALTH_INTERVAL`, `IIOT_CERT_CHECK_INTERVAL`, `IIOT_HEALTH_GATE` | `agent.yaml` 값 (enroll 때 기록). 비우면 5m / 20s / 24h / 120 | `30s`, `30s`, `1h`, `120` |
 | `IIOT_INSECURE_REGISTRIES` | 추가 insecure-registry (공백 구분) | |
 | `IIOT_TRUST_SRC` | 신뢰 앵커 원본 (기본 `/trust-src`) | |
 
@@ -249,6 +249,21 @@ docker run --rm --network <…> -v $PWD:/w -v $PWD/shared/dev-pki/out/cosign:/ke
 
 ## 6. 스펙과 다르게 한 것, 계약에 올릴 후보
 
+### 헬스 감시 기본값 (S2-07 결정, 2026-12-01)
+
+스펙 §6.5 는 "30초마다 확인, unhealthy 3회 연속이면 재시작"이고 §10 의 S2-07 은 "90초 이내 재시작"이다. 둘은 함께 지킬 수 없어서 기본값을 바꿨다.
+
+| 단계 | 스펙 값 | 바꾼 값 | 걸리는 시간 (바꾼 뒤) |
+|---|---|---|---|
+| Docker 가 unhealthy 로 판정 (번들 헬스체크, 스펙 03) | 10초 × 6회 | 10초 × 3회 (로컬 버스는 5초 × 6회) | 30–40초 (검사마다 타임아웃 3초가 더해진다) |
+| C15 가 재시작 결정 | 30초 × 3회 연속 | 20초 × 2회 연속 | 20–40초 |
+| 재시작 실행 (`docker restart`) | | | 약 10초 (멈춘 프로세스는 종료 대기 10초를 다 쓴다) |
+| 합계 | 120–150초 | | 60–90초. 실측 74초 |
+
+- 연속 횟수를 줄여도 되는 이유: Docker 가 이미 여러 번 연속 실패를 확인한 뒤에 unhealthy 로 바꾼다.
+- 지표 파일(`/run/iiot/host-metrics.json`)도 헬스 주기에 맞춰 20초마다 쓰인다. 스펙 00 §9 의 "30초"보다 잦다.
+- `agent.yaml` 의 `intervals.health` 로 주기를 바꿀 수 있다. 연속 횟수는 코드 상수(`unhealthyRestart`)다.
+
 | 항목 | 내용 |
 |---|---|
 | **엣지 설정 저장소 이름은 소문자** | OCI 저장소 이름은 소문자만 된다. `registry:2` 는 `iiot/edge-config/WELD-EDGE-012` 에 404 를 돌려준다(확인함). 에이전트와 `bundlectl` 은 저장소 이름을 소문자로 바꿔 `iiot/edge-config/weld-edge-012` 를 쓴다. **스펙 04 콘솔(Java)도 소문자로 올려야 한다.** 계약 라이브러리 `BundleSpec.configRepo()` 에 올릴 후보 |
@@ -267,7 +282,7 @@ docker run --rm --network <…> -v $PWD:/w -v $PWD/shared/dev-pki/out/cosign:/ke
 ## 7. 수용 기준
 
 "확인"은 `testkit/tests/acceptance.sh` 를 DinD 엣지 호스트에서 실제로 돌린 결과다. 시간을 줄이려고 간격을 줄였다
-(health 5초, 헬스 게이트 30초, certCheck 15초, S2-09 에서 sync 10초). 운영 기본값(30초, 120초, 24시간, 5분)으로 돌린 것은 아니다.
+(health 5초, 헬스 게이트 30초, certCheck 15초, S2-09 에서 sync 10초). 운영 기본값(20초, 120초, 24시간, 5분)으로 돌린 것은 아니다.
 
 | # | 시험 | 구현 | 확인 | 근거 (acceptance.sh, 단위 시험) |
 |---|---|---|---|---|
@@ -277,7 +292,7 @@ docker run --rm --network <…> -v $PWD:/w -v $PWD/shared/dev-pki/out/cosign:/ke
 | S2-04 | 서명 없는 번들 | 예 | 확인 | 종료 20, 릴리스 유지, 디스크에 풀지 않음 |
 | S2-05 | 포트 게시 번들 | 예 | 확인 | 종료 20, `R2 … ports is forbidden`. 다른 레지스트리 이미지는 `R1` |
 | S2-06 | 헬스 미통과 번들 | 예 | 확인 (게이트 30초) | 종료 21, ROLLED_BACK, 직전 릴리스 healthy, 같은 다이제스트 재시도 안 함. 120초 게이트로는 돌리지 않음 |
-| S2-07 | 컨테이너 hang 주입 | 예 | 확인 (health 5초) | 헬스체크를 깨뜨린 뒤 15초에 재시작. 운영 간격 30초면 3회 = 약 90초로 기준에 여유가 없다 (8장 참고) |
+| S2-07 | 컨테이너 hang 주입 | 예 | 확인 (운영 기본값: health 20초, 2회 연속) | 2026-12-01 통합 환경에서 실제 런타임 번들의 `uplink` 프로세스를 정지(SIGSTOP)시켜 측정: 36초에 Docker가 unhealthy 판정, 63초에 C15가 재시작 결정, 74초에 재시작 완료. 기준 90초 이내 (6장) |
 | S2-08 | 레지스트리 중단 | 예 | 확인 | 종료 20(unreachable), 릴리스·컨테이너 유지, 복구 뒤 새 릴리스 적용 (수동 `sync` 로 확인) |
 | S2-09 | 컨테이너를 손으로 삭제 | 예 | 확인 (sync 10초) | 데몬의 주기 동기화가 다시 만든다 |
 | S2-10 | 프로파일 변경 | 예 | 확인 | `conn-opcua` 를 끄면 그 컨테이너만 삭제, `uplink` 는 같은 컨테이너. 다시 켜면 추가 |
@@ -296,4 +311,3 @@ docker run --rm --network <…> -v $PWD:/w -v $PWD/shared/dev-pki/out/cosign:/ke
 - S2-12 의 "데이터 유실 없음": hello 번들에는 저널이 없어 볼 수 없다. 런타임 번들과의 통합에서 봐야 한다.
 - 운영 기본 간격(120초 게이트, 5분 동기화)으로의 장시간 시험, 실제 전원 차단 시험(프로세스 강제 종료로 대신함).
 - rpm 패키지.
-- S2-07 여유: 운영 기본 간격(30초)에서는 Docker 헬스체크가 unhealthy 로 바뀌는 시간 + 3회 × 30초가 걸려 90초를 넘을 수 있다. 기준을 지키려면 `intervals.health` 를 20초로 줄이거나 연속 횟수를 2회로 줄여야 한다 (스펙 §6.5 의 "3회 연속"과 §10 의 "90초 이내"가 빠듯하게 맞물린다. 결정 필요).

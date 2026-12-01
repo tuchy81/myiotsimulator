@@ -5,6 +5,8 @@
 #   describe → 토픽 DESCRIBE·DESCRIBE_CONFIGS. "*"이면 그룹 DESCRIBE, 클러스터 DESCRIBE 도 포함
 #   group    → 컨슈머 그룹 READ (정확히 그 이름)
 #   groups   → 컨슈머 그룹 READ 목록 (스펙 발췌에 없는 확장. 2차 서비스의 그룹 접두어를 적는다)
+#   delete   → 토픽 DELETE (레코드 삭제. v1.1)
+#   cluster  → 클러스터 읽기 동작 목록: describe | describeConfigs (스펙 발췌에 없는 확장. 변경 동작은 적을 수 없다)
 principals:
   - name: "bridge-{site}"            # 사이트마다
     write: ["iiot.raw.{site}", "iiot.device.birth.{site}", iiot.device.lifecycle,
@@ -19,6 +21,10 @@ principals:
     write: ["iiot.cmd.request.*", iiot.cmd.audit]
     read:  [iiot.cmd.result, iiot.device.state]
     groups: ["c10-*"]
-  - name: kafka-console
+  - name: kafka-console              # 콘솔의 평소 계정. 읽기 전용
     describe: ["*"]
     read: ["iiot.*"]                 # 레코드 뷰어용. 쓰기 권한 없음
+    cluster: [describeConfigs]       # 브로커 설정 읽기 (클러스터 기준 어긋남 검사 §5.1, 버전 표시). 스펙 발췌에 없는 확장
+  - name: kafka-console-maint        # 운영 조작 전용 (6.6절)
+    write:  ["iiot.device.birth.*"]            # 폐기 엣지의 키 정리(빈 값 기록)만
+    delete: ["iiot.dlq.*", "iiot.unmapped.*"]  # 레코드 삭제는 이 두 종류만

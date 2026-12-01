@@ -26,7 +26,7 @@ BROKER_HOST=${BROKER_HOST:-mqtt.p03.local}
 EST_HOST=${EST_HOST:-est.p03.local}
 EDGES=${EDGES:-WELD-EDGE-012}
 KAFKA_HOSTS=${KAFKA_HOSTS:-kafka-d01.hhi.local kafka kafka-1 kafka-2 kafka-3 localhost}
-KAFKA_CLIENTS=${KAFKA_CLIENTS:-iiot-kafka-admin kafka-console c09-ingest c10-command dev-test}
+KAFKA_CLIENTS=${KAFKA_CLIENTS:-iiot-kafka-admin kafka-console kafka-console-maint c09-ingest c10-command dev-test}
 CMD_KID=${CMD_KID:-cmd-sign-2026q4}
 DAYS=${DAYS:-365}
 

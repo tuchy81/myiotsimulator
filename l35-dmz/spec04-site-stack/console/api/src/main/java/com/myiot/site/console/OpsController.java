@@ -22,7 +22,9 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/api")
 public class OpsController {
-    record Limits(String edgeMessagesRate, String edgeMaxConnRate) {}
+    record Limits(String edgeMessagesRate, String edgeMaxConnRate, String extMessagesRate, String bridgeQueueLen) {}
+    record Revert(List<String> ids, Boolean all) {}
+    record Reason(String topic, String reason, String confirm) {}
     record Revoke(String reason) {}
 
     private final ConsoleProperties props;
@@ -35,9 +37,11 @@ public class OpsController {
     private final AuditService audit;
     private final EdgeService edges;
     private final Components components;
+    private final DriftService drift;
+    private final BrokerOpsService ops;
 
     public OpsController(ConsoleProperties props, Db db, EmqxClient emqx, BridgeClient bridge, BrokerService broker, MonitorMqtt monitor,
-                         AlertService alerts, AuditService audit, EdgeService edges, Components components) {
+                         AlertService alerts, AuditService audit, EdgeService edges, Components components, DriftService drift, BrokerOpsService ops) {
         this.props = props;
         this.db = db;
         this.emqx = emqx;
@@ -48,6 +52,8 @@ public class OpsController {
         this.audit = audit;
         this.edges = edges;
         this.components = components;
+        this.drift = drift;
+        this.ops = ops;
     }
 
     // ---- D2 ----
@@ -87,8 +93,57 @@ public class OpsController {
     @GetMapping("/broker/config")
     public Map<String, Object> brokerConfig() { return broker.config(); }
 
+    /** 한도 변경: site.yaml을 먼저 고친 뒤 브로커에 적용한다 (스펙 04 §4.4). 보낸 항목만 바꾼다. */
     @PutMapping("/broker/limits")
-    public Map<String, Object> limits(@RequestBody Limits l) { return broker.setEdgeLimits(l.edgeMessagesRate(), l.edgeMaxConnRate()); }
+    public Map<String, Object> limits(@RequestBody Limits l) {
+        Map<String, String> req = new LinkedHashMap<>();
+        req.put("edgeMessagesRate", l.edgeMessagesRate());
+        req.put("edgeMaxConnRate", l.edgeMaxConnRate());
+        req.put("extMessagesRate", l.extMessagesRate());
+        req.put("bridgeQueueLen", l.bridgeQueueLen());
+        return broker.setLimits(req);
+    }
+
+    /** 원본(site.yaml)과 실제 설정의 차이 (스펙 04 §4.4). refresh=true면 지금 다시 검사한다(기본은 검사 주기 안의 마지막 결과). */
+    @GetMapping("/broker/diff")
+    public Map<String, Object> diff(@RequestParam(defaultValue = "false") boolean refresh) { return drift.view(drift.current(refresh)); }
+
+    /** 차이를 원본대로 맞춘다: 값은 되돌리고, 원본에 없는 항목은 지우고, 빠진 항목은 재적용한다. {"ids":[…]} 또는 {"all":true}. */
+    @PostMapping("/broker/diff/revert")
+    public Map<String, Object> revert(@RequestBody(required = false) Revert body) {
+        boolean all = body != null && Boolean.TRUE.equals(body.all());
+        if (!all && (body == null || body.ids() == null || body.ids().isEmpty())) throw new IllegalArgumentException("ids 또는 all 이 필요합니다");
+        AuditService.detail("broker", "diff revert " + (all ? "all" : body.ids()));
+        Map<String, Object> r = drift.revert(all ? null : body.ids());
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> done = (List<Map<String, Object>>) r.get("reverted");
+        AuditService.detail("broker", "diff revert " + done.size() + "건: " + String.join("; ", done.stream()
+                .map(x -> x.get("id") + " [" + x.get("action") + "] " + x.get("before") + " → " + x.get("after") + (Boolean.TRUE.equals(x.get("ok")) ? "" : " (실패: " + x.get("message") + ")")).toList()));
+        return r;
+    }
+
+    /** retained 메시지 목록: spBv1.0/STATE/#, iiot/v1/+/+/shadow/# 만 (스펙 04 §8.2.1). */
+    @GetMapping("/broker/retained")
+    public Map<String, Object> retained() {
+        return Map.of("filters", BrokerOpsService.RETAINED_FILTERS, "messages", ops.retained());
+    }
+
+    /** retained 삭제 (admin, 사유 필수, 허용 범위만). topic·reason은 쿼리나 본문으로 받는다. */
+    @DeleteMapping("/broker/retained")
+    public Map<String, Object> deleteRetained(@RequestParam(required = false) String topic, @RequestParam(required = false) String reason,
+                                              @RequestBody(required = false) Reason body) {
+        return ops.deleteRetained(topic != null ? topic : body == null ? null : body.topic(), reason != null ? reason : body == null ? null : body.reason());
+    }
+
+    /** 세션 큐 비우기 (admin, 사유 필수). confirm 없이 부르면 버려질 건수와 확인 토큰을, 토큰과 함께 부르면 실행한다. */
+    @PostMapping("/broker/sessions/{clientId}/purge")
+    public Map<String, Object> purge(@PathVariable String clientId, @RequestBody(required = false) Reason body) {
+        return ops.purge(clientId, body == null ? null : body.reason(), body == null ? null : body.confirm());
+    }
+
+    /** 버전, 라이선스 만료일, 접속 수 한도와 사용량 (D1, D5). */
+    @GetMapping("/broker/license")
+    public Map<String, Object> license() { return ops.license().toMap(); }
 
     @PostMapping("/broker/apply")
     public Map<String, Object> apply(Authentication auth) {

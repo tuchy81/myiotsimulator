@@ -1,4 +1,6 @@
 # 사이트 설정 (스펙 04 §3.2). Compose 설치와 Helm 설치가 같은 파일을 입력으로 쓴다.
+# 브로커 설정(리스너, zone, 클라이언트 속성, ACL, 한도)의 원본이다 (스펙 04 §4.4). 콘솔 D5에서 한도를 바꾸면 콘솔이 이 파일의
+# broker.* 값을 먼저 고치고 브로커에 적용한다. 브로커를 직접 고친 값은 콘솔이 "설정 어긋남"으로 보여 준다.
 #   ./iiot-site install -f site.yaml            (운영 값: ra.mode: pki)
 #   ./iiot-site install -f site.yaml --dev      (개발: ra.mode: dev 허용)
 apiVersion: iiot/v1
@@ -12,6 +14,9 @@ dns:
 broker:
   nodes: 1
   licenseFile: /etc/iiot-site/emqx.lic        # EMQX Enterprise 전용. 개발(오픈소스)에서는 쓰지 않는다
+  # 개발용 대체값 (스펙 04 §4.3 라이선스 경보 시험). 오픈소스 EMQX에는 라이선스가 없어서, 아래 값을 주면 콘솔이 그 값으로
+  # "만료 30일 전"·"접속 수 80% 초과" 경보 규칙을 돌린다. 실제 라이선스(Enterprise)가 있으면 무시된다.
+  # licenseOverride: { expiresAt: "2027-01-31", maxConnections: 100 }
   bridgeQueueLen: 200000
   edgeMessagesRate: "2000/s"
   edgeMaxConnRate: "10/s"

@@ -23,6 +23,17 @@ public class ApiExceptionHandler {
         return ResponseEntity.status(e.status()).body(Map.of("code", e.code(), "message", String.valueOf(e.getMessage())));
     }
 
+    /** 운영 조작의 영향 범위와 확인 토큰 (스펙 05 §6.6). */
+    @ExceptionHandler(com.myiot.kafkaconsole.ops.ConfirmRequiredException.class)
+    ResponseEntity<Map<String, Object>> confirm(com.myiot.kafkaconsole.ops.ConfirmRequiredException e) {
+        Map<String, Object> m = new java.util.LinkedHashMap<>();
+        m.put("code", "CONFIRM_REQUIRED");
+        m.put("message", String.valueOf(e.getMessage()));
+        m.put("impact", e.impact());
+        m.put("confirmToken", e.confirmToken());
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(m);
+    }
+
     @ExceptionHandler({IllegalArgumentException.class, MissingServletRequestParameterException.class,
             MethodArgumentTypeMismatchException.class})
     ResponseEntity<Map<String, String>> badRequest(Exception e) {

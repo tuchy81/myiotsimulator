@@ -24,6 +24,7 @@ import org.springframework.security.web.context.SecurityContextRepository;
  * 세션 로그인과 역할 (스펙 04 §8.1·8.2, CONVENTIONS §6: 개발은 설정 파일 사용자, 운영은 Keycloak OIDC).
  * 역할 admin > operator > viewer는 하위 권한을 함께 부여해 표현한다.
  * 규칙: 읽기(GET)는 viewer, 변경은 화면별 최소 역할(D1·D5·D6·D9 admin, D3·D4·D7·D8·D10 operator).
+ * v1.1: 어긋남 되돌리기·retained 삭제·세션 큐 비우기(/api/broker/**)는 admin, 메시지 흐름 추적 시작·중지(/api/edges/{edge}/trace)는 operator.
  */
 @Configuration
 public class SecurityConfig {
@@ -42,7 +43,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/preflight/**", "/api/postflight/**", "/api/wizard/**", "/api/kafka/**",
                                 "/api/broker/**", "/api/bridge/**", "/api/ext/**").hasRole("admin")
                         .requestMatchers(HttpMethod.PUT, "/api/broker/**", "/api/ext/**").hasRole("admin")
-                        .requestMatchers(HttpMethod.DELETE, "/api/ext/**", "/api/edges/*").hasRole("admin")
+                        .requestMatchers(HttpMethod.DELETE, "/api/ext/**", "/api/edges/*", "/api/broker/**").hasRole("admin")
                         // operator: 엣지(D3), 온보딩(D4), 인증서(D7), 배포(D8), 경보 확인(D10)
                         .requestMatchers(HttpMethod.GET, "/api/registry/export").hasRole("operator")
                         .requestMatchers(HttpMethod.GET, "/api/**").hasRole("viewer")

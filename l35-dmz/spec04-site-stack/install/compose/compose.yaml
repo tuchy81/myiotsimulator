@@ -30,7 +30,11 @@ services:
       - "${HOST_PORT_EDGE:-8883}:8883"       # edge
       - "${HOST_PORT_BRIDGE:-8884}:8884"     # bridge (같은 호스트 밖의 어댑터·시험용)
       - "${HOST_PORT_EXT:-8885}:8885"        # ext
-      - "${HOST_PORT_DASHBOARD:-18083}:18083" # 관리 API·대시보드: 운영에서는 내부 전용으로 닫는다
+      # EMQX 자체 대시보드·관리 API (스펙 04 §4.5). 호스트로 내놓는 것은 개발 환경뿐이다.
+      #   운영: 운영망의 지정 단말에서만, admin 역할자에게 개별 계정으로, 장애 분석용으로만 쓴다.
+      #   설정은 여기서 바꾸지 않는다(변경은 사이트 콘솔로만). 장애 대응으로 직접 바꿨다면 24시간 안에 site.yaml에 반영하거나 되돌린다
+      #   — 그동안 콘솔의 "설정 어긋남" 경보가 유지된다. 대시보드의 발행 도구는 운영 환경에서 쓰지 않는다.
+      - "${HOST_PORT_DASHBOARD:-18083}:18083"
     networks:
       default:
         aliases: ["${DNS_BROKER}"]
@@ -90,6 +94,7 @@ services:
       BRIDGE_KAFKA_PACKAGE_FILE: /etc/iiot-site/conn/bridge-conn.json
       BRIDGE_KAFKA_OFFLINE_AFTER_MS: ${KAFKA_OFFLINE_AFTER_MS}
       BRIDGE_ADMIN_TOKEN: ${BRIDGE_ADMIN_TOKEN:-dev-bridge-token}
+      BRIDGE_TRACE_TTL_MS: ${BRIDGE_TRACE_TTL_MS:-1800000}     # 메시지 흐름 추적 자동 중지 (스펙 04 §8.2.2: 30분)
       JAVA_OPTS: -Xmx256m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xss512k
     volumes:
       - ${IIOT_PKI_DIR}/bridge:/certs:ro
@@ -151,6 +156,8 @@ services:
       CONSOLE_MQTT_URL: mqtts://${DNS_BROKER}:8884
       CONSOLE_EDGE_BROKER_URL: mqtts://${DNS_BROKER}:8883
       EMQX_API_URL: http://site-broker:18083/api/v5
+      # 콘솔의 EMQX API Key. 설정 적용 때문에 administrator 역할이지만 콘솔은 발행 API를 부르지 않는다(EmqxClient가 막는다, 스펙 04 §4.5).
+      # 콘솔의 MQTT 계정(site-console-{site})은 ACL에서 구독만 허용되고 발행은 전부 거부된다.
       EMQX_API_SECRET: ${EMQX_API_SECRET:-dev-emqx-secret}
       BRIDGE_ADMIN_URL: http://bridge:8081
       BRIDGE_ADMIN_TOKEN: ${BRIDGE_ADMIN_TOKEN:-dev-bridge-token}
@@ -163,11 +170,13 @@ services:
       REGISTRY_REF_HOST: ${DNS_REGISTRY}:5000
       REGISTRY_UPSTREAM: ${REGISTRY_UPSTREAM}
       CONSOLE_INTERNAL_TOKEN: ${CONSOLE_INTERNAL_TOKEN:-dev-internal-token}
+      CONSOLE_DRIFT_INTERVAL_MS: ${CONSOLE_DRIFT_INTERVAL_MS:-300000}   # 설정 어긋남 검사 주기 (스펙 04 §4.4: 5분)
       JAVA_OPTS: -Xmx256m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xss512k
     volumes:
       - ${IIOT_PKI_DIR}/site-console:/certs:ro
       - ${IIOT_PKI_DIR}/cosign:/signing:ro          # 사이트 전용 번들 서명 키 (아키텍처 O29)
-      - ${IIOT_SITE_DIR}/.render/site.yaml:/etc/iiot-site/site.yaml:ro
+      # 브로커 설정의 원본 (스펙 04 §4.4). 설치에 준 site.yaml 그 파일이다. 콘솔이 한도 변경 때 먼저 이 파일을 고치므로 쓰기 가능으로 붙인다
+      - ${IIOT_SITE_FILE:-/dev/null}:/etc/iiot-site/site.yaml
       - ${IIOT_SITE_DIR}/templates:/etc/iiot-site/templates:ro
       - ${IIOT_SITE_DIR}/.render/conn:/etc/iiot-site/conn
     depends_on:
@@ -306,6 +315,8 @@ services:
       timeout: 3s
       retries: 12
       start_period: 30s
+
+# 네트워크 대역을 고정해야 하면(Docker 기본 주소 풀이 바닥난 PC) IIOT_SITE_SUBNET=10.211.x.0/24 를 준다 → iiot-site가 compose.subnet.yaml을 덧붙인다
 
 volumes:
   emqx-data:

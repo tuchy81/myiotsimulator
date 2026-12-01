@@ -33,7 +33,7 @@ const (
 	ExitApply        = 21       // 적용 실패 (헬스 게이트 미통과 → 롤백)
 	ExitRollback     = 22       // 롤백 불가
 	UplinkService    = "uplink" // 인증서 갱신 뒤 재시작할 서비스 (스펙 02 §6.6)
-	unhealthyRestart = 3        // 연속 unhealthy 횟수 (스펙 02 §6.5)
+	unhealthyRestart = 2        // 연속 unhealthy 횟수. 스펙 02 §6.5는 3회지만 S2-07(90초 이내)을 지키려고 2회로 낮췄다 (README 8장)
 )
 
 type ExitError struct {

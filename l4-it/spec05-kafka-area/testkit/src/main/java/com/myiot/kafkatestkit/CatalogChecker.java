@@ -24,19 +24,23 @@ final class CatalogChecker {
 
     static int run(Args a) throws Exception {
         String bootstrap = a.get("bootstrap", "KAFKA_BOOTSTRAP", "kafka-d01.hhi.local:9093");
-        String cert = a.get("cert", "KAFKA_CERT", "/pki/kafka-clients/iiot-kafka-admin/client.crt");
-        String key = a.get("key", "KAFKA_KEY", "/pki/kafka-clients/iiot-kafka-admin/client.key");
+        // 읽기만 하므로 읽기 전용 계정(kafka-console)으로 붙는다. 관리자 인증서는 비상용이다 (스펙 05 §5.2)
+        String cert = a.get("cert", "KAFKA_CERT", "/pki/kafka-clients/kafka-console/client.crt");
+        String key = a.get("key", "KAFKA_KEY", "/pki/kafka-clients/kafka-console/client.key");
         String ca = a.get("ca", "KAFKA_CA", "/pki/ca.crt");
         Path dir = Path.of(a.get("catalog-dir", "IIOT_CATALOG_DIR", "/etc/iiot-kafka/catalog"));
         List<String> overlays = a.list("overlay", null);
         String areaFile = a.get("area", "IIOT_AREA_FILE", null);
         String rfOpt = a.get("rf", null);
         List<String> sitesOpt = a.list("sites", null);
-        List<String> stopped = a.list("stopped-sites", null);
+        List<String> stopped = new ArrayList<>(a.list("stopped-sites", null));
         boolean production = a.flag("production"), offline = a.flag("offline"), noAcls = a.flag("no-acls");
         a.rejectUnknown();
 
         TopicCatalog topics = TopicCatalog.load(dir.resolve("topics.yaml"));
+        // v1.1: 사이트 목록의 원본은 catalog/sites.yaml 이다. 있으면 --sites 를 주지 않았을 때 그것을 쓴다
+        com.myiot.kafkaarea.catalog.SiteList siteList = java.nio.file.Files.isRegularFile(dir.resolve("sites.yaml"))
+                ? com.myiot.kafkaarea.catalog.SiteList.parse(java.nio.file.Files.readString(dir.resolve("sites.yaml"))) : null;
         AclCatalog acls = AclCatalog.load(dir.resolve("acls.yaml"));
         for (String o : overlays) acls = acls.merge(AclCatalog.load(dir.resolve(o)));
         short rf = rfOpt != null ? Short.parseShort(rfOpt) : areaFile != null ? KafkaAreaConfig.load(Path.of(areaFile)).rf() : 3;
@@ -53,7 +57,7 @@ final class CatalogChecker {
             List<String> v = CatalogRules.productionViolations(acls);
             for (String s : v) System.out.println("  [RULE] " + s);
             problems += v.size();
-            System.out.println("운영 규칙(카탈로그 파일): " + (v.isEmpty() ? "통과 — dev-test 없음, iiot.cmd.request.* 쓰기는 c10-command 만" : "위반 " + v.size() + "건"));
+            System.out.println("운영 규칙(카탈로그 파일): " + (v.isEmpty() ? "통과 — dev-test 없음, iiot.cmd.request.* 쓰기는 c10-command 만, kafka-console 은 읽기 전용, kafka-console-maint 는 birth 쓰기·dlq/unmapped 삭제만" : "위반 " + v.size() + "건"));
         }
         if (offline) return verdict(problems);
 
@@ -65,7 +69,11 @@ final class CatalogChecker {
             ClusterInspector insp = new ClusterInspector(admin);
             List<ActualTopic> actual = insp.actualTopics();
             Set<String> sites = new TreeSet<>(sitesOpt);
-            if (sitesOpt.isEmpty()) {
+            if (sitesOpt.isEmpty() && siteList != null) {
+                sites.addAll(siteList.codes());
+                if (stopped.isEmpty()) for (String c : siteList.codes()) if (!siteList.activeCodes().contains(c)) stopped.add(c);
+                System.out.println("사이트(sites.yaml): " + sites + (stopped.isEmpty() ? "" : ", 중지 " + stopped));
+            } else if (sitesOpt.isEmpty()) {
                 for (ActualTopic t : actual) if (t.name().startsWith("iiot.raw.")) sites.add(t.name().substring("iiot.raw.".length()));
                 System.out.println("사이트(토픽에서 추정): " + sites);
             } else {
@@ -86,7 +94,7 @@ final class CatalogChecker {
                 List<AclDiff.Drift> ad = AclDiff.diff(acls.render(active), actualAcls);
                 for (AclDiff.Drift d : ad) {
                     AclRule r = d.rule();
-                    System.out.printf("  [ACL]   %-18s User:%s %s %s %s:%s%n", d.kind(), r.principal(), r.permission(), r.operation(),
+                    System.out.printf("  [ACL]   %-18s User:%s %s %s %s:%s%n", d.category() == null ? d.kind() : d.kind() + "/" + d.category(), r.principal(), r.permission(), r.operation(),
                             r.resourceType(), ("PREFIXED".equals(r.patternType()) ? r.resourceName() + "*" : r.resourceName()));
                 }
                 System.out.println("ACL 차이: " + ad.size() + "건 (실제 " + actualAcls.size() + "건)");

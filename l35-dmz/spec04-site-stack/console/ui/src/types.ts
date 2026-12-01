@@ -67,14 +67,50 @@ export interface BrokerMetrics {
 }
 export interface BrokerClient {
   clientId: string; username: string; listener: string; zone: string; ip: string; connectedAt: Ts
-  mqueueLen: number; mqueueDropped: number; subscriptions: number; attrs: { edge?: string; grp?: string } | null
+  mqueueLen: number; mqueueDropped: number; subscriptions: number; attrs: { edge?: string; grp?: string; svc?: string } | null
 }
 export interface AclDenial { ts: Ts; clientId: string; username: string; topic: string; action: string }
 export interface BrokerConfig {
-  site: string; bridgeQueueLen: number; edgeMessagesRate: string; edgeMaxConnRate: string; extMessagesRate: string
+  site: string; source?: string; bridgeQueueLen: number; edgeMessagesRate: string; edgeMaxConnRate: string; extMessagesRate: string
   acl: string; lastAppliedAt: Ts; lastAppliedBy: string | null
 }
 export interface ApplyResult { status: string; checks: Check[] }
+// v1.1 (스펙 04 §4.4, §8.2.1)
+export interface DriftItem {
+  id: string; kind: 'VALUE' | 'EXTRA' | 'MISSING'; area: string; path: string
+  expected: string | null; actual: string | null; action: 'REVERT' | 'DELETE' | 'REAPPLY'; note: string | null
+}
+export interface DriftView {
+  source: string; checkedAt: Ts; intervalMs: number; lastScheduledAt: Ts; lastError: string | null
+  count: number; items: DriftItem[]; notes: string[]
+}
+export interface RevertResult {
+  reverted: { id: string; path: string; action: string; before: string | null; after: string | null; ok: boolean; message: string | null }[]
+  diff: DriftView
+}
+export interface RetainedMessage {
+  topic: string; size: number; storedAt: Ts; qos: number; fromClientId: string | null; contentType: string; content: unknown
+}
+export interface RetainedView { filters: string[]; messages: RetainedMessage[] }
+export interface License {
+  version: string | null; edition: string | null; editionLabel: string; licensed: boolean; source: string | null; customer: string | null
+  expiryAt: Ts; daysLeft: number | null; maxConnections: number | null; connections: number; usagePct: number | null
+  expiryAlarm: boolean; connectionAlarm: boolean
+}
+export interface PurgeResult {
+  clientId: string; connected: boolean; queued: number; inflight: number; discard: number; executed: boolean
+  confirmToken?: string; message?: string
+  rebirth?: { requested: string[]; skipped: string[]; bridgeReconnected?: boolean; error?: string }
+}
+// v1.1 메시지 흐름 추적 (스펙 04 §8.2.2): 머리 정보만
+export interface TraceEntry {
+  ts: Ts; msgType: string; deviceId: string | null; seq: number | null; size: number; isHistorical: boolean | null
+  kafka: string; kafkaLatencyMs: number | null
+}
+export interface TraceView {
+  edgeNodeId: string; active: boolean; startedAt: Ts; expiresAt: Ts; ringSize: number; maxEdges: number
+  tracing: string[]; count: number; entries: TraceEntry[]
+}
 
 export interface BridgeStatus {
   reachable: boolean; message?: string

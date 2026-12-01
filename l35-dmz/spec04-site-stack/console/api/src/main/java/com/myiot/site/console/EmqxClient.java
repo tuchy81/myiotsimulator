@@ -12,7 +12,11 @@ import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.util.DefaultUriBuilderFactory;
 
-/** EMQX REST API v5 클라이언트 (API Key 기본 인증). 관리 API는 내부 전용이다 (스펙 04 §2). */
+/**
+ * EMQX REST API v5 클라이언트 (API Key 기본 인증). 관리 API는 내부 전용이다 (스펙 04 §2).
+ * 콘솔은 메시지를 발행하지 않는다 (스펙 04 §4.5, §8.2). EMQX의 API Key 역할로는 설정 변경은 되고 발행만 안 되게 나눌 수 없어서,
+ * 이 클라이언트가 발행 API(/publish)로 가는 요청을 스스로 막는다.
+ */
 @Component
 public class EmqxClient {
     private final RestClient http;
@@ -26,8 +30,26 @@ public class EmqxClient {
                 .defaultHeaders(h -> h.setBasicAuth(props.emqx().apiKey(), props.emqx().apiSecret())).build();
     }
 
+    /** 발행 API는 콘솔에서 쓰지 않는다. */
+    static String guard(String path) {
+        String p = path.startsWith("/") ? path : "/" + path;
+        if (p.equals("/publish") || p.startsWith("/publish/") || p.startsWith("/publish?"))
+            throw new IllegalArgumentException("사이트 콘솔은 메시지를 발행하지 않습니다 (스펙 04 §4.5): " + path);
+        return path;
+    }
+
+    /** HOCON 글자로 설정을 읽는다 (GET /configs?key=…). */
+    public String getText(String path, Object... vars) {
+        return http.get().uri(guard(path), vars).accept(MediaType.TEXT_PLAIN).retrieve().body(String.class);
+    }
+
+    /** HOCON 글자로 설정을 합쳐 넣는다 (PUT /configs?mode=merge). */
+    public void putText(String path, String body, Object... vars) {
+        http.put().uri(guard(path), vars).contentType(MediaType.TEXT_PLAIN).body(body).retrieve().toBodilessEntity();
+    }
+
     public JsonNode get(String path, Object... vars) {
-        return http.get().uri(path, vars).retrieve().body(JsonNode.class);
+        return http.get().uri(guard(path), vars).retrieve().body(JsonNode.class);
     }
 
     public JsonNode getOrNull(String path, Object... vars) {
@@ -39,15 +61,15 @@ public class EmqxClient {
     }
 
     public void delete(String path, Object... vars) {
-        http.delete().uri(path, vars).retrieve().toBodilessEntity();
+        http.delete().uri(guard(path), vars).retrieve().toBodilessEntity();
     }
 
     public JsonNode post(String path, Object body, Object... vars) {
-        return http.post().uri(path, vars).contentType(MediaType.APPLICATION_JSON).body(body).retrieve().body(JsonNode.class);
+        return http.post().uri(guard(path), vars).contentType(MediaType.APPLICATION_JSON).body(body).retrieve().body(JsonNode.class);
     }
 
     public JsonNode put(String path, Object body, Object... vars) {
-        return http.put().uri(path, vars).contentType(MediaType.APPLICATION_JSON).body(body).retrieve().body(JsonNode.class);
+        return http.put().uri(guard(path), vars).contentType(MediaType.APPLICATION_JSON).body(body).retrieve().body(JsonNode.class);
     }
 
     /** aggregate=true 응답이 객체 또는 원소 1개 배열이므로 객체로 맞춘다. */

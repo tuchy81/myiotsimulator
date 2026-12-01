@@ -34,6 +34,8 @@ services:
     image: iiot/kafka-console-api:dev
     restart: unless-stopped
     networks: [it]
+    # 카탈로그 디렉터리(원본)에 쓰려면 그 파일의 주인과 같은 사용자로 돌아야 한다 (iiot-kafka 가 .env 에 넣는다. 스펙 05 §5.1)
+    user: "${CONSOLE_UID:-1001}:${CONSOLE_GID:-1001}"
     depends_on:
       kafka-console-db: { condition: service_healthy }
     environment:
@@ -46,17 +48,35 @@ services:
       IIOT_CATALOG_OVERLAYS: ${CATALOG_OVERLAYS-acls.dev.yaml}
       IIOT_SCHEMA_DIR: /etc/iiot-kafka/schemas
       IIOT_SCHEMA_REGISTRY_URL: ${SCHEMA_REGISTRY_URL:-}
-      # 콘솔은 관리 동작에 super user 인증서(iiot-kafka-admin), 레코드 읽기에 kafka-console 인증서를 쓴다
-      IIOT_ADMIN_CERT: /pki/kafka-clients/iiot-kafka-admin/client.crt
-      IIOT_ADMIN_KEY: /pki/kafka-clients/iiot-kafka-admin/client.key
+      # 콘솔의 계정 (스펙 05 §5, §5.2): 평소 = kafka-console (읽기 전용), 운영 조작(§6.6) = kafka-console-maint,
+      # 관리자(iiot-kafka-admin, 슈퍼유저) = 카탈로그 적용처럼 관리자 권한이 필요한 동작을 하는 동안만 열고 감사 기록에 남긴다
       IIOT_VIEWER_CERT: /pki/kafka-clients/kafka-console/client.crt
       IIOT_VIEWER_KEY: /pki/kafka-clients/kafka-console/client.key
+      IIOT_MAINT_CERT: /pki/kafka-clients/kafka-console-maint/client.crt
+      IIOT_MAINT_KEY: /pki/kafka-clients/kafka-console-maint/client.key
+      IIOT_ADMIN_CERT: /pki/kafka-clients/iiot-kafka-admin/client.crt
+      IIOT_ADMIN_KEY: /pki/kafka-clients/iiot-kafka-admin/client.key
+      # v1.1 주기·기준 (비우면 스펙 값: 어긋남 검사 5분, 인증서 만료 30일 전, 폐기 엣지 7일 …). 시험에서 줄인다
+      IIOT_DRIFT_INTERVAL_S: ${DRIFT_INTERVAL_S:-300}
+      IIOT_USAGE_SAMPLE_S: ${USAGE_SAMPLE_S:-3600}
+      IIOT_USAGE_MIN_SAMPLES: ${USAGE_MIN_SAMPLES:-24}
+      IIOT_USAGE_MIN_BYTES: ${USAGE_MIN_BYTES:-1048576}
+      IIOT_CERT_WARN_DAYS: ${CERT_WARN_DAYS:-30}
+      IIOT_RETIRE_IDLE_S: ${RETIRE_IDLE_S:-604800}
+      IIOT_DECOMMISSION_QUIET_S: ${DECOMMISSION_QUIET_S:-300}
+      # 브리지 인증서 만료일: 개발 PKI 의 bridge 인증서(CN=bridge-HHI-D01-P03)를 읽는다. 운영에서는 화면에서 등록한다
+      IIOT_BRIDGE_CERT_PATHS: ${BRIDGE_CERT_PATHS-/pki/bridge/client.crt}
+      # 브로커가 남기는 관리자 계정 사용 로그 (start-kafka.sh). 관리자 계정 사용 경보의 원천
+      IIOT_ADMIN_AUDIT_DIR: /var/log/iiot-kafka-audit
+      IIOT_KAFKA_IMAGE: ${KAFKA_IMAGE:-apache/kafka:3.9.0}
       IIOT_CA_CERT: /pki/ca.crt
       JAVA_OPTS: "-XX:MaxRAMPercentage=65 -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xss512k"
     volumes:
       - ${PKI_DIR:-../../../../shared/dev-pki/out}:/pki:ro
+      # 원본 (스펙 05 §5.1). kafka-area.yaml 은 콘솔이 고치지 않으므로 읽기 전용 (클러스터 기준은 되돌리기만 한다).
+      # 카탈로그 디렉터리는 쓰기 가능: 콘솔이 sites.yaml 과 topics.yaml 의 파티션 수를 "원본 먼저" 고친다
       - ${AREA_FILE:-../kafka-area.yaml}:/etc/iiot-kafka/kafka-area.yaml:ro
-      - ../../catalog:/etc/iiot-kafka/catalog:ro
+      - ${CATALOG_DIR:-../../catalog}:/etc/iiot-kafka/catalog
       - ${SCHEMA_DIR:-../../../../shared/spec00-contract/schemas}:/etc/iiot-kafka/schemas:ro
     mem_limit: 384m
     healthcheck:
@@ -99,7 +119,7 @@ services:
     volumes:
       - ${PKI_DIR:-../../../../shared/dev-pki/out}:/pki:ro
       - ${AREA_FILE:-../kafka-area.yaml}:/etc/iiot-kafka/kafka-area.yaml:ro
-      - ../../catalog:/etc/iiot-kafka/catalog:ro
+      - ${CATALOG_DIR:-../../catalog}:/etc/iiot-kafka/catalog:ro
     mem_limit: 256m
 
   # 스키마 레지스트리 (선택). 사업부 복제 자리. 메모리 저장이라 내리면 비워진다.

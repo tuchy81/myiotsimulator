@@ -92,6 +92,29 @@ public class EdgeController {
         return bridge.post("/admin/edges/{e}/rebirth", edge);
     }
 
+    // ---- 메시지 흐름 추적 (스펙 04 §8.2.2). 브리지 관리 API를 그대로 전한다: 6번째 엣지는 브리지가 409로 거부한다 ----
+    @PostMapping("/edges/{edge}/trace")
+    public ResponseEntity<JsonNode> traceStart(@PathVariable String edge) {
+        AuditService.detail(edge, "message trace start");
+        ResponseEntity<JsonNode> r = bridge.exchange(org.springframework.http.HttpMethod.POST, "/admin/edges/{e}/trace", edge);
+        if (r.getStatusCode().isError()) AuditService.detail(edge, "message trace start refused: " + (r.getBody() == null ? "" : r.getBody().path("message").asText()));
+        return ResponseEntity.status(r.getStatusCode()).body(r.getBody());
+    }
+
+    @DeleteMapping("/edges/{edge}/trace")
+    public ResponseEntity<JsonNode> traceStop(@PathVariable String edge) {
+        AuditService.detail(edge, "message trace stop");
+        ResponseEntity<JsonNode> r = bridge.exchange(org.springframework.http.HttpMethod.DELETE, "/admin/edges/{e}/trace", edge);
+        return ResponseEntity.status(r.getStatusCode()).body(r.getBody());
+    }
+
+    /** 최근 200건의 머리 정보. 메트릭 이름·값과 명령 봉투 내용은 브리지가 애초에 모으지 않는다. */
+    @GetMapping("/edges/{edge}/trace")
+    public ResponseEntity<JsonNode> trace(@PathVariable String edge) {
+        ResponseEntity<JsonNode> r = bridge.exchange(org.springframework.http.HttpMethod.GET, "/admin/edges/{e}/trace", edge);
+        return ResponseEntity.status(r.getStatusCode()).body(r.getBody());
+    }
+
     /** 접속 끊기: 브로커에서 해당 엣지의 세션을 내보낸다 (client id = edge-{E}, 스펙 00 §5.1). */
     @PostMapping("/edges/{edge}/disconnect")
     public Map<String, Object> disconnect(@PathVariable String edge) {

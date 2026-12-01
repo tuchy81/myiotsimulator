@@ -10,7 +10,8 @@ import org.springframework.stereotype.Service;
 
 /**
  * 경보 (스펙 04 §4.3 감시 항목, D10). 같은 종류·같은 대상의 열린 경보가 있으면 횟수만 올린다.
- * 조건: 브리지 세션 큐 50% 초과, 큐 드롭 1건 이상, 인증 실패 분당 10회 초과, ACL 거부(엣지별), STATE offline, 브리지 불통, 인증서 만료 30일 이내.
+ * 조건: 브리지 세션 큐 50% 초과, 큐 드롭 1건 이상, 인증 실패 분당 10회 초과, ACL 거부(엣지별), STATE offline, 브리지 불통, 인증서 만료 30일 이내,
+ * 라이선스 만료 30일 전부터(LICENSE_EXPIRY), 접속 수가 라이선스 한도의 80% 초과(CONN_LIMIT). 설정 어긋남(CONFIG_DRIFT)은 DriftService가 올린다.
  */
 @Service
 public class AlertService {
@@ -20,18 +21,18 @@ public class AlertService {
     private final ConsoleProperties props;
     private final EmqxClient emqx;
     private final BridgeClient bridge;
-    private final SiteConfig site;
+    private final BrokerOpsService ops;
     private long lastQueueDropped = -1;
     private long lastAuthFail = -1;
     private long lastAuthFailAt;
     private long lastRateLimited = -1;
 
-    public AlertService(Db db, ConsoleProperties props, EmqxClient emqx, BridgeClient bridge, SiteConfig site) {
+    public AlertService(Db db, ConsoleProperties props, EmqxClient emqx, BridgeClient bridge, BrokerOpsService ops) {
         this.db = db;
         this.props = props;
         this.emqx = emqx;
         this.bridge = bridge;
-        this.site = site;
+        this.ops = ops;
     }
 
     public synchronized void raise(String severity, String kind, String source, String message) {
@@ -68,6 +69,11 @@ public class AlertService {
             log.debug("broker alert checks skipped: {}", e.toString());
         }
         try {
+            licenseChecks(ops.license());
+        } catch (RuntimeException e) {
+            log.debug("license alert checks skipped: {}", e.toString());
+        }
+        try {
             JsonNode st = bridge.statusOrNull();
             if (st == null) raise("CRIT", "BRIDGE_DOWN", props.bridgeId(), "브리지 관리 API에 닿지 않습니다");
             else if ("RUNNING".equals(st.path("phase").asText()) && !st.path("state").path("online").asBoolean())
@@ -82,13 +88,26 @@ public class AlertService {
         }
     }
 
+    /** 라이선스 만료 30일 전부터, 접속 수 80% 초과 (스펙 04 §4.3). 판단 규칙은 License에 있다. */
+    void licenseChecks(License l) {
+        if (l.expiryAlarm()) {
+            boolean expired = l.daysLeft() != null && l.daysLeft() < 0;
+            raise(expired ? "CRIT" : "WARN", "LICENSE_EXPIRY", "broker",
+                    expired ? "브로커 라이선스가 만료되었습니다" : "브로커 라이선스 만료 " + l.daysLeft() + "일 전 (" + java.time.Instant.ofEpochMilli(l.expiryAt()).toString().substring(0, 10) + ")");
+        }
+        if (l.connectionAlarm()) {
+            raise("WARN", "CONN_LIMIT", "broker", "접속 수 " + l.connections() + " / 라이선스 한도 " + l.maxConnections() + " (" + l.usagePct() + "%, 80% 초과)");
+        }
+    }
+
     private void brokerChecks() {
-        long limit = Long.parseLong(site.value("broker.bridgeQueueLen", "200000"));
         JsonNode c = emqx.getOrNull("/clients/{id}", props.bridgeId());
         if (c != null) {
+            // 한도는 그 세션이 실제로 받은 값이다
+            long limit = c.path("mqueue_max").asLong(0);
             long len = c.path("mqueue_len").asLong(0);
             long dropped = c.path("mqueue_dropped").asLong(0);
-            if (len > limit / 2) raise("WARN", "BRIDGE_QUEUE", props.bridgeId(), "브리지 세션 큐 " + len + " / " + limit + " (50% 초과)");
+            if (limit > 0 && len > limit / 2) raise("WARN", "BRIDGE_QUEUE", props.bridgeId(), "브리지 세션 큐 " + len + " / " + limit + " (50% 초과)");
             if (lastQueueDropped >= 0 && dropped > lastQueueDropped) raise("CRIT", "QUEUE_DROP", props.bridgeId(), "브리지 세션 큐 드롭 " + (dropped - lastQueueDropped) + "건");
             lastQueueDropped = dropped;
         }

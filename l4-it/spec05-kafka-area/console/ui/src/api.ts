@@ -2,10 +2,12 @@
 export class ApiError extends Error {
   status: number
   code: string
-  constructor(status: number, code: string, message: string) {
+  data: any
+  constructor(status: number, code: string, message: string, data: any = null) {
     super(message)
     this.status = status
     this.code = code
+    this.data = data
   }
 }
 
@@ -31,7 +33,7 @@ async function request<T = any>(method: string, path: string, body?: unknown): P
   if (!res.ok) {
     if (res.status === 401 && !path.startsWith('/auth/')) onUnauthorized()
     const msg = (data && data.message) || (res.status === 401 ? '로그인이 필요합니다' : res.status === 403 ? '권한이 없습니다' : `요청 실패 (HTTP ${res.status})`)
-    throw new ApiError(res.status, (data && data.code) || String(res.status), msg)
+    throw new ApiError(res.status, (data && data.code) || String(res.status), msg, data)
   }
   return data as T
 }
@@ -39,6 +41,7 @@ async function request<T = any>(method: string, path: string, body?: unknown): P
 export const api = {
   get: <T = any>(path: string) => request<T>('GET', path),
   post: <T = any>(path: string, body?: unknown) => request<T>('POST', path, body ?? {}),
+  del: <T = any>(path: string, body?: unknown) => request<T>('DELETE', path, body ?? {}),
 }
 
 export function query(params: Record<string, unknown>): string {

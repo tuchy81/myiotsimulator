@@ -94,7 +94,7 @@ public final class RecordDecoder {
         }
     }
 
-    static Long parseLong(String s) {
+    public static Long parseLong(String s) {
         try {
             return s == null ? null : Long.parseLong(s.trim());
         } catch (NumberFormatException e) {

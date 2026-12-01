@@ -8,6 +8,7 @@ import com.myiot.kafkaarea.catalog.CatalogDiff;
 import com.myiot.kafkaarea.catalog.ClusterInspector;
 import com.myiot.kafkaarea.catalog.ConnectionPackages;
 import com.myiot.kafkaarea.catalog.SiteCode;
+import com.myiot.kafkaarea.catalog.SiteList;
 import com.myiot.kafkaarea.catalog.TopicSpec;
 import com.myiot.kafkaconsole.common.ApiException;
 import com.myiot.kafkaconsole.common.AuditLog;
@@ -46,8 +47,16 @@ public class SiteService {
     private final KafkaClients clients;
     private final ConsoleProperties props;
     private final AuditLog audit;
+    private final org.springframework.jdbc.core.JdbcTemplate jdbc;
+    private final com.myiot.kafkaconsole.monitor.CertService certs;
+    private final com.myiot.kafkaconsole.monitor.ClusterService cluster;
 
-    public SiteService(SiteRepository repo, CatalogHolder catalog, KafkaClients clients, ConsoleProperties props, AuditLog audit) {
+    public SiteService(SiteRepository repo, CatalogHolder catalog, KafkaClients clients, ConsoleProperties props, AuditLog audit,
+                       org.springframework.jdbc.core.JdbcTemplate jdbc, com.myiot.kafkaconsole.monitor.CertService certs,
+                       com.myiot.kafkaconsole.monitor.ClusterService cluster) {
+        this.cluster = cluster;
+        this.jdbc = jdbc;
+        this.certs = certs;
         this.repo = repo;
         this.catalog = catalog;
         this.clients = clients;
@@ -55,9 +64,47 @@ public class SiteService {
         this.audit = audit;
     }
 
+    // ---------- 원본(sites.yaml)과 DB 맞추기 ----------
+
+    /**
+     * 사이트 목록의 원본은 catalog/sites.yaml 이다 (스펙 05 §5.1). DB 의 site 표는 수신 상태를 담는 사본이다.
+     * sites.yaml 이 없으면(v1.0 설치) DB 의 목록으로 처음 한 번 만든다. 있으면 DB 를 파일에 맞춘다.
+     */
+    @jakarta.annotation.PostConstruct
+    public synchronized void syncFromSource() {
+        try {
+            if (!catalog.sitesFilePresent() && catalog.siteList().sites().isEmpty()) {
+                SiteList l = catalog.siteList();
+                for (Map<String, Object> row : repo.all()) {
+                    l = l.with((String) row.get("site_code"), "STOPPED".equals(row.get("status")) ? SiteList.STOPPED : SiteList.ACTIVE);
+                }
+                if (!l.sites().isEmpty()) catalog.saveSites(l);
+                return;
+            }
+            for (SiteList.Site st : catalog.siteList().sites()) {
+                String want = SiteList.STOPPED.equals(st.status()) ? "STOPPED" : "ACTIVE";
+                Map<String, Object> row = repo.find(st.code());
+                if (row == null) {
+                    repo.insert(st.code(), want, "catalog");
+                    log.info("sites.yaml 의 사이트 {} 를 등록했습니다 ({})", st.code(), want);
+                } else if (!want.equals(row.get("status"))) {
+                    repo.setStatus(st.code(), want);
+                }
+            }
+            for (String code : repo.allCodes()) {
+                if (catalog.siteList().find(code) == null) {
+                    log.warn("sites.yaml 에 없는 사이트 {} 를 목록에서 뺍니다 (토픽이 남아 있으면 카탈로그 밖 토픽으로 표시됩니다)", code);
+                    repo.delete(code);
+                }
+            }
+        } catch (Exception e) {
+            log.warn("sites.yaml 과 DB 를 맞추지 못했습니다: {}", e.toString());
+        }
+    }
+
     // ---------- 온보딩 ----------
 
-    /** 사이트 추가: 형식 검사 → 토픽 7개 → bridge-{site} 계정·ACL (컨슈머 그룹 포함). 이미 있으면 빠진 것만 채운다. */
+    /** 사이트 추가: 형식 검사 → 원본(sites.yaml) → 토픽 7개 → bridge-{site} 계정·ACL (컨슈머 그룹 포함). 이미 있으면 빠진 것만 채운다. */
     public Map<String, Object> onboard(String site) throws Exception {
         String problem = SiteCode.problem(site, catalog.area().division());
         if (problem != null) throw ApiException.badRequest("SITE_CODE_INVALID", problem);
@@ -65,24 +112,34 @@ public class SiteService {
         if (row != null && "STOPPED".equals(row.get("status"))) {
             throw ApiException.conflict("SITE_STOPPED", "중지된 사이트입니다. 다시 쓰려면 '재개'를 누르세요: " + site);
         }
-        ClusterInspector insp = clients.inspector();
+        // 원본을 먼저 고친다 (스펙 05 §5.1 MUST)
+        SiteList before = catalog.siteList();
+        if (before.find(site) == null) {
+            catalog.saveSites(before.with(site, SiteList.ACTIVE));
+            audit.ok("CATALOG_SOURCE_EDIT", "sites.yaml", "사이트 온보딩 " + site, Map.of("before", before.codes(), "after", catalog.siteList().codes()));
+        }
         List<Map<String, Object>> steps = new ArrayList<>();
         try {
-            Set<String> existing = insp.actualTopics().stream().map(ActualTopic::name).collect(Collectors.toSet());
-            for (TopicSpec s : catalog.topics().siteTopics(site, catalog.area().rf())) {
-                if (existing.contains(s.name())) {
-                    steps.add(step("TOPIC", s.name(), "EXISTS"));
-                } else {
-                    insp.createTopic(s);
-                    steps.add(step("TOPIC", s.name(), "CREATED"));
+            // 토픽·ACL 생성은 관리자 권한이 필요하다. 그 동안만 관리자 인증서를 연다 (§5.2)
+            clients.withSuperuser("SITE_ONBOARD", site, "사이트 온보딩", su -> {
+                ClusterInspector insp = new ClusterInspector(su);
+                Set<String> existing = insp.actualTopics().stream().map(ActualTopic::name).collect(Collectors.toSet());
+                for (TopicSpec s : catalog.topics().siteTopics(site, catalog.area().rf())) {
+                    if (existing.contains(s.name())) {
+                        steps.add(step("TOPIC", s.name(), "EXISTS"));
+                    } else {
+                        insp.createTopic(s);
+                        steps.add(step("TOPIC", s.name(), "CREATED"));
+                    }
                 }
-            }
-            Set<AclRule> rules = catalog.acls().renderSite(site);
-            Set<AclRule> actual = insp.actualAcls();
-            List<AclRule> missing = rules.stream().filter(r -> !actual.contains(r)).toList();
-            insp.createAcls(missing);
-            steps.add(step("ACL", SiteCode.bridgePrincipal(site), missing.isEmpty() ? "EXISTS" : "CREATED " + missing.size()));
-            awaitVisible(insp, site, rules);
+                Set<AclRule> rules = catalog.acls().renderSite(site);
+                Set<AclRule> actual = insp.actualAcls();
+                List<AclRule> missing = rules.stream().filter(r -> !actual.contains(r)).toList();
+                insp.createAcls(missing);
+                steps.add(step("ACL", SiteCode.bridgePrincipal(site), missing.isEmpty() ? "EXISTS" : "CREATED " + missing.size()));
+                awaitVisible(insp, site, rules);
+                return null;
+            });
         } catch (Exception e) {
             audit.failed("SITE_ONBOARD", site, Map.of("steps", steps, "error", ClusterInspector.rootMessage(e)));
             throw e;
@@ -90,7 +147,7 @@ public class SiteService {
         if (row == null) repo.insert(site, AuditLog.currentUser());
         audit.ok("SITE_ONBOARD", site, steps);
         audit.history("SITE", "사이트 추가 " + site, steps);
-        Map<String, Object> out = detail(site);
+        Map<String, Object> out = detailOrBasic(site);
         out.put("steps", steps);
         return out;
     }
@@ -113,31 +170,210 @@ public class SiteService {
         return m;
     }
 
-    /** 사이트 중지: 계정의 권한을 거둔다. 토픽은 보존 기간이 지날 때까지 남긴다 (§6.3). */
+    /** 사이트 중지: 원본에 중지로 적고, 계정의 권한을 거둔다. 토픽은 보존 기간이 지날 때까지 남긴다 (§6.3). */
     public Map<String, Object> stop(String site) throws Exception {
         require(site);
-        ClusterInspector insp = clients.inspector();
+        catalog.saveSites(catalog.siteList().with(site, SiteList.STOPPED));
         String principal = SiteCode.bridgePrincipal(site);
-        List<AclRule> mine = insp.actualAcls().stream().filter(r -> r.principal().equals(principal)).toList();
-        insp.deleteAcls(mine);
+        List<AclRule> mine = clients.withSuperuser("SITE_STOP", site, "사이트 중지: bridge 계정의 ACL 회수", su -> {
+            ClusterInspector insp = new ClusterInspector(su);
+            List<AclRule> l = insp.actualAcls().stream().filter(r -> r.principal().equals(principal)).toList();
+            insp.deleteAcls(l);
+            for (int i = 0; i < 40 && insp.actualAcls().stream().anyMatch(r -> r.principal().equals(principal)); i++) Thread.sleep(250);
+            return l;
+        });
         repo.setStatus(site, "STOPPED");
-        audit.ok("SITE_STOP", site, Map.of("revokedAcls", mine.size()));
+        audit.ok("SITE_STOP", site, Map.of("revokedAcls", mine.size(), "before", "active", "after", "stopped"));
         audit.history("SITE", "사이트 중지 " + site + " (ACL " + mine.size() + "건 회수)", mine);
         return detail(site);
     }
 
-    /** 중지한 사이트 재개: ACL 을 다시 준다. */
+    /** 중지한 사이트 재개: 원본에 다시 사용으로 적고 ACL 을 다시 준다. */
     public Map<String, Object> resume(String site) throws Exception {
         require(site);
-        ClusterInspector insp = clients.inspector();
+        catalog.saveSites(catalog.siteList().with(site, SiteList.ACTIVE));
         Set<AclRule> rules = catalog.acls().renderSite(site);
-        Set<AclRule> actual = insp.actualAcls();
-        List<AclRule> missing = rules.stream().filter(r -> !actual.contains(r)).toList();
-        insp.createAcls(missing);
+        List<AclRule> missing = clients.withSuperuser("SITE_RESUME", site, "사이트 재개: bridge 계정의 ACL 부여", su -> {
+            ClusterInspector insp = new ClusterInspector(su);
+            Set<AclRule> actual = insp.actualAcls();
+            List<AclRule> l = rules.stream().filter(r -> !actual.contains(r)).toList();
+            insp.createAcls(l);
+            for (int i = 0; i < 40 && !insp.actualAcls().containsAll(rules); i++) Thread.sleep(250);
+            return l;
+        });
         repo.setStatus(site, "ACTIVE");
-        audit.ok("SITE_RESUME", site, Map.of("grantedAcls", missing.size()));
+        audit.ok("SITE_RESUME", site, Map.of("grantedAcls", missing.size(), "before", "stopped", "after", "active"));
         audit.history("SITE", "사이트 재개 " + site, missing);
         return detail(site);
+    }
+
+    // ---------- 사이트 폐기 (스펙 05 §6.3, admin) ----------
+
+    /** 사이트별 토픽 가운데 가장 긴 보존 기간 (카탈로그 기준 30일). compact 토픽은 보존 기간이 없어 빼고 본다. */
+    public long longestRetentionMs() {
+        long max = 0;
+        for (var d : catalog.topics().perSite()) {
+            if (d.retention() != null) max = Math.max(max, com.myiot.kafkaarea.catalog.Retention.toMillis(d.retention()));
+        }
+        return max;
+    }
+
+    /**
+     * 사이트 폐기. 조건: 중지 상태, iiot.raw.{site} 유입 0. 가장 긴 보존 기간이 지나기 전이면 사유와 승인자가 있어야 한다.
+     * 확인 토큰 없이 부르면 영향 범위(지워질 토픽과 레코드 수)를 409 로 돌려준다.
+     * 실행 순서: 원본(sites.yaml)에서 빼기 → 토픽 7개 삭제 → bridge-{site} ACL 삭제 → PKI 폐기 요청을 후속 조치로 기록.
+     */
+    public Map<String, Object> decommission(String site, String reason, String approver, String confirmToken,
+                                            com.myiot.kafkaconsole.ops.ConfirmTokens tokens) throws Exception {
+        Map<String, Object> row = require(site);
+        com.myiot.kafkaconsole.ops.ConfirmTokens.requireReason(reason);
+        boolean stopped = "STOPPED".equals(row.get("status"));
+        String rawTopic = KafkaTopics.raw(site);
+        String principal = SiteCode.bridgePrincipal(site);
+        var admin = clients.admin();
+        ClusterInspector ro = clients.inspector();
+        List<String> siteTopics = catalog.topics().siteTopics(site, catalog.area().rf()).stream().map(TopicSpec::name).toList();
+        Set<String> existing = ro.actualTopics().stream().map(ActualTopic::name).filter(siteTopics::contains).collect(Collectors.toSet());
+        // 1. 유입 0 확인: 끝 오프셋을 간격을 두고 두 번 보고, 마지막 레코드 시각도 본다
+        long delta = 0;
+        Long lastAge = null;
+        Map<String, Long> records = new LinkedHashMap<>();
+        if (!existing.isEmpty()) {
+            Map<String, Long> first = endOffsets(admin, existing);
+            records.putAll(first);
+            if (existing.contains(rawTopic)) {
+                Thread.sleep(2_000);
+                delta = endOffsets(admin, Set.of(rawTopic)).getOrDefault(rawTopic, 0L) - first.getOrDefault(rawTopic, 0L);
+                Long last = maxTimestamp(admin, rawTopic);
+                lastAge = last == null ? null : System.currentTimeMillis() - last;
+            }
+        }
+        String problem = SiteRules.decommissionProblem(stopped, delta, lastAge, props.decommissionQuietSeconds() * 1000);
+        if (problem != null) {
+            audit.denied("SITE_DECOMMISSION", site, reason, Map.of("problem", problem));
+            throw ApiException.conflict(stopped ? "SITE_HAS_INFLOW" : "SITE_NOT_STOPPED", problem);
+        }
+        // 2. 가장 긴 보존 기간(30일)이 지나기 전이면 승인 필요
+        long longest = longestRetentionMs(), now = System.currentTimeMillis();
+        Long stoppedAt = ms(row.get("stopped_at"));
+        boolean early = SiteRules.beforeRetentionEnd(stoppedAt, longest, now);
+        String approval = SiteRules.approvalProblem(early, AuditLog.currentUser(), approver);
+        List<AclRule> acls = ro.actualAcls().stream().filter(r -> r.principal().equals(principal)).toList();
+        Map<String, Object> impact = new LinkedHashMap<>();
+        impact.put("site", site);
+        impact.put("topics", siteTopics);
+        impact.put("topicsPresent", existing.size());
+        impact.put("records", records);
+        impact.put("recordsTotal", records.values().stream().mapToLong(Long::longValue).sum());
+        impact.put("acls", acls.size());
+        impact.put("stoppedAt", stoppedAt);
+        impact.put("longestRetentionDays", longest / 86_400_000L);
+        impact.put("retentionEndsAt", stoppedAt == null ? null : stoppedAt + longest);
+        impact.put("beforeRetentionEnd", early);
+        impact.put("approvalRequired", early);
+        impact.put("approver", approver == null ? null : approver.trim());
+        impact.put("warning", early ? "가장 긴 보존 기간(" + longest / 86_400_000L + "일)이 지나기 전입니다. 남아 있는 레코드가 함께 사라집니다. 사유와 승인자가 필요합니다"
+                : "토픽 " + siteTopics.size() + "개와 bridge 계정의 ACL 이 지워지고 되돌릴 수 없습니다");
+        if (approval != null) {
+            audit.denied("SITE_DECOMMISSION", site, reason, Map.of("problem", approval, "impact", impact));
+            throw ApiException.conflict("APPROVAL_REQUIRED", approval);
+        }
+        String opKey = "SITE_DECOMMISSION|" + site + "|" + (approver == null ? "" : approver.trim());
+        if (confirmToken == null || confirmToken.isBlank()) {
+            throw new com.myiot.kafkaconsole.ops.ConfirmRequiredException("폐기 영향을 확인한 뒤 confirmToken 을 붙여 다시 요청하세요", impact, tokens.issue(opKey));
+        }
+        tokens.consume(confirmToken, opKey);
+        // 3. 원본을 먼저 고친다 → 토픽 7개 삭제 → 계정(ACL) 삭제
+        SiteList before = catalog.siteList();
+        catalog.saveSites(before.without(site));
+        audit.ok("CATALOG_SOURCE_EDIT", "sites.yaml", "사이트 폐기 " + site, Map.of("before", before.codes(), "after", catalog.siteList().codes()));
+        List<String> notes = new ArrayList<>();
+        try {
+            clients.withSuperuser("SITE_DECOMMISSION", site, reason, su -> {
+                ClusterInspector insp = new ClusterInspector(su);
+                insp.deleteTopics(existing);
+                List<AclRule> mine = insp.actualAcls().stream().filter(r -> r.principal().equals(principal)).toList();
+                insp.deleteAcls(mine);
+                try {
+                    su.deleteConsumerGroups(List.of(principal)).all().get(10, TimeUnit.SECONDS);
+                    notes.add("컨슈머 그룹 " + principal + " 삭제");
+                } catch (Exception e) {
+                    // 그룹이 없으면 지울 것도 없다
+                }
+                for (int i = 0; i < 60; i++) {
+                    Set<String> left = insp.actualTopics().stream().map(ActualTopic::name).filter(siteTopics::contains).collect(Collectors.toSet());
+                    if (left.isEmpty() && insp.actualAcls().stream().noneMatch(r -> r.principal().equals(principal))) break;
+                    Thread.sleep(250);
+                }
+                return null;
+            });
+        } catch (Exception e) {
+            audit.failed("SITE_DECOMMISSION", site, reason, Map.of("error", ClusterInspector.rootMessage(e), "impact", impact));
+            throw e;
+        }
+        repo.delete(site);
+        cluster.refresh();      // 토픽 목록·대시보드가 지워진 토픽을 바로 빼도록
+        // 4. 브리지 인증서 폐기는 콘솔이 하지 않는다. 사내 PKI 에 요청해야 하는 일로 남긴다
+        String note = "사내 PKI 에 브리지 인증서 폐기를 요청하세요: CN=" + principal + ", OU=" + site;
+        Long followId = jdbc.queryForObject("insert into followup(kind, target, note, created_by) values ('PKI_REVOKE', ?, ?, ?) returning id",
+                Long.class, principal, note, AuditLog.currentUser());
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("approver", approver == null ? null : approver.trim());
+        detail.put("before", impact);
+        detail.put("after", Map.of("topics", 0, "acls", 0, "inSiteList", false));
+        detail.put("notes", notes);
+        detail.put("followUp", Map.of("id", followId, "kind", "PKI_REVOKE", "note", note));
+        audit.ok("SITE_DECOMMISSION", site, reason, detail);
+        audit.history("SITE", "사이트 폐기 " + site + " (토픽 " + existing.size() + "개, ACL " + acls.size() + "건 삭제)", detail);
+        Map<String, Object> out = new LinkedHashMap<>(detail);
+        out.put("site", site);
+        out.put("deletedTopics", existing.stream().sorted().toList());
+        out.put("deletedAcls", acls.size());
+        out.put("decommissioned", true);
+        return out;
+    }
+
+    private static Map<String, Long> endOffsets(org.apache.kafka.clients.admin.Admin admin, java.util.Collection<String> topics) throws Exception {
+        Map<TopicPartition, OffsetSpec> req = new HashMap<>();
+        ClusterInspector.describeTopics(admin, topics).forEach((t, td) -> td.partitions().forEach(p -> req.put(new TopicPartition(t, p.partition()), OffsetSpec.latest())));
+        Map<String, Long> out = new LinkedHashMap<>();
+        topics.stream().sorted().forEach(t -> out.put(t, 0L));
+        if (!req.isEmpty()) admin.listOffsets(req).all().get(10, TimeUnit.SECONDS).forEach((tp, i) -> out.merge(tp.topic(), i.offset(), Long::sum));
+        return out;
+    }
+
+    /** 토픽에서 가장 최근 레코드의 시각. 레코드가 없으면 null. */
+    private static Long maxTimestamp(org.apache.kafka.clients.admin.Admin admin, String topic) throws Exception {
+        Map<TopicPartition, OffsetSpec> req = new HashMap<>();
+        ClusterInspector.describeTopics(admin, List.of(topic)).forEach((t, td) -> td.partitions().forEach(p -> req.put(new TopicPartition(t, p.partition()), OffsetSpec.maxTimestamp())));
+        Long last = null;
+        if (req.isEmpty()) return null;
+        for (ListOffsetsResultInfo i : admin.listOffsets(req).all().get(10, TimeUnit.SECONDS).values()) {
+            if (i.timestamp() > 0 && (last == null || i.timestamp() > last)) last = i.timestamp();
+        }
+        return last;
+    }
+
+    public List<Map<String, Object>> followUps() {
+        return jdbc.queryForList("select * from followup order by (done_at is null) desc, id desc limit 200");
+    }
+
+    public Map<String, Object> followUpDone(long id) {
+        int n = jdbc.update("update followup set done_at = now(), done_by = ? where id = ? and done_at is null", AuditLog.currentUser(), id);
+        if (n == 0) throw ApiException.notFound("후속 조치 " + id);
+        Map<String, Object> row = jdbc.queryForMap("select * from followup where id = ?", id);
+        audit.ok("FOLLOWUP_DONE", String.valueOf(row.get("target")), Map.of("id", id, "kind", row.get("kind")));
+        return row;
+    }
+
+    /** 화면에 보여줄 사이트 상세. 평소 계정에 아직 권한이 없으면(카탈로그 적용 전) 클러스터 상태 없이 돌려준다. */
+    private Map<String, Object> detailOrBasic(String site) throws Exception {
+        try {
+            return detail(site);
+        } catch (Exception e) {
+            if (!KafkaClients.isUnauthorized(e)) throw e;
+            return view(require(site), null, null, false);
+        }
     }
 
     /** 접속 패키지 (스펙 00 §6.5). caCert 는 Kafka 서버 인증서를 발급한 CA. */
@@ -194,6 +430,7 @@ public class SiteService {
         m.put("rawRecords", row.get("raw_records"));
         String status = stopped ? "STOPPED" : first == null ? "WAITING"
                 : last != null && System.currentTimeMillis() - last > SILENT_AFTER_MS ? "SILENT" : "RECEIVING";
+        m.put("bridgeCert", certs.bridgeCert(site, row));     // 브리지 인증서 만료일 (K4, v1.1)
         m.put("status", status);
         m.put("statusLabel", switch (status) {
             case "STOPPED" -> "중지";

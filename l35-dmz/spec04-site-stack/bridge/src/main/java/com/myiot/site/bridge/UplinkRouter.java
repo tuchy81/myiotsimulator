@@ -22,6 +22,7 @@ import org.springframework.stereotype.Component;
 /**
  * 상향 중계 (스펙 04 §5, 스펙 00 §6.1). 메트릭 값은 해석하지 않는다. seq·메시지 타입과 노드 수준 메시지(lifecycle, health)만 읽는다.
  * 디코드에 실패해도 raw·birth는 원본 그대로 중계한다.
+ * 추적 중인 엣지(스펙 04 §8.2.2)는 메시지마다 머리 정보만 MessageTrace에 남긴다(값과 봉투 내용은 넘기지 않는다).
  */
 @Component
 public class UplinkRouter {
@@ -49,15 +50,17 @@ public class UplinkRouter {
     private final EdgeSessions sessions;
     private final MeterRegistry meters;
     private final Routing routing;
+    private final MessageTrace trace;
     private final Map<String, RateCounter> routeCounters = new LinkedHashMap<>();
     private final Map<String, RateCounter> routeFailures = new LinkedHashMap<>();
     private final RateCounter received = new RateCounter();
 
-    public UplinkRouter(BridgeProperties props, KafkaUplink kafka, EdgeSessions sessions, MeterRegistry meters) {
+    public UplinkRouter(BridgeProperties props, KafkaUplink kafka, EdgeSessions sessions, MeterRegistry meters, MessageTrace trace) {
         this.props = props;
         this.kafka = kafka;
         this.sessions = sessions;
         this.meters = meters;
+        this.trace = trace;
         this.routing = new Routing(props.site(), props.hostId());
         ROUTES.forEach(r -> {
             routeCounters.put(r.key(), new RateCounter());
@@ -82,7 +85,9 @@ public class UplinkRouter {
                     && (it.get().type() == MsgType.CMD_ACK || it.get().type() == MsgType.SHADOW_REPORTED)) {
                 meters.counter("iiot.bridge.mqtt.received", "msgType", it.get().type().name()).increment();
                 String key = it.get().type().name();
-                enqueue(p, key, null, routing.iiot(it.get(), payload, recv), recv);
+                // 추적: 타입과 크기만. 명령 봉투(ack·shadow)의 내용은 남기지 않는다
+                MessageTrace.Entry te = trace.record(it.get().edgeNodeId(), key, null, null, payload.length, null);
+                enqueue(p, key, null, routing.iiot(it.get(), payload, recv), recv, te);
                 return;
             }
             count("IGNORED");
@@ -97,6 +102,10 @@ public class UplinkRouter {
     private void handleSparkplug(Mqtt5Publish p, Topics.SparkplugTopic t, byte[] payload, long recv) {
         meters.counter("iiot.bridge.mqtt.received", "msgType", t.type().name()).increment();
         if (t.type() == MsgType.STATE || t.type() == MsgType.NCMD || t.type() == MsgType.DCMD || !props.group().equals(t.group())) {
+            if (t.type() != MsgType.STATE && props.group().equals(t.group()) && trace.isActive(t.edgeNodeId())) {
+                MessageTrace.Entry te = trace.record(t.edgeNodeId(), t.type().name(), t.deviceId(), null, payload.length, null);
+                if (te != null) te.kafka(MessageTrace.IGNORED, null);
+            }
             count("IGNORED");
             p.acknowledge();
             return;
@@ -126,12 +135,22 @@ public class UplinkRouter {
                 s.setHealth(h.ts(), merged);
             }
         }
-        enqueue(p, t.type().name(), s, routing.sparkplug(t, payload, decoded, recv, s.nodeAliases), recv);
+        MessageTrace.Entry te = trace.isActive(t.edgeNodeId())
+                ? trace.record(t.edgeNodeId(), t.type().name(), t.deviceId(), seq, payload.length, historical(decoded)) : null;
+        enqueue(p, t.type().name(), s, routing.sparkplug(t, payload, decoded, recv, s.nodeAliases), recv, te);
     }
 
-    private void enqueue(Mqtt5Publish p, String route, EdgeSession s, List<ProducerRecord<String, byte[]>> recs, long recv) {
+    /** 재전송분인가: 메트릭 가운데 is_historical이 하나라도 있으면 true. 디코드하지 못했으면 null. 값은 읽지 않는다. */
+    static Boolean historical(Payload decoded) {
+        if (decoded == null) return null;
+        for (Metric m : decoded.getMetricsList()) if (m.hasIsHistorical() && m.getIsHistorical()) return true;
+        return false;
+    }
+
+    private void enqueue(Mqtt5Publish p, String route, EdgeSession s, List<ProducerRecord<String, byte[]>> recs, long recv, MessageTrace.Entry te) {
         count(route);
         if (recs.isEmpty()) {
+            if (te != null) te.kafka(MessageTrace.NONE, null);
             p.acknowledge();
             return;
         }
@@ -140,10 +159,12 @@ public class UplinkRouter {
                 s.kafkaAcked += recs.size();
                 s.lastKafkaAckTs = System.currentTimeMillis();
             }
+            if (te != null) te.kafka(MessageTrace.OK, Math.max(0, System.currentTimeMillis() - recv));
             p.acknowledge();
         };
         if (!kafka.offer(new KafkaUplink.Pending(recs, recv, done))) {
             routeFailures.get(route).inc();
+            if (te != null) te.kafka(MessageTrace.DROPPED, null);
             p.acknowledge();
         }
     }

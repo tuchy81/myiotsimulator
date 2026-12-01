@@ -35,6 +35,13 @@ public class BridgeClient {
                 .body(JsonNode.class);
     }
 
+    /** 상태 코드와 본문을 그대로 돌려준다 (4xx도 예외로 바꾸지 않는다). 추적의 "6번째 엣지 거부(409)"를 그대로 전하려고 쓴다. */
+    public org.springframework.http.ResponseEntity<JsonNode> exchange(org.springframework.http.HttpMethod method, String path, Object... vars) {
+        return bridge.method(method).uri(path, vars).retrieve()
+                .onStatus(s -> s.is4xxClientError(), (req, res) -> { })
+                .toEntity(JsonNode.class);
+    }
+
     public JsonNode statusOrNull() {
         try {
             return get("/admin/status");

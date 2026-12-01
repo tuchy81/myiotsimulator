@@ -97,7 +97,7 @@ func main() {
 		fs.StringVar(&ra, "ra", "", "등록 프록시 주소 (https://host:8443)")
 		fs.BoolVar(&plainHTTP, "plain-http", envBool("IIOT_REGISTRY_PLAIN_HTTP"), "레지스트리를 평문 HTTP 로 쓴다 (--dev 전용)")
 		fs.DurationVar(&syncIv, "sync-interval", 0, "agent.yaml intervals.sync (기본 5m)")
-		fs.DurationVar(&healthIv, "health-interval", 0, "agent.yaml intervals.health (기본 30s)")
+		fs.DurationVar(&healthIv, "health-interval", 0, "agent.yaml intervals.health (기본 20s)")
 		fs.DurationVar(&certIv, "cert-check-interval", 0, "agent.yaml intervals.certCheck (기본 24h)")
 		fs.IntVar(&gate, "health-gate", 0, "agent.yaml healthGateSeconds (기본 120)")
 		fs.IntVar(&keep, "keep-releases", 0, "agent.yaml keepReleases (기본 3)")

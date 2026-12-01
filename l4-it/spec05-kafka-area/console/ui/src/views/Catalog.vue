@@ -3,7 +3,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, query } from '../api'
-import { driftKindLabel, fmtRetention, fmtTime, pretty, showError } from '../util'
+import { askReason, confirmed, driftKindLabel, fmtBytes, fmtNum, fmtRetention, fmtTime, pretty, showError } from '../util'
 
 const view = ref<any>(null)
 const history = ref<any[]>([])
@@ -12,6 +12,38 @@ const applying = ref(false)
 const results = ref<any[]>([])
 const part = reactive({ open: false, topic: '', current: 0, target: 0, impact: null as any, confirm: false, busy: false })
 
+// v1.1: 토픽별 크기와 7일 추세, 카탈로그 밖 토픽 삭제(승인 후), 원본을 실제에 맞추기
+const usage = ref<any[]>([])
+const exceeds = computed<any[]>(() => (view.value?.drift ?? []).filter((d: any) => d.kind === 'PARTITION_EXCEEDS'))
+const maxTrend = (row: any) => Math.max(1, ...row.trend.map((t: any) => Number(t.bytes)))
+
+async function deleteExtra(topic: string) {
+  const a = await askReason(`카탈로그 밖 토픽 삭제: ${topic}`, true)
+  if (!a) return
+  try {
+    const r = await confirmed(`토픽 삭제 ${topic}`, (confirmToken) => api.del(`/topics/${encodeURIComponent(topic)}`, { ...a, confirmToken }),
+      (i) => `토픽 ${i.topic} (레코드 ${i.records}건, ${i.sizeBytes} 바이트)을 지웁니다. 승인자 ${i.approver}. 되돌릴 수 없습니다.`)
+    if (r) {
+      ElMessage.success(`${topic} 를 지웠습니다`)
+      await load()
+    }
+  } catch (e) {
+    showError(e)
+  }
+}
+
+async function accept(topic: string) {
+  const a = await askReason(`원본을 실제에 맞추기: ${topic}`)
+  if (!a) return
+  try {
+    const r = await api.post('/catalog/partitions/accept', { topic, reason: a.reason })
+    ElMessage.success(`topics.yaml 의 ${r.entry} 파티션을 ${r.before} → ${r.after} 로 고쳤습니다`)
+    await load()
+  } catch (e) {
+    showError(e)
+  }
+}
+
 const extra = computed<any[]>(() => (view.value?.drift ?? []).filter((d: any) => d.kind === 'EXTRA'))
 const applicable = computed<any[]>(() => (view.value?.drift ?? []).filter((d: any) => d.applicable && !d.needsConfirm))
 const needConfirm = computed<any[]>(() => (view.value?.drift ?? []).filter((d: any) => d.needsConfirm))
@@ -19,7 +51,7 @@ const needConfirm = computed<any[]>(() => (view.value?.drift ?? []).filter((d: a
 async function load() {
   loading.value = true
   try {
-    ;[view.value, history.value] = await Promise.all([api.get('/catalog/diff'), api.get('/catalog/history?limit=50')])
+    ;[view.value, history.value, usage.value] = await Promise.all([api.get('/catalog/diff'), api.get('/catalog/history?limit=50'), api.get('/topics/usage')])
   } catch (e) {
     showError(e)
   } finally {
@@ -105,8 +137,16 @@ onMounted(load)
   </div>
 
   <el-alert v-if="extra.length" type="warning" :closable="false" style="margin-bottom: 12px" :title="`카탈로그 밖 토픽 ${extra.length}개가 있습니다 (손으로 만든 토픽)`">
-    <div v-for="d in extra" :key="d.topic" class="mono">{{ d.topic }} — {{ d.actual }}</div>
-    <div class="hint">콘솔은 카탈로그 밖 토픽을 지우지 않습니다. 필요하면 카탈로그에 넣고, 아니면 관리자가 지우세요.</div>
+    <div v-for="d in extra" :key="d.topic" class="mono">{{ d.topic }} — {{ d.actual }}
+      <el-button size="small" type="danger" link @click="deleteExtra(d.topic)">승인 후 삭제</el-button>
+    </div>
+    <div class="hint">콘솔은 카탈로그 밖 토픽을 자동으로 지우지 않습니다. 사유와 승인자를 남긴 뒤에만 지웁니다.</div>
+  </el-alert>
+  <el-alert v-if="exceeds.length" type="warning" :closable="false" style="margin-bottom: 12px" :title="`실제 파티션 수가 원본보다 많은 토픽 ${exceeds.length}개`">
+    <div v-for="d in exceeds" :key="d.topic" class="mono">{{ d.topic }} — 원본 {{ d.expected }}, 실제 {{ d.actual }}
+      <el-button size="small" type="primary" link @click="accept(d.topic)">원본을 실제에 맞추기 (사유)</el-button>
+    </div>
+    <div class="hint">파티션은 줄일 수 없습니다. 원본(topics.yaml)을 실제에 맞춰 고치고 사유를 남깁니다.</div>
   </el-alert>
 
   <div v-if="view" class="section">
@@ -133,6 +173,27 @@ onMounted(load)
         <template #default="{ row }"><el-button v-if="row.present" size="small" link type="primary" @click="openPartitions(row)">파티션 증가 요청</el-button></template>
       </el-table-column>
     </el-table>
+  </div>
+
+  <div v-if="usage.length" class="section">
+    <h3>토픽별 크기와 7일 추세</h3>
+    <el-table :data="usage" size="small" max-height="360">
+      <el-table-column label="토픽" min-width="260"><template #default="{ row }"><span class="mono">{{ row.topic }}</span> <el-tag v-if="!row.inCatalog" type="warning" size="small">카탈로그 밖</el-tag></template></el-table-column>
+      <el-table-column label="크기" width="110"><template #default="{ row }">{{ fmtBytes(row.sizeBytes) }}</template></el-table-column>
+      <el-table-column label="레코드 (끝 오프셋 합)" width="160"><template #default="{ row }">{{ fmtNum(row.records) }}</template></el-table-column>
+      <el-table-column label="7일 평균" width="110"><template #default="{ row }">{{ fmtBytes(row.avg7dBytes) }}</template></el-table-column>
+      <el-table-column label="평균 대비" width="130"><template #default="{ row }"><el-tag v-if="row.surge" type="danger" size="small">급증 {{ row.ratio }}배</el-tag><span v-else>{{ row.ratio ?? '-' }}{{ row.ratio ? '배' : '' }}</span></template></el-table-column>
+      <el-table-column label="7일 추세 (일별 최대)" min-width="220">
+        <template #default="{ row }">
+          <div style="display: flex; align-items: flex-end; gap: 3px; height: 26px">
+            <div v-for="t in row.trend" :key="t.day" :title="fmtTime(t.day).slice(0, 10) + ' ' + fmtBytes(Number(t.bytes))"
+              :style="{ width: '18px', background: '#409eff', height: Math.max(2, Math.round((Number(t.bytes) / maxTrend(row)) * 26)) + 'px' }" />
+            <span v-if="!row.trend.length" class="hint">표본 없음</span>
+          </div>
+        </template>
+      </el-table-column>
+    </el-table>
+    <div class="hint" style="margin-top: 6px">크기는 브로커 로그 디렉터리의 복제본 합계입니다. 7일 평균의 2배를 넘으면 경보합니다.</div>
   </div>
 
   <div v-if="results.length" class="section">
