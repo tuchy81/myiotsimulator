@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "driver.yaml (B05, 계약 1.1)",
+  "title": "driver.yaml (수집 드라이버 팩, 계약 2.0)",
   "type": "object",
   "required": [
     "apiVersion",
@@ -9,11 +9,11 @@
     "version",
     "spiVersion",
     "mode",
-    "capabilities"
+    "review"
   ],
   "properties": {
     "apiVersion": {
-      "const": "iiot/v1"
+      "const": "iiot/v2"
     },
     "kind": {
       "const": "EdgeDriver"
@@ -26,7 +26,7 @@
       "type": "string"
     },
     "spiVersion": {
-      "const": "1"
+      "const": "2"
     },
     "minHostVer": {
       "type": "string"
@@ -39,16 +39,6 @@
         "poll",
         "subscribe"
       ]
-    },
-    "capabilities": {
-      "type": "array",
-      "items": {
-        "enum": [
-          "read",
-          "write"
-        ]
-      },
-      "minItems": 1
     },
     "egress": {
       "type": "array",
@@ -86,15 +76,17 @@
     },
     "review": {
       "type": "object",
+      "required": [
+        "id",
+        "reviewers"
+      ],
       "properties": {
         "id": {
           "type": "string"
         },
-        "level": {
-          "enum": [
-            "read",
-            "write"
-          ]
+        "reviewers": {
+          "type": "integer",
+          "minimum": 1
         }
       }
     }

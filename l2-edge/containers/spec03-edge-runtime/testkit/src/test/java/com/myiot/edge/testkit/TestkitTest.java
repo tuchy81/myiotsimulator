@@ -71,6 +71,50 @@ class TestkitTest {
         assertTrue(Files.readString(BUNDLE.resolve("config/driver-denylist.yaml")).contains("digests: []"));
     }
 
+    // ---------------------------------------------------------------- 번들 3.0.0 (B16-4, INTERFACES-v2.3 §2, R13)
+
+    @Test
+    void bundle3HasCmdLinkTemplateAndNoWritePath() throws Exception {
+        String bundle = Files.readString(BUNDLE.resolve("bundle.yaml"));
+        assertTrue(bundle.contains("version: 3.0.0") && bundle.contains("contractVer: \"2.0\"") && bundle.contains("minAgentVer: 2.0.0"));
+        assertTrue(PolicyCheck.checkBundleYaml(bundle.replace("apiVersion: iiot/v2", "apiVersion: iiot/v1")).stream().anyMatch(x -> x.startsWith("B1")));
+        assertTrue(PolicyCheck.checkBundleYaml(bundle.replace("cmdLinkTemplate: config/cmd-links.tmpl.yaml", "")).stream().anyMatch(x -> x.startsWith("B9")));
+        String tmpl = Files.readString(BUNDLE.resolve(PolicyCheck.CMDLINK_TEMPLATE));
+        assertEquals(List.of(), PolicyCheck.checkCmdLinkTemplate(tmpl));
+        Map<String, String> breaks = Map.of(
+                "L6", tmpl.replace(":/opt/iiot/cmdlinks/{{ .Name }}:ro", ":/opt/iiot/cmdlinks/{{ .Name }}"),
+                "L5", tmpl.replace("    volumes:\n", "    privileged: true\n    volumes:\n"),
+                "L1", tmpl.replace("services: {}\n{{- end }}", "services:\n  cmd: {}\n{{- end }}"),
+                "L0", tmpl.replace("{{ $l.Name }}", "{{ env \"X\" }}"));
+        breaks.forEach((rule, t) -> {
+            assertNotEquals(tmpl, t, rule + ": 변조가 적용되지 않았다");
+            List<String> v = PolicyCheck.checkCmdLinkTemplate(t);
+            assertTrue(v.stream().anyMatch(x -> x.startsWith(rule)), rule + " not reported: " + v);
+        });
+        // R13: compose.yaml에 링크 마운트를 직접 넣으면 (cmd 아닌 서비스든 형식 위반이든) 잡힌다
+        String compose = Files.readString(BUNDLE.resolve("compose.yaml"));
+        assertFalse(compose.lines().filter(l -> !l.trim().startsWith("#")).anyMatch(l -> l.contains("/opt/iiot/cmdlinks")), "명령 링크는 덧씌움으로만 붙인다");
+        String toHealth = compose.replace("      - ./config/localbus/credentials/c05:/etc/iiot-localbus/c05:ro\n",
+                "      - ./config/localbus/credentials/c05:/etc/iiot-localbus/c05:ro\n      - /opt/iiot/cmdlinks/opcua/" + "ab".repeat(32) + ":/opt/iiot/cmdlinks/opcua:ro\n");
+        assertNotEquals(compose, toHealth);
+        assertTrue(PolicyCheck.checkCompose(toHealth, false).stream().anyMatch(x -> x.startsWith("R13 health")));
+        // 수집 드라이버 템플릿에 쓰기 허용 흔적이 없다
+        String drv = Files.readString(BUNDLE.resolve(PolicyCheck.DRIVER_TEMPLATE));
+        assertFalse(drv.contains("AllowWrite") || drv.contains("COLLECTOR_ALLOW_WRITE"));
+        String withWrite = drv.replace("      LOCAL_BUS_USER: \"c01-{{.Name}}\"\n", "      LOCAL_BUS_USER: \"c01-{{.Name}}\"\n      COLLECTOR_ALLOW_WRITE: \"true\"\n");
+        assertNotEquals(drv, withWrite);
+        assertTrue(PolicyCheck.checkDriverTemplate(withWrite).stream().anyMatch(x -> x.startsWith("T3 environment COLLECTOR_ALLOW_WRITE")));
+    }
+
+    @Test
+    void miniTemplateMatchesGoSemanticsForCmdLinks() throws Exception {
+        String tmpl = Files.readString(BUNDLE.resolve(PolicyCheck.CMDLINK_TEMPLATE));
+        String one = MiniTemplate.render(tmpl, Map.of("Links", List.of(Map.of("Name", "modbus", "Version", "2.0.0", "Digest", "ef".repeat(32)))));
+        assertTrue(one.contains("services:\n  cmd:\n    environment:\n      CMD_LINKS: \"modbus\"\n    volumes:\n      - /opt/iiot/cmdlinks/modbus/"), one);
+        assertEquals("services: {}", MiniTemplate.render(tmpl, Map.of("Links", List.of())).lines()
+                .filter(l -> !l.startsWith("#") && !l.isBlank()).reduce("", (x, y) -> x + y));
+    }
+
     @Test
     void devOverrideIsNotPartOfTheBundle() {
         assertFalse(Files.exists(BUNDLE.resolve("compose.dev.yaml")), "compose.dev.yaml은 번들에 넣지 않는다");

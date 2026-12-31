@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:iiot:edge-cmdlink:modbus:connector:2",
+  "title": "modbus 명령 링크 설정 (장치 endpoint·params + command.base·params, 커넥터 스키마 프로파일 v1)",
+  "description": "base는 명령 영역 첫 holding register 번호(10진 문자열). 필드 주소 = base + 오프셋(HB_EDGE 0 … CMD_RESULT 11), REAL은 2워드 상위 먼저. 접속은 endpoint tcp://host[:port] 또는 장치 params.host·port (command.params가 덮어씀). unitId도 장치 params에 한 번만 적는다.",
+  "type": "object",
+  "required": ["base"],
+  "additionalProperties": false,
+  "anyOf": [
+    { "required": ["endpoint"] },
+    { "required": ["params"], "properties": { "params": { "required": ["host"] } } },
+    { "required": ["deviceParams"], "properties": { "deviceParams": { "required": ["host"] } } }
+  ],
+  "properties": {
+    "endpoint": { "type": "string", "pattern": "^tcp://[^/:]+(:[0-9]{1,5})?$", "description": "tcp://host[:port] (기본 포트 502)" },
+    "base": { "type": "string", "pattern": "^[0-9]+$", "maxLength": 5, "description": "holding register 번호 (0–65522)" },
+    "deviceParams": {
+      "type": "object",
+      "description": "장치 params (키는 수집 드라이버 스키마가 정함). 링크는 host·port·unitId를 읽는다 (command.params가 우선)",
+      "properties": {
+        "host": { "type": "string", "minLength": 1 },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "unitId": { "type": "integer", "minimum": 0, "maximum": 255 }
+      }
+    },
+    "params": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "host": { "type": "string", "minLength": 1 },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "unitId": { "type": "integer", "minimum": 0, "maximum": 255 },
+        "timeoutMs": { "type": "integer", "minimum": 100, "maximum": 30000 },
+        "ackTimeoutMs": { "type": "integer", "minimum": 100, "maximum": 60000, "description": "C04 ACK·NAK 대기 (기본 2000)" },
+        "doneTimeoutMs": { "type": "integer", "minimum": 100, "maximum": 600000, "description": "C04 DONE 대기 (기본 10000)" },
+        "readbackTolerance": { "type": "number", "minimum": 0, "description": "C04 재읽기 허용오차 (기본 목표값의 0.1%)" }
+      }
+    }
+  }
+}

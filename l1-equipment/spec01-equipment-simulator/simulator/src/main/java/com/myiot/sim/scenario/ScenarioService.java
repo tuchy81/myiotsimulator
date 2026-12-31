@@ -296,8 +296,7 @@ public class ScenarioService {
             if (got != want) return p.deviceId + " connected=" + got + " (기대 " + want + ")";
         }
         if (spec.get("minClients") instanceof Number n) {
-            SimRuntime.Servers sv = rt.servers(p.deviceId);
-            int c = sv.opcua().sessions() + sv.modbus().connections();
+            int c = rt.servers(p.deviceId).clients();
             if (c < n.intValue()) return "접속 클라이언트 " + c + " < " + n;
         }
         if (spec.get("tag") != null) {

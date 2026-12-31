@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# P4 v2.2 e2e: iiot-site edge 명령만으로 등록 → 게시(S4-25) → 꾸러미 → EST 등록 → 갱신 제한 → 폐기·재발급·삭제 (S4-24)
+# P4 v2.2/B16 e2e: iiot-site edge 명령만으로 등록 → 게시(S4-25, 계약 2.0 팩 스키마 S4-26) → 명령 링크 카탈로그(D11)
+#   → iiot/v1 설정 변환(S4-27) → 꾸러미 → EST 등록 → 갱신 제한 → 폐기·재발급·삭제 (S4-24)
 # 잠금 안에서 실행: flock /tmp/iiot-docker.lock bash l35-dmz/spec04-site-stack/testkit/edge-v22/e2e.sh
 # 필요: 이미지 iiot/site-console-api:p4e2e, iiot/est-proxy:p4e2e (java.Dockerfile --target runtime -t …), iiot/mosquitto:dev, openssl, curl, python3
 # 격리 프로젝트 iiot-p4e2e, 호스트 포트 13081(콘솔 API)·18443(C20)·15000(레지스트리)·28083(EMQX API). 끝나면 down -v
@@ -59,7 +60,7 @@ tocert() { base64 -d "$1/resp.b64" | openssl pkcs7 -inform DER -print_certs 2>/d
 IIOT_SITE_USER=operator IIOT_SITE_PASSWORD=operator "${CLI[@]}" login >/dev/null
 chk "edge add" "${CLI[@]}" add $E --ring ring-25 --org 용접
 cat > "$S/w/cfg-xgt.yaml" <<YAML
-apiVersion: iiot/v1
+apiVersion: iiot/v2
 kind: EdgeConfig
 edgeNodeId: $E
 groupId: HHI-D01-P03
@@ -71,6 +72,7 @@ devices:
   - deviceId: PLC-07
     connector: xgt
     endpoint: 10.20.3.17:2004
+    params: { unitId: 3 }
     tags:
       - { tag: weld/current, addr: "%DW100", type: Float, engUnit: A }
 YAML
@@ -80,19 +82,130 @@ out=$("${CLI[@]}" publish $E 2>&1); rc=$?
 chk "S4-25 drivers에 없는 connector → 게시 거부 (rc=$rc)" bash -c "[ $rc = 1 ] && grep -q 'not in drivers' <<<'$out'"
 "${CLI[@]}" config put $E -f "$S/w/cfg-xgt.yaml" >"$S/w/put.out"; rc=$?
 out=$("${CLI[@]}" publish $E 2>&1); rc2=$?
-chk "S4-25 미러에 없는 드라이버 xgt → 저장은 되나 검증 오류, 게시 거부 (put rc=$rc, publish rc=$rc2)" bash -c "[ $rc = 1 ] && [ $rc2 = 1 ] && grep -q 'not in driver catalog' <<<'$out'"
+chk "S4-25 미러에 없는 드라이버 xgt → 저장은 되나 검증 오류, 게시 거부 (put rc=$rc, publish rc=$rc2)" bash -c "[ $rc = 1 ] && [ $rc2 = 1 ] && grep -q 'drivers\[xgt\]: not in catalog' <<<'$out'"
 # 번들 키(cosign)로 서명한 팩은 카탈로그에서 서명 없음
 python3 "$HERE/push_driver.py" http://localhost:15000 xgt 1.0.0 "$S/pki/cosign/cosign.key" >/dev/null
 out=$("${CLI[@]}" publish $E 2>&1); rc=$?
 chk "번들 키 서명 팩만 있으면 여전히 게시 거부 (rc=$rc)" bash -c "[ $rc = 1 ]"
 python3 "$HERE/push_driver.py" http://localhost:15000 xgt 1.1.0 "$S/pki/driver-sign/driver-sign-2027.key" ring-25 >/dev/null
 drv=$(api_get "/api/drivers?refresh=true")
-chk "D11 카탈로그: xgt 1.1.0 서명 검증(driver-sign-2027), 1.0.0 무서명(번들 키), ring-25→1.1.0, 쓰는 엣지 1" python3 -c "
+chk "D11 카탈로그: xgt 1.1.0 서명 검증(driver-sign-2027)·스키마 있음, 1.0.0 무서명(번들 키), ring-25→1.1.0, 쓰는 엣지 1" python3 -c "
 import json,sys; d=json.loads(sys.argv[1]); x=[r for r in d['drivers'] if r['name']=='xgt'][0]; v={a['version']:a for a in x['versions']}
-assert v['1.1.0']['signed'] and v['1.1.0']['signedBy']=='driver-sign-2027' and not v['1.0.0']['signed'], v
+assert v['1.1.0']['signed'] and v['1.1.0']['signedBy']=='driver-sign-2027' and v['1.1.0']['hasSchema'] and not v['1.0.0']['signed'], v
 assert x['rings']=={'ring-25':'1.1.0'} and x['latest']=='1.1.0' and x['edgeCount']==1, x" "$drv"
-chk "edge validate (카탈로그 통과)" "${CLI[@]}" validate $E
+# S4-26: 스키마 위반 → 게시 거부, 장치·경로별 사유
+sed -e 's/unitId: 3/unitId: 999, speed: 1/' -e 's/"%DW100"/"DW100"/' "$S/w/cfg-xgt.yaml" > "$S/w/cfg-schema-bad.yaml"
+"${CLI[@]}" config put $E -f "$S/w/cfg-schema-bad.yaml" >/dev/null
+out=$("${CLI[@]}" publish $E 2>&1); rc=$?
+vout=$("${CLI[@]}" validate $E 2>&1)
+chk "S4-26 스키마 위반 게시 거부, 장치·경로별 사유 (rc=$rc)" bash -c "[ $rc = 1 ] && grep -q 'devices\[PLC-07\].params.unitId' <<<'$out' \
+  && grep -q 'devices\[PLC-07\]' <<<'$vout' && grep -q 'params.speed' <<<'$vout' && grep -q 'tags\[weld/current\].addr' <<<'$vout'"
+# D-4: 스키마 없는 팩을 쓰면 게시 거부
+python3 "$HERE/push_driver.py" http://localhost:15000 nos 1.0.0 "$S/pki/driver-sign/driver-sign-2027.key" ring-25 --no-schema >/dev/null
+sed 's/drivers: \[{ name: xgt }\]/drivers: [{ name: xgt }, { name: nos }]/' "$S/w/cfg-xgt.yaml" > "$S/w/cfg-noschema.yaml"
+"${CLI[@]}" config put $E -f "$S/w/cfg-noschema.yaml" >/dev/null
+out=$("${CLI[@]}" publish $E 2>&1); rc=$?
+chk "D-4 스키마 없는 팩(nos) → 게시 거부 (rc=$rc)" bash -c "[ $rc = 1 ] && grep -q 'drivers\[nos\]: pack has no schema' <<<'$out'"
+"${CLI[@]}" config put $E -f "$S/w/cfg-xgt.yaml" >/dev/null
+chk "edge validate (카탈로그·스키마 통과)" "${CLI[@]}" validate $E
 chk "edge publish" "${CLI[@]}" publish $E
+
+# ---- 명령 링크 (B16-4·B16-8): D11 명령 링크 탭, 종류·저장소 검사, command.link 게시 ----
+python3 "$HERE/push_driver.py" http://localhost:15000 xgt 1.0.0 "$S/pki/driver-sign/driver-sign-2027.key" ring-25 --kind cmdlink >/dev/null
+python3 "$HERE/push_driver.py" http://localhost:15000 wrong 1.0.0 "$S/pki/driver-sign/driver-sign-2027.key" ring-25 --kind cmdlink --as-other-kind >/dev/null
+python3 "$HERE/push_driver.py" http://localhost:15000 sneak 1.0.0 "$S/pki/driver-sign/driver-sign-2027.key" ring-25 --kind driver --as-other-kind >/dev/null
+lnk=$(api_get "/api/cmdlinks?refresh=true")
+drv=$(api_get "/api/drivers")
+chk "D11 명령 링크: xgt 1.0.0 서명(드라이버 키)·리뷰 2인·스키마, wrong(드라이버 팩)·sneak(드라이버 저장소의 명령 링크)은 종류 불일치로 무효" python3 -c "
+import json,sys; l=json.loads(sys.argv[1]); d=json.loads(sys.argv[2])
+x={r['name']:r for r in l['cmdlinks']}; y={r['name']:r for r in d['drivers']}
+v=x['xgt']['versions'][0]; assert v['usable'] and v['signedBy']=='driver-sign-2027' and v['hasSchema'] and v['review']['reviewers']==2 and x['xgt']['valid'], x['xgt']
+w=x['wrong']['versions'][0]; assert not x['wrong']['valid'] and not w['usable'] and any(e.startswith('종류 불일치') for e in w['errors']), x['wrong']
+s=y['sneak']['versions'][0]; assert not y['sneak']['valid'] and any(e.startswith('종류 불일치') for e in s['errors']), y['sneak']" "$lnk" "$drv"
+out=$("${CLI[@]}" cmdlink list 2>&1); rc=$?
+out2=$("${CLI[@]}" cmdlink show xgt 2>&1); rc2=$?
+chk "iiot-site cmdlink list|show: 목록·스키마 표 (rc=$rc,$rc2)" bash -c "[ $rc = 0 ] && [ $rc2 = 0 ] && grep -q '^xgt' <<<'$out' && grep -q '^wrong' <<<'$out' && grep -q 'base' <<<'$out2' && grep -q 'params.ackTimeoutMs' <<<'$out2'"
+out=$(IIOT_SITE_CONSOLE=http://localhost:13081 bash "$INSTALL/iiot-site" cmdlink list 2>&1 </dev/null); rc=$?
+chk "iiot-site cmdlink (최상위 명령) 라우팅 (rc=$rc)" bash -c "[ $rc = 0 ] && grep -q '^xgt' <<<'$out'" 
+cat > "$S/w/cfg-cmd.yaml" <<YAML
+apiVersion: iiot/v2
+kind: EdgeConfig
+edgeNodeId: $E
+groupId: HHI-D01-P03
+ring: ring-25
+brokerUrl: mqtts://mqtt.p03.local:8883
+profiles: [core, cmd]
+drivers: [{ name: xgt }]
+commandLinks: [{ name: xgt }]
+devices:
+  - deviceId: PLC-07
+    connector: xgt
+    endpoint: 10.20.3.17:2004
+    params: { unitId: 3 }
+    tags:
+      - { tag: weld/current_sp, addr: "%DW100", type: Float, engUnit: A }
+    command:
+      link: xgt
+      base: "%DW500"
+      params: { ackTimeoutMs: 2000 }
+      whitelist: [ { commandCode: 1201, tag: weld/current_sp, min: 80.0, max: 320.0 } ]
+YAML
+sed -e 's/base: "%DW500"/base: "DB20"/' "$S/w/cfg-cmd.yaml" > "$S/w/cfg-cmd-bad.yaml"
+"${CLI[@]}" config put $E -f "$S/w/cfg-cmd-bad.yaml" >/dev/null
+out=$("${CLI[@]}" publish $E 2>&1); rc=$?
+chk "S4-26 명령 링크 스키마 위반(command.base) → 게시 거부 (rc=$rc)" bash -c "[ $rc = 1 ] && grep -q 'devices\[PLC-07\].command.base' <<<'$out'"
+sed -e 's/commandLinks: \[{ name: xgt }\]/commandLinks: [{ name: wrong, version: 1.0.0 }]/' -e 's/link: xgt/link: wrong/' "$S/w/cfg-cmd.yaml" > "$S/w/cfg-cmd-wrong.yaml"
+"${CLI[@]}" config put $E -f "$S/w/cfg-cmd-wrong.yaml" >/dev/null
+out=$("${CLI[@]}" publish $E 2>&1); rc=$?
+chk "종류가 어긋난 명령 링크 팩 → 게시 거부 (rc=$rc)" bash -c "[ $rc = 1 ] && grep -q '종류 불일치' <<<'$out'"
+"${CLI[@]}" config put $E -f "$S/w/cfg-cmd.yaml" >/dev/null
+chk "command.link 설정 게시" "${CLI[@]}" publish $E
+lnk=$(api_get "/api/cmdlinks/xgt")
+chk "D11 명령 링크 상세: 쓰는 엣지 1 (장치 1), 스키마 행" python3 -c "
+import json,sys; d=json.loads(sys.argv[1]); assert d['edgeCount']==1 and d['edges'][0]['devices']==1, d['edges']
+rows={r['path']:r for r in d['versions'][0]['schemaRows']}; assert rows['base']['required'] and rows['base']['pattern']=='^%DW[0-9]+\$', rows" "$lnk"
+
+# ---- S4-27: 계약 1.x 때 저장한 설정(iiot/v1) → 2.0으로 변환 ----
+cat > "$S/w/cfg-v1.yaml" <<YAML
+apiVersion: iiot/v1
+kind: EdgeConfig
+edgeNodeId: $E
+groupId: HHI-D01-P03
+ring: ring-25
+brokerUrl: mqtts://mqtt.p03.local:8883
+profiles: [core]
+drivers: [{ name: xgt, allowWrite: true }]
+devices:
+  - deviceId: PLC-07
+    connector: xgt
+    endpoint: 10.20.3.17:2004
+    unitId: 3
+    tags:
+      - { tag: weld/current, nodeId: "%DW100", type: Float, engUnit: A }
+YAML
+# 옛 콘솔이 저장해 둔 행을 흉내 낸다 (계약 1.x 때는 통과로 저장됨)
+V1SQL=$(python3 -c "import sys;print(open(sys.argv[1]).read().replace(\"'\",\"''\"))" "$S/w/cfg-v1.yaml")
+psql "update edge set config_yaml='$V1SQL', config_valid=true, config_errors='[]' where edge_node_id='$E'" >/dev/null
+cfg=$(api_get "/api/edges/$E/config")
+chk "S4-27 v1 행이 그대로 읽히고 변환 안내(needsMigration)" python3 -c "
+import json,sys; c=json.loads(sys.argv[1]); assert c['needsMigration'] is True and 'apiVersion: iiot/v1' in c['yaml'], c" "$cfg"
+out=$("${CLI[@]}" publish $E 2>&1); rc=$?
+chk "S4-27 v1 설정 게시 거부 (rc=$rc)" bash -c "[ $rc = 1 ] && grep -q '2.0으로 변환' <<<'$out'"
+out=$("${CLI[@]}" validate $E 2>&1); rc=$?
+chk "S0-22 v1 검증 거부 + 변환 안내 (rc=$rc)" bash -c "[ $rc = 1 ] && grep -q 'config migrate' <<<'$out'"
+out=$("${CLI[@]}" config migrate $E 2>"$S/w/mig.err"); rc=$?
+still=$(psql "select config_yaml like 'apiVersion: iiot/v1%' from edge where edge_node_id='$E'")
+chk "edge config migrate 미리보기: v2 결과, 저장 안 함 (rc=$rc, v1 유지=$still)" bash -c "[ $rc = 0 ] && grep -q 'iiot/v2' <<<'$out' && grep -q 'addr' <<<'$out' && grep -q 'unitId: 3' <<<'$out' && [ '$still' = t ]"
+# 변환 실패 항목(명령 링크를 정할 수 없는 connector)이 있으면 --apply 거부
+sed -e 's/profiles: \[core\]/profiles: [core, cmd]/' "$S/w/cfg-v1.yaml" > "$S/w/cfg-v1-cmd.yaml"
+printf '    command:\n      base: "%%DW500"\n      whitelist: [ { commandCode: 1201, tag: weld/current, min: 0, max: 10 } ]\n' >> "$S/w/cfg-v1-cmd.yaml"
+out=$("${CLI[@]}" config migrate $E -f "$S/w/cfg-v1-cmd.yaml" --apply 2>&1); rc=$?
+chk "변환 실패 항목이 있으면 --apply 거부 (rc=$rc)" bash -c "[ $rc = 1 ] && grep -q 'no command link for connector xgt' <<<'$out'"
+chk "edge config migrate --apply" "${CLI[@]}" config migrate $E --apply
+cfg=$(api_get "/api/edges/$E/config")
+chk "변환 저장 뒤 v2·검증 통과·변환 안내 없음 (S0-22 통과)" python3 -c "
+import json,sys; c=json.loads(sys.argv[1]); assert c['needsMigration'] is False and c['valid'] is True and 'iiot/v2' in c['yaml'] and 'allowWrite' not in c['yaml'], c" "$cfg"
+chk "변환한 설정 게시" "${CLI[@]}" publish $E
 
 # ---- 등록 꾸러미 → EST ----
 chk "edge pack -o" "${CLI[@]}" pack $E -o "$S/w/pack.json"
@@ -151,5 +264,5 @@ chk "삭제가 인증서 폐기 (살아 있는 인증서 $v)" [ "$v" = 0 ]
 mqtt "$S/w/r1"; rc=$?
 chk "삭제 뒤 재접속 거부 (rc=$rc)" [ $rc != 0 ]
 a=$(psql "select string_agg(distinct action, ',') from audit where target='$E' or action like '%$E%'")
-chk "감사 기록 (pack·reissue·revoke·publish·DELETE)" bash -c "for k in /pack /reissue /revoke /config/publish DELETE; do grep -q \"\$k\" <<<'$a' || exit 1; done"
+chk "감사 기록 (pack·reissue·revoke·publish·migrate·DELETE)" bash -c "for k in /pack /reissue /revoke /config/publish /config/migrate DELETE; do grep -q \"\$k\" <<<'$a' || exit 1; done"
 echo "결과: PASS $PASS / FAIL $FAIL (기동부터 $(( $(date +%s) - t0 ))초)"

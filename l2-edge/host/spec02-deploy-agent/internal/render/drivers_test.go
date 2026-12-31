@@ -12,7 +12,7 @@ import (
 const tmpl = `services:
   collector-{{.Name}}:
     image: {{.HostImage}}
-    environment: { COLLECTOR_DRIVER: "{{.Name}}", COLLECTOR_ALLOW_WRITE: "{{.AllowWrite}}" }
+    environment: { COLLECTOR_DRIVER: "{{.Name}}" }
     volumes: ["/opt/iiot/drivers/{{.Name}}/{{.Digest}}:/opt/iiot/driver:ro"]
     cpus: {{.Cpus}}
     mem_limit: {{.Memory}}
@@ -26,14 +26,14 @@ func TestDriversCompose(t *testing.T) {
 		t.Fatalf("%q %v", out, err)
 	}
 	out, err = DriversCompose([]byte(tmpl), []DriverVars{
-		{Name: "xgt", Version: "1.0.0", Digest: "abc", HostImage: "${IIOT_REGISTRY}/iiot/collector-host@sha256:1", Cpus: "0.5", Memory: "512m", AllowWrite: true},
+		{Name: "xgt", Version: "1.0.0", Digest: "abc", HostImage: "${IIOT_REGISTRY}/iiot/collector-host@sha256:1", Cpus: "0.5", Memory: "512m"},
 		{Name: "modbus", Version: "1.0.0", Digest: "def", HostImage: "h", Cpus: "0.5", Memory: "512m"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := string(out)
-	for _, want := range []string{"collector-modbus:", "collector-xgt:", "/opt/iiot/drivers/xgt/abc:/opt/iiot/driver:ro", `COLLECTOR_ALLOW_WRITE: "true"`, "edge-ot-xgt: {}", "edge-ot-modbus: {}"} {
+	for _, want := range []string{"collector-modbus:", "collector-xgt:", "/opt/iiot/drivers/xgt/abc:/opt/iiot/driver:ro", "edge-ot-xgt: {}", "edge-ot-modbus: {}"} {
 		if !strings.Contains(s, want) {
 			t.Fatalf("missing %q:\n%s", want, s)
 		}
@@ -56,11 +56,12 @@ func TestLocalbus(t *testing.T) {
   - {deviceId: PLC-08, connector: xgt}
   - {deviceId: PLC-03, connector: opcua}
 `))
-	acl := string(LocalbusACL(c, []DriverACL{{Name: "xgt", AllowWrite: true}, {Name: "opcua"}}))
+	acl := string(LocalbusACL(c, []string{"xgt", "opcua"}))
 	xgt := acl[strings.Index(acl, "user c01-xgt"):]
 	opc := acl[strings.Index(acl, "user c01-opcua"):strings.Index(acl, "user c01-xgt")]
-	if !strings.Contains(xgt, "topic write local/v1/raw/PLC-08") || !strings.Contains(xgt, "topic read local/v1/cmd/write/PLC-07") ||
-		!strings.Contains(xgt, "topic read local/v1/cmd/alive") || strings.Contains(xgt, "PLC-03") {
+	// INTERFACES-v2.3 §6: 쓰기 줄 없음
+	if xgt != "user c01-xgt\ntopic write local/v1/raw/PLC-07\ntopic write local/v1/birth/PLC-07\ntopic write local/v1/conn/PLC-07\n"+
+		"topic write local/v1/raw/PLC-08\ntopic write local/v1/birth/PLC-08\ntopic write local/v1/conn/PLC-08\n" || strings.Contains(acl, "cmd/") {
 		t.Fatalf("%s", acl)
 	}
 	if strings.Contains(opc, "cmd/") || !strings.Contains(opc, "topic write local/v1/conn/PLC-03") {
@@ -68,14 +69,17 @@ func TestLocalbus(t *testing.T) {
 	}
 	dir := t.TempDir()
 	ch, err := Localbus(dir, []byte(acl), map[string]string{"xgt": "pw1"})
-	if err != nil || !ch {
+	if err != nil || !ch.Changed || len(ch.NewAccounts) != 1 || ch.NewAccounts[0] != "xgt" {
 		t.Fatal(ch, err)
 	}
-	if ch, _ := Localbus(dir, []byte(acl), map[string]string{"xgt": "pw1"}); ch {
+	if ch, _ := Localbus(dir, []byte(acl), map[string]string{"xgt": "pw1"}); ch.Changed || len(ch.NewAccounts) != 0 {
 		t.Fatal("unchanged content reported as changed")
 	}
+	if ch, _ := Localbus(dir, []byte(acl), map[string]string{"xgt": "pw1", "opcua": "pw2"}); !ch.Changed || len(ch.NewAccounts) != 1 || ch.NewAccounts[0] != "opcua" {
+		t.Fatal("new account", ch)
+	}
 	os.WriteFile(filepath.Join(dir, "render", "localbus", "credentials", "c01-old"), []byte("x"), 0o644)
-	if ch, _ := Localbus(dir, []byte(acl), map[string]string{"xgt": "pw1"}); !ch {
+	if ch, _ := Localbus(dir, []byte(acl), map[string]string{"xgt": "pw1", "opcua": "pw2"}); !ch.Changed {
 		t.Fatal("stale credential removal must report change")
 	}
 	if _, err := os.Stat(filepath.Join(dir, "render", "localbus", "credentials", "c01-old")); !os.IsNotExist(err) {
@@ -113,5 +117,40 @@ func TestUplinkFile(t *testing.T) {
 	b, _ = os.ReadFile(filepath.Join(dir, "render", "uplink.yaml"))
 	if !ch || !strings.Contains(string(b), "subscribeCmd: false") || !strings.Contains(string(b), "name: fast") || !strings.Contains(string(b), "weld/*") {
 		t.Fatalf("%s", b)
+	}
+}
+
+// INTERFACES-v2.3 §2 의 cmd-links.tmpl.yaml 그대로.
+const cmdTmpl = `{{- if .Links }}
+services:
+  cmd:
+    environment:
+      CMD_LINKS: "{{ range $i, $l := .Links }}{{ if $i }},{{ end }}{{ $l.Name }}{{ end }}"
+    volumes:
+{{- range .Links }}
+      - /opt/iiot/cmdlinks/{{ .Name }}/{{ .Digest }}:/opt/iiot/cmdlinks/{{ .Name }}:ro
+{{- end }}
+{{- else }}
+services: {}
+{{- end }}
+`
+
+func TestCmdLinksCompose(t *testing.T) {
+	out, err := CmdLinksCompose([]byte(cmdTmpl), nil)
+	if err != nil || string(out) != "services: {}\n" {
+		t.Fatalf("%q %v", out, err)
+	}
+	out, err = CmdLinksCompose([]byte(cmdTmpl), []CmdLinkVars{{Name: "opcua", Version: "2.0.0", Digest: "bb"}, {Name: "demo", Digest: "aa"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(out)
+	for _, want := range []string{`CMD_LINKS: "demo,opcua"`, "- /opt/iiot/cmdlinks/demo/aa:/opt/iiot/cmdlinks/demo:ro", "- /opt/iiot/cmdlinks/opcua/bb:/opt/iiot/cmdlinks/opcua:ro"} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("missing %q:\n%s", want, s)
+		}
+	}
+	if _, err := CmdLinksCompose([]byte("services:\n  uplink: {}\n"), []CmdLinkVars{{Name: "x"}}); err == nil {
+		t.Fatal("other service must fail")
 	}
 }

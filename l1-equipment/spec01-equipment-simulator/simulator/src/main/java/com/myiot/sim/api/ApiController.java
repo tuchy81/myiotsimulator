@@ -2,6 +2,7 @@ package com.myiot.sim.api;
 
 import com.myiot.contracts.CommandArea;
 import com.myiot.sim.SimRuntime;
+import com.myiot.sim.protocol.ProtocolHost;
 import com.myiot.sim.command.CmdField;
 import com.myiot.sim.command.CommandDriver;
 import com.myiot.sim.command.CommandLogEntry;
@@ -51,27 +52,41 @@ public class ApiController {
         List<Map<String, Object>> out = new ArrayList<>();
         List<Fault> faults = rt.faults().list();
         for (VirtualPlc p : rt.engine().plcs()) {
-            SimRuntime.Servers s = rt.servers(p.deviceId);
+            ProtocolHost s = rt.servers(p.deviceId);
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("deviceId", p.deviceId);
             m.put("template", p.template);
             m.put("status", p.isDisconnected() ? "DISCONNECTED" : s.listening() ? "RUNNING" : "STARTING");
             m.put("tagCount", p.tagCount());
-            int oc = s.opcua().sessions(), mc = s.modbus().connections();
-            m.put("clients", oc + mc);
+            int oc = s.clients("opcua"), mc = s.clients("modbus");
+            m.put("clients", s.clients());
+            // opcua·modbus 키는 화면 호환을 위해 늘 낸다. 설정 protocol에 없으면 enabled=false (B16-9)
             Map<String, Object> o = new LinkedHashMap<>();
-            o.put("endpoint", s.opcua().endpoint());
+            o.put("enabled", p.protocols().contains("opcua"));
+            o.put("endpoint", s.endpoint("opcua"));
             o.put("port", p.opcuaPort);
             o.put("namespaceIndex", p.namespaceIndex);
-            o.put("namespaceUri", s.opcua().namespaceUri());
+            o.put("namespaceUri", "urn:myiot:sim:plc:" + p.deviceId);
             o.put("security", "None");
             o.put("clients", oc);
             m.put("opcua", o);
             Map<String, Object> mb = new LinkedHashMap<>();
+            mb.put("enabled", p.protocols().contains("modbus"));
             mb.put("port", p.modbusPort);
             mb.put("registers", p.registerCount());
             mb.put("clients", mc);
             m.put("modbus", mb);
+            List<Map<String, Object>> ps = new ArrayList<>();
+            for (String proto : s.protocols()) {
+                Map<String, Object> e = new LinkedHashMap<>();
+                e.put("name", proto);
+                e.put("endpoint", s.endpoint(proto));
+                e.put("port", s.context(proto).port());
+                e.put("running", s.server(proto) != null && s.server(proto).isRunning());
+                e.put("clients", s.clients(proto));
+                ps.add(e);
+            }
+            m.put("protocols", ps);
             Map<String, Object> c = new LinkedHashMap<>();
             c.put("base", p.commandBase);
             c.put("modbusBase", p.commandModbusBase);
@@ -241,6 +256,7 @@ public class ApiController {
         m.put("tickJitterP95Ms", rt.engine().jitterP95());
         m.put("tickJitterMaxMs", rt.engine().jitterMax());
         m.put("modules", modules.status());
+        m.put("protocolServers", rt.protocols().names());
         return m;
     }
 

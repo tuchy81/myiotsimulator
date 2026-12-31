@@ -39,7 +39,8 @@ const usage = `iiot-agent — IIoT 엣지 배포 모듈 (C15)
   cert show [--json]                                              인증서
   config show [--rendered]                                        적용 중인 엣지 설정, .env, 렌더링 결과
   logs [서비스] [-f] [--tail N]                                    에이전트(서비스 생략) 또는 컨테이너 로그
-  driver ls [--json] | driver show NAME                           드라이버 팩
+  driver ls [--json] | driver show NAME                           수집 드라이버 팩
+  cmdlink ls [--json] | cmdlink show NAME                         명령 링크 팩 (B16-4)
   diag --out FILE                                                 진단 묶음 (꾸러미·토큰·키는 넣지 않는다)
 변경 (감사 기록 /var/log/iiot-agent-audit.log)
   sync [--check] [--retry-failed]                                 지금 동기화 (0, 20, 21, 23 / --check: 0 변경 없음, 1 변경 있음, 20)
@@ -49,6 +50,8 @@ const usage = `iiot-agent — IIoT 엣지 배포 모듈 (C15)
   local cmd-switch on|off|show                                    로컬 명령 스위치 (32 = 원격 세션)
   driver rollback NAME                                            그 드라이버만 직전 버전으로 (22)
   driver install --file PACK.tgz --dev                            무서명 로컬 설치 (개발 빌드 전용)
+  cmdlink rollback NAME                                           그 명령 링크만 직전 버전으로 (22)
+  cmdlink install --file PACK.tgz --dev                           무서명 명령 링크 로컬 설치 (개발 빌드 전용)
 데몬
   run                                                             systemd 가 실행
   version
@@ -180,9 +183,9 @@ func main() {
 	case "renew":
 		fs.BoolVar(&ifDue, "if-due", false, "잔여 30일 이하일 때만")
 		fs.BoolVar(&rekey, "rekey", false, "새 키로 갱신")
-	case "cert", "driver":
+	case "cert", "driver", "cmdlink":
 		fs.BoolVar(&asJSON, "json", false, "JSON 출력")
-		fs.StringVar(&file, "file", "", "driver install: 팩 파일 (driver.tar.gz)")
+		fs.StringVar(&file, "file", "", "driver/cmdlink install: 팩 파일 (driver.tar.gz, cmdlink.tar.gz)")
 	case "config":
 		fs.BoolVar(&rendered, "rendered", false, "렌더링 결과도 보인다")
 	case "logs":
@@ -454,6 +457,8 @@ func main() {
 		}
 	case "driver":
 		runDriver(ctx, a, pos, asJSON, file, audited)
+	case "cmdlink":
+		runCmdLink(ctx, a, pos, asJSON, file, audited)
 	case "ui":
 		os.Exit(tui.Run(ctx, a, tui.Options{Once: once, AuditArgs: auditArgs}))
 	case "diag":
@@ -490,20 +495,9 @@ func runDriver(ctx context.Context, a *agent.Agent, pos []string, asJSON bool, f
 			fmt.Println(string(b))
 			return
 		}
-		fmt.Printf("%-10s %-9s %-9s %-11s %-14s %s\n", "이름", "버전", "다이제스트", "권한", "검수", "상태")
+		fmt.Printf("%-10s %-9s %-9s %-16s %s\n", "이름", "버전", "다이제스트", "검수", "상태")
 		for _, d := range list {
-			perm := strings.Join(d.Caps, ",")
-			if d.AllowWrite {
-				perm += "(쓰기허용)"
-			}
-			dg := strings.TrimPrefix(d.Digest, "sha256:")
-			if len(dg) > 7 {
-				dg = dg[:7]
-			}
-			if d.Dev {
-				dg += "*"
-			}
-			fmt.Printf("%-10s %-9s %-9s %-11s %-14s %s\n", d.Name, d.Version, dg, perm, d.Review, d.Status)
+			fmt.Printf("%-10s %-9s %-9s %-16s %s\n", d.Name, d.Version, shortDigest(d.Digest, d.Dev), fmt.Sprintf("%s(%d인)", d.Review, d.Reviewers), d.Status)
 		}
 		if len(list) == 0 {
 			fmt.Println("(적용된 드라이버 팩 없음)")
@@ -536,5 +530,75 @@ func runDriver(ctx context.Context, a *agent.Agent, pos []string, asJSON bool, f
 		fmt.Printf("드라이버 %s 를 설치했다 (무서명, 개발 빌드).\n", what)
 	default:
 		die(2, "사용: driver ls|show NAME|rollback NAME|install --file PACK.tgz --dev")
+	}
+}
+
+func shortDigest(d string, dev bool) string {
+	dg := strings.TrimPrefix(d, "sha256:")
+	if len(dg) > 7 {
+		dg = dg[:7]
+	}
+	if dev {
+		dg += "*"
+	}
+	return dg
+}
+
+// runCmdLink 는 cmdlink ls|show|rollback|install 이다 (B16-4, INTERFACES-v2.3 §3).
+func runCmdLink(ctx context.Context, a *agent.Agent, pos []string, asJSON bool, file string, audited func(string, error)) {
+	sub := ""
+	if len(pos) > 0 {
+		sub = pos[0]
+	}
+	switch sub {
+	case "ls":
+		list, err := a.CmdLinks(ctx)
+		if err != nil {
+			die(1, "%v", err)
+		}
+		if asJSON {
+			for i := range list {
+				list[i].Manifest = nil
+			}
+			b, _ := json.MarshalIndent(list, "", "  ")
+			fmt.Println(string(b))
+			return
+		}
+		fmt.Printf("%-10s %-9s %-9s %-18s %-16s %s\n", "이름", "버전", "다이제스트", "검수", "cmd 상태", "장치")
+		for _, l := range list {
+			fmt.Printf("%-10s %-9s %-9s %-18s %-16s %s\n", l.Name, l.Version, shortDigest(l.Digest, l.Dev),
+				fmt.Sprintf("%s(%d인)", l.Review, l.Reviewers), l.Status, strings.Join(l.Devices, ","))
+		}
+		if len(list) == 0 {
+			fmt.Println("(적용된 명령 링크 팩 없음)")
+		}
+	case "show":
+		if len(pos) < 2 {
+			die(2, "사용: cmdlink show NAME")
+		}
+		ci, raw, sig, err := a.CmdLinkShow(ctx, pos[1])
+		if err != nil {
+			die(agent.CodeOf(err), "%v", err)
+		}
+		fmt.Printf("# %s %s (%s)\n# 서명: %s\n# 장치: %s\n", ci.Name, ci.Version, ci.Digest, sig, strings.Join(ci.Devices, ", "))
+		if ci.Previous != "" {
+			fmt.Printf("# 직전 다이제스트: %s\n", ci.Previous)
+		}
+		fmt.Print(raw)
+	case "rollback":
+		if len(pos) < 2 {
+			die(2, "사용: cmdlink rollback NAME")
+		}
+		audited("cmdlink rollback", a.CmdLinkRollback(ctx, pos[1]))
+		fmt.Printf("명령 링크 %s 를 직전 버전으로 되돌렸다.\n", pos[1])
+	case "install":
+		if file == "" {
+			die(2, "사용: cmdlink install --file PACK.tgz --dev")
+		}
+		what, err := a.CmdLinkInstallDev(ctx, file)
+		audited("cmdlink install", err)
+		fmt.Printf("명령 링크 %s 를 설치했다 (무서명, 개발 빌드).\n", what)
+	default:
+		die(2, "사용: cmdlink ls|show NAME|rollback NAME|install --file PACK.tgz --dev")
 	}
 }

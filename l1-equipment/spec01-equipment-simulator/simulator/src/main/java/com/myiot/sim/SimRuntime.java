@@ -5,8 +5,8 @@ import com.myiot.sim.config.SimConfig;
 import com.myiot.sim.engine.SignalEngine;
 import com.myiot.sim.engine.VirtualPlc;
 import com.myiot.sim.fault.FaultService;
-import com.myiot.sim.modbus.ModbusTcpServer;
-import com.myiot.sim.opcua.PlcOpcUaServer;
+import com.myiot.sim.protocol.ProtocolHost;
+import com.myiot.sim.protocol.ProtocolRegistry;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.DistributionSummary;
 import io.micrometer.core.instrument.Gauge;
@@ -28,16 +28,13 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /**
- * 시뮬레이터 실행부: 설정 읽기, 신호 엔진 100ms 틱, 가상 PLC별 OPC UA·Modbus 서버, 접속 끊기 장애 반영, 지표.
+ * 시뮬레이터 실행부: 설정 읽기, 신호 엔진 100ms 틱, 가상 PLC별 프로토콜 서버, 접속 끊기 장애 반영, 지표.
+ * 프로토콜 서버는 {@link ProtocolRegistry}(ServiceLoader)로 찾고 PLC마다 설정 {@code protocol:}대로 연다 (B16-9).
+ * 이 클래스는 개별 프로토콜(OPC UA, Modbus, demo …)을 모른다.
  */
 @Component
 public class SimRuntime {
     private static final Logger log = LoggerFactory.getLogger(SimRuntime.class);
-
-    /** 가상 PLC 1대의 서버 묶음. */
-    public record Servers(PlcOpcUaServer opcua, ModbusTcpServer modbus) {
-        public boolean listening() { return opcua.isRunning() && modbus.isRunning(); }
-    }
 
     private final Path configPath;
     private final Path csvDir;
@@ -47,7 +44,8 @@ public class SimRuntime {
     private SimConfig config;
     private SignalEngine engine;
     private FaultService faults;
-    private final Map<String, Servers> servers = new LinkedHashMap<>();
+    private ProtocolRegistry protocols;
+    private final Map<String, ProtocolHost> servers = new LinkedHashMap<>();
     private final ScheduledExecutorService ticker = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "sim-tick");
         t.setDaemon(true);
@@ -79,18 +77,22 @@ public class SimRuntime {
         faults.setOnChange(this::reconcile);
         long t0 = System.currentTimeMillis();
         engine.step(t0);
+        protocols = ProtocolRegistry.discover();
+        log.info("프로토콜 서버: {}", protocols.names());
+        List<ProtocolRegistry.Binding> plan = protocols.plan(engine.plcs());
         for (VirtualPlc p : engine.plcs()) {
-            Servers s = new Servers(new PlcOpcUaServer(p, opcuaHosts, p.opcuaPort), new ModbusTcpServer(p, p.modbusPort));
-            s.opcua().start();
-            s.modbus().start();
-            servers.put(p.deviceId, s);
+            ProtocolHost h = new ProtocolHost(p, plan, engine.plcs(), opcuaHosts);
+            servers.put(p.deviceId, h);
+            h.start();
             p.setCommandListener(this::countCommand);
-            Gauge.builder("sim_clients", s, x -> x.opcua().sessions()).tag("plc", p.deviceId).tag("protocol", "opcua")
-                    .description("접속 중인 클라이언트 수").register(meters);
-            Gauge.builder("sim_clients", s, x -> x.modbus().connections()).tag("plc", p.deviceId).tag("protocol", "modbus")
-                    .description("접속 중인 클라이언트 수").register(meters);
-            log.info("가상 PLC {} ({}): OPC UA {} ns={}, Modbus {}, 태그 {}개, 명령 영역 {} / HR {}",
-                    p.deviceId, p.template, s.opcua().endpoint(), p.namespaceIndex, p.modbusPort, p.tagCount(), p.commandBase, p.commandModbusBase);
+            List<String> eps = new java.util.ArrayList<>();
+            for (String proto : h.protocols()) {
+                Gauge.builder("sim_clients", h, x -> x.clients(proto)).tag("plc", p.deviceId).tag("protocol", proto)
+                        .description("접속 중인 클라이언트 수").register(meters);
+                eps.add(proto + " " + h.endpoint(proto));
+            }
+            log.info("가상 PLC {} ({}): {}, ns={}, 태그 {}개, 명령 영역 {} / HR {}",
+                    p.deviceId, p.template, eps, p.namespaceIndex, p.tagCount(), p.commandBase, p.commandModbusBase);
         }
         Gauge.builder("sim_plcs", engine, e -> e.plcs().size()).description("가상 PLC 수").register(meters);
         Gauge.builder("sim_tags", engine, SignalEngine::totalTags).description("태그 수").register(meters);
@@ -129,18 +131,10 @@ public class SimRuntime {
     public void reconcile() {
         lifecycle.submit(() -> {
             for (VirtualPlc p : engine.plcs()) {
-                Servers s = servers.get(p.deviceId);
-                if (s == null) continue;
+                ProtocolHost h = servers.get(p.deviceId);
+                if (h == null) continue;
                 try {
-                    if (p.isDisconnected() && (s.opcua().isRunning() || s.modbus().isRunning())) {
-                        s.modbus().stop();
-                        s.opcua().stop();
-                        log.warn("{}: 접속 끊기 장애 시작 (OPC UA·Modbus 닫음)", p.deviceId);
-                    } else if (!p.isDisconnected() && !s.listening()) {
-                        s.opcua().start();
-                        s.modbus().start();
-                        log.info("{}: 접속 복귀 (OPC UA·Modbus 다시 엶)", p.deviceId);
-                    }
+                    h.reconcile();
                 } catch (Exception e) {
                     log.error("{}: 서버 전환 실패: {}", p.deviceId, e.toString());
                 }
@@ -152,10 +146,7 @@ public class SimRuntime {
     void stop() {
         ticker.shutdownNow();
         lifecycle.shutdownNow();
-        for (Servers s : servers.values()) {
-            s.modbus().stop();
-            s.opcua().stop();
-        }
+        for (ProtocolHost h : servers.values()) h.close();
     }
 
     public SimConfig config() { return config; }
@@ -164,10 +155,13 @@ public class SimRuntime {
 
     public FaultService faults() { return faults; }
 
-    public Servers servers(String deviceId) { return servers.get(deviceId); }
+    /** 가상 PLC 1대의 프로토콜 서버 묶음. */
+    public ProtocolHost servers(String deviceId) { return servers.get(deviceId); }
+
+    public ProtocolRegistry protocols() { return protocols; }
 
     public boolean listening(String deviceId) {
-        Servers s = servers.get(deviceId);
+        ProtocolHost s = servers.get(deviceId);
         return s != null && s.listening();
     }
 

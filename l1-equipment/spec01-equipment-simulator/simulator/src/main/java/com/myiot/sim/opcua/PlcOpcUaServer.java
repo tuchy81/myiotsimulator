@@ -1,6 +1,10 @@
 package com.myiot.sim.opcua;
 
 import com.myiot.sim.engine.VirtualPlc;
+import com.myiot.sim.protocol.CommandAreaAccess;
+import com.myiot.sim.protocol.ProtocolContext;
+import com.myiot.sim.protocol.ProtocolFaults;
+import com.myiot.sim.protocol.ProtocolServer;
 import java.io.File;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -22,21 +26,35 @@ import org.eclipse.milo.opcua.stack.server.security.DefaultServerCertificateVali
 
 /**
  * 가상 PLC 1대의 OPC UA 서버 (Eclipse Milo). 엔드포인트 {@code opc.tcp://{host}:{port}}, 보안 None, 익명 (스펙 00 §3.1 개발 기준).
- * 접속 끊기 장애에서는 서버를 내리고, 복귀할 때 새로 만든다.
+ * 접속 끊기 장애에서는 서버를 내리고, 복귀할 때 새로 만든다. 프로토콜 서버 SPI 이름은 {@code opcua} (B16-9).
  */
-public final class PlcOpcUaServer {
+public final class PlcOpcUaServer implements ProtocolServer {
     private final VirtualPlc plc;
     private final List<String> hosts;
     private final int port;
+    private final CommandAreaAccess cmd;
+    private final ProtocolFaults faults;
     private OpcUaServer server;
     private PlcNamespace namespace;
 
     public PlcOpcUaServer(VirtualPlc plc, List<String> hosts, int port) {
+        this(plc, hosts, port, new CommandAreaAccess(plc), ProtocolFaults.of(plc));
+    }
+
+    public PlcOpcUaServer(ProtocolContext ctx) {
+        this(ctx.plc(), ctx.advertisedHosts().isEmpty() ? List.of("localhost") : ctx.advertisedHosts(), ctx.port(),
+                ctx.commandArea(), ctx.faults());
+    }
+
+    private PlcOpcUaServer(VirtualPlc plc, List<String> hosts, int port, CommandAreaAccess cmd, ProtocolFaults faults) {
         this.plc = plc;
         this.hosts = hosts;
         this.port = port;
+        this.cmd = cmd;
+        this.faults = faults;
     }
 
+    @Override
     public synchronized void start() throws Exception {
         if (server != null) return;
         Set<EndpointConfiguration> endpoints = new LinkedHashSet<>();
@@ -71,7 +89,7 @@ public final class PlcOpcUaServer {
         int next = s.getNamespaceTable().toArray().length;
         if (next > plc.namespaceIndex) throw new IllegalStateException(plc.deviceId + ": namespaceIndex " + plc.namespaceIndex + " 를 쓸 수 없다");
         for (int i = next; i < plc.namespaceIndex; i++) s.getNamespaceTable().addUri("urn:myiot:sim:reserved:" + i);
-        PlcNamespace ns = new PlcNamespace(s, plc);
+        PlcNamespace ns = new PlcNamespace(s, plc, cmd, faults);
         if (ns.getNamespaceIndex().intValue() != plc.namespaceIndex)
             throw new IllegalStateException(plc.deviceId + ": 네임스페이스 번호가 " + ns.getNamespaceIndex() + " 로 잡혔다");
         ns.startup();
@@ -92,14 +110,22 @@ public final class PlcOpcUaServer {
         namespace = null;
     }
 
+    @Override
+    public void close() { stop(); }
+
+    @Override
     public synchronized boolean isRunning() { return server != null; }
 
     public synchronized int sessions() {
         return server == null ? 0 : server.getSessionManager().getAllSessions().size();
     }
 
+    @Override
+    public int clients() { return sessions(); }
+
     public int port() { return port; }
 
+    @Override
     public String endpoint() { return "opc.tcp://" + hosts.get(0) + ":" + port; }
 
     public int namespaceIndex() { return plc.namespaceIndex; }

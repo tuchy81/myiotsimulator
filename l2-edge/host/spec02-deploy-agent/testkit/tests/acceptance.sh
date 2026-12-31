@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 스펙 02 수용 시험 (S2-01 … S2-14, B14 S2-18·21–23·25–34, B05 S3-19·20·22) — 시험 키트(레지스트리 + 모의 EST + 엣지 호스트 DinD) 위에서 돈다.
+# 스펙 02 수용 시험 (S2-01 … S2-14, B14 S2-18·21–23·25–34, B05 S3-19·20·22, B16 S0-22·S3-19(SIGHUP)·S3-33·S3-34·S3-38·S3-39) — 시험 키트 위에서 돈다.
 # 올리기 → 확인 → down -v 까지 한 번에 한다. 반드시 잠금을 잡고 실행한다:
 #   flock /tmp/iiot-docker.lock l2-edge/host/spec02-deploy-agent/testkit/tests/acceptance.sh
 # KEEP=1 이면 끝나도 내리지 않는다 (디버깅용).
@@ -65,7 +65,7 @@ sed 's/^/    /' /tmp/s2-enroll.txt
 check "S2-01 enroll 종료 코드 0" eq "$RC" 0
 check "S2-01 상태 RUNNING" eq "$(st 'd["state"]')" RUNNING
 check "S2-01 인증서 CN" eq "$(E sh -c 'openssl x509 -in /etc/iiot/certs/edge.crt -noout -subject 2>/dev/null' | grep -c "CN *= *$EDGE")" 1
-check "S2-01 컨테이너 2개 healthy" wait_for 30 '[ "$(st "sorted((c[\"name\"],c[\"health\"]) for c in d[\"containers\"])")" = "[('"'collector-opcua', 'healthy'), ('uplink', 'healthy')"']" ]'
+check "S2-01 컨테이너 2개 healthy" wait_for 30 '[ "$(st "sorted((c[\"name\"],c[\"health\"]) for c in d[\"containers\"])")" = "[('"'uplink', 'healthy'), ('vendor-hello', 'healthy')"']" ]'
 check "S2-01 5분 이내 ($((T1 - T0))초)" test $((T1 - T0)) -lt 300
 check "S2-01 .env 에 허용된 키만, 엣지 ID 없음" eq "$(E sh -c "cut -d= -f1 /opt/iiot/current/render/.env | tr '\n' ' '; grep -c $EDGE /opt/iiot/current/render/.env")" \
   "IIOT_REGISTRY IIOT_BROKER_URL COMPOSE_PROFILES IIOT_JOURNAL_RETAIN_HOURS IIOT_JOURNAL_REPLAY_FACTOR IIOT_JOURNAL_REWIND_SECONDS IIOT_CONTRACT_VER 0"
@@ -88,7 +88,11 @@ E grep -e "인증서 갱신 완료" -e "uplink 재시작" /var/log/iiot-agent.lo
 check "S2-12 갱신 뒤에도 healthy" wait_for 30 'agent status'
 
 echo "== S2-14 지표 파일: 주기 갱신, 스키마 =="
-M1=$(E cat /run/iiot/host-metrics.json); sleep 7; M2=$(E cat /run/iiot/host-metrics.json)
+# 감사 기록(lastLocalOp)도 같은 파일을 고쳐 쓰므로, 바로 앞 시험의 조작과 겹치면 ts 간격이 주기와 다를 수 있다. 최대 3번 다시 잰다.
+for _try in 1 2 3; do
+  M1=$(E cat /run/iiot/host-metrics.json); sleep 7; M2=$(E cat /run/iiot/host-metrics.json)
+  python3 -c 'import sys,json; a=json.loads(sys.argv[1])["ts"]; b=json.loads(sys.argv[2])["ts"]; assert 4000 <= b-a <= 12000' "$M1" "$M2" 2>/dev/null && break
+done
 check "S2-14 스키마 (스펙 00 §9)" python3 -c '
 import sys, json
 m = json.loads(sys.argv[1])
@@ -119,7 +123,7 @@ check "S2-04 번들을 풀지 않았다" eq "$(E sh -c "ls -d '/opt/iiot/release
 echo "== S2-05 포트 게시 번들 → 정책 검사에서 거부 =="
 "$KIT" push bad-ports >/dev/null 2>&1
 check "S2-05 sync 종료 코드 20" eq "$(sync_rc)" 20
-check "S2-05 R2 위반 메시지" grep -q "R2 collector-opcua: ports is forbidden" /tmp/s2-out.txt
+check "S2-05 R2 위반 메시지" grep -q "R2 vendor-hello: ports is forbidden" /tmp/s2-out.txt
 check "S2-05 현재 릴리스 유지" eq "$(st 'd["state"]+" "+d["deployRev"]')" "RUNNING $V1"
 "$KIT" push bad-foreign >/dev/null 2>&1
 check "S2-05b 다른 레지스트리 이미지 → 20" eq "$(sync_rc)" 20
@@ -149,13 +153,13 @@ echo "== S2-10 프로파일 변경 → 해당 서비스만 추가·제거 =="
 UID0=$(cid uplink)
 "$KIT" push-config edge-config-core-only.yaml >/dev/null 2>&1
 check "S2-10 sync 0" eq "$(sync_rc)" 0
-check "S2-10 collector-opcua 제거" eq "$(cid collector-opcua | wc -l)" 0
+check "S2-10 vendor-hello 제거" eq "$(cid vendor-hello | wc -l)" 0
 check "S2-10 uplink 는 그대로 (같은 컨테이너)" eq "$(cid uplink)" "$UID0"
 check "S2-10 COMPOSE_PROFILES=core" eq "$(E grep COMPOSE_PROFILES /opt/iiot/current/render/.env)" "COMPOSE_PROFILES=core"
 check "S2-10 커넥터 파일 제거" eq "$(E sh -c 'ls /opt/iiot/current/render/connectors | wc -l')" 0
 "$KIT" push-config edge-config.yaml >/dev/null 2>&1
 check "S2-10 다시 켬: sync 0" eq "$(sync_rc)" 0
-check "S2-10 collector-opcua 추가, uplink 그대로" eq "$(cid collector-opcua | wc -l) $(cid uplink)" "1 $UID0"
+check "S2-10 vendor-hello 추가, uplink 그대로" eq "$(cid vendor-hello | wc -l) $(cid uplink)" "1 $UID0"
 C2=$(st 'd["configRev"]')
 
 echo "== S2-11 다른 엣지의 설정 번들 → CONFIG_INVALID, 현재 설정 유지 =="
@@ -211,9 +215,9 @@ echo "== S2-09 컨테이너를 손으로 삭제 → 주기 동기화가 복구 =
 E sed -i 's/sync: .*/sync: 10s/' /etc/iiot/agent.yaml
 E pkill -f "iiot-agent ru[n]"
 sleep 4
-E docker rm -f "$(cid collector-opcua)" >/dev/null
+E docker rm -f "$(cid vendor-hello)" >/dev/null
 T0=$(date +%s)
-check "S2-09 복구됨" wait_for 120 '[ "$(E docker inspect --format "{{.State.Health.Status}}" "$(cid collector-opcua)")" = healthy ]'
+check "S2-09 복구됨" wait_for 120 '[ "$(E docker inspect --format "{{.State.Health.Status}}" "$(cid vendor-hello)")" = healthy ]'
 T1=$(date +%s)
 check "S2-09 5분 이내 ($((T1 - T0))초, sync 간격 10초)" test $((T1 - T0)) -lt 300
 
@@ -291,37 +295,90 @@ check "S2-19 꾸러미 토큰이 디스크·로그에 없다" eq "$(E sh -c 'gre
 check "unenroll --purge --yes (다른 루트) → 0, 인증서 삭제" eq "$(rc_of docker exec "$CT" iiot-agent --root /tmp/p13 unenroll --purge --yes) $(E sh -c 'ls /tmp/p13/etc/iiot/certs/edge.crt 2>/dev/null | wc -l')" "0 0"
 check "다른 루트 unenroll 이 본 엣지 컨테이너를 건드리지 않는다" agent status
 
-echo "== B05 드라이버 팩 (번들 2.0) =="
+echo "== S0-20·S0-21 공용 시험 벡터 (Go 단위 시험이 통과시킨다: internal/edgeconfig, internal/connschema) =="
+check "migrate-config: v1 → v2 (종료 0)" eq "$(rc_of "$KIT" bundlectl migrate-config --file /configs/v1/edge-config-v1.yaml)" 0
+check "migrate-config 결과에 commandLinks·addr" eq "$(grep -c -e '^commandLinks:' -e 'addr:' /tmp/s2-out.txt)" 2
+check "S0-22 iiot/v1 설정 게시 거부 (bundlectl 종료 1)" eq "$(rc_of "$KIT" push-config v1/edge-config-v1.yaml)" 1
+check "S0-22 사유: migrator 안내" grep -q "convert it with the migrator" /tmp/s2-out.txt
+
+echo "== B05 수집 드라이버 팩 (공통 번들 3.0.0) =="
 "$KIT" push hello2 >/dev/null 2>&1
-"$KIT" push-driver opcua 1.0.0 >/dev/null 2>&1
+"$KIT" push-driver opcua 2.0.0 >/dev/null 2>&1
 "$KIT" push-config edge-config-drivers.yaml >/dev/null 2>&1
-check "번들 2.0 + 드라이버 opcua → sync 0" eq "$(sync_rc)" 0
+check "번들 3.0.0 + 드라이버 opcua → sync 0" eq "$(sync_rc)" 0
 tail -n 4 /tmp/s2-out.txt | sed 's/^/    /'
 check "collector-opcua 가 드라이버 팩에서 healthy" wait_for 30 '[ "$(E docker inspect --format "{{.State.Health.Status}}" "$(cid collector-opcua)")" = healthy ]'
-check "compose.drivers.yaml, ACL, uplink.yaml 렌더링" eq "$(E sh -c 'ls /opt/iiot/current/render/compose.drivers.yaml /opt/iiot/current/render/localbus/acl.drivers /opt/iiot/current/render/uplink.yaml | wc -l')" 3
-check "드라이버 컨테이너가 팩을 읽기 전용으로 본다" E docker exec "$(cid collector-opcua)" sh -c 'ls /opt/iiot/driver/lib && ! touch /opt/iiot/driver/x 2>/dev/null'
-B2=$(st 'd["deployRev"]'); UP0=$(started uplink); OP0=$(started collector-opcua)
+check "compose.drivers.yaml, compose.cmd.yaml, ACL, uplink.yaml 렌더링" eq "$(E sh -c 'ls /opt/iiot/current/render/compose.drivers.yaml /opt/iiot/current/render/compose.cmd.yaml /opt/iiot/current/render/localbus/acl.drivers /opt/iiot/current/render/uplink.yaml | wc -l')" 4
+check "드라이버 ACL 에 쓰기 줄 없음 (INTERFACES-v2.3 §6)" eq "$(E grep -c -e cmd/ /opt/iiot/current/render/localbus/acl.drivers)" 0
+check "드라이버 컨테이너가 팩을 읽기 전용으로 본다" E docker exec "$(cid collector-opcua)" sh -c 'ls /opt/iiot/driver/lib /opt/iiot/driver/schema && ! touch /opt/iiot/driver/x 2>/dev/null'
+B2=$(st 'd["deployRev"]'); UP0=$(started uplink); OP0=$(started collector-opcua); LB0=$(started localbus)
 "$KIT" push-driver xgt 1.0.0 >/dev/null 2>&1
 "$KIT" push-config edge-config-drivers-xgt.yaml >/dev/null 2>&1
 check "S3-19 xgt 추가 → sync 0" eq "$(sync_rc)" 0
 check "S3-19 collector-xgt 1개 생성" wait_for 30 '[ "$(cid collector-xgt | wc -l)" = 1 ]'
 check "S3-19 번들 다이제스트 그대로" eq "$(st 'd["deployRev"]')" "$B2"
-check "S3-19 다른 컨테이너 재시작 0 (uplink, collector-opcua)" eq "$(started uplink) $(started collector-opcua)" "$UP0 $OP0"
+check "S3-19 다른 컨테이너 재시작 0 (uplink, collector-opcua, localbus)" eq "$(started uplink) $(started collector-opcua) $(started localbus)" "$UP0 $OP0 $LB0"
+check "S3-19 localbus 는 SIGHUP 으로 새 계정 c01-xgt 를 읽었다" wait_for 10 'E docker logs "$(cid localbus)" 2>&1 | grep -q "localbus loaded: c01-opcua c01-xgt"'
+check "S3-19 SIGHUP 대체 재시작 경고 없음" eq "$(E grep -c "SIGHUP 재적재를 확인하지 못했다" /var/log/iiot-agent.log)" 0
 check "driver ls → opcua, xgt" eq "$(E iiot-agent driver ls --json | python3 -c 'import sys,json; print(",".join(d["name"] for d in json.load(sys.stdin)))')" "opcua,xgt"
 OPD=$(st 'd["drivers"]["opcua"]')
-"$KIT" push-driver opcua 1.0.1 unsigned >/dev/null 2>&1
+"$KIT" push-driver opcua 2.0.1 unsigned >/dev/null 2>&1
 check "S3-20 서명 없는 팩 → 20" eq "$(sync_rc)" 20
 check "S3-20 사유: signature" grep -q "signature" /tmp/s2-out.txt
-"$KIT" push-driver opcua 1.0.2 bundlekey >/dev/null 2>&1
+"$KIT" push-driver opcua 2.0.2 bundlekey >/dev/null 2>&1
 check "S3-20 번들 키로 서명한 팩 → 20" eq "$(sync_rc)" 20
 check "S3-20 기존 드라이버 유지, 풀지 않음" eq "$(st 'd["drivers"]["opcua"]') $(E sh -c 'ls /opt/iiot/drivers/opcua | wc -l')" "$OPD 1"
+"$KIT" push-driver opcua 2.0.3 noschema >/dev/null 2>&1
+check "S3-34 bundlectl 은 스키마 없는 팩 게시를 거부 (1)" eq "$(rc_of "$KIT" bundlectl push-driver --dir /work/drv-opcua-2.0.3 --registry "$REG" --plain-http --no-sign)" 1
+check "S3-34 bundlectl 사유: D-4" grep -q "D-4" /tmp/s2-out.txt
+check "S3-34 스키마 없는 팩 (미러에 직접) → C15 20" eq "$(sync_rc)" 20
+check "S3-34 사유: schema/connector.schema.json" grep -q "schema/connector.schema.json" /tmp/s2-out.txt
+"$KIT" push-driver opcua 2.0.4 spi1 >/dev/null 2>&1
+check "S3-34 SPI 1 팩 → 20" eq "$(sync_rc)" 20
+check "S3-34 사유: spiVersion" grep -q "spiVersion 1 not supported" /tmp/s2-out.txt
+check "S3-34 기존 드라이버 유지" eq "$(st 'd["drivers"]["opcua"]+" "+d["state"]')" "$OPD RUNNING"
 XG0=$(started collector-xgt)
-"$KIT" push-driver opcua 1.0.3 broken >/dev/null 2>&1
+"$KIT" push-driver opcua 2.0.5 broken >/dev/null 2>&1
 check "S3-22 헬스 미통과 드라이버 → 21" eq "$(sync_rc)" 21
 check "S3-22 그 드라이버만 직전 버전" eq "$(st 'd["drivers"]["opcua"]+" "+d["state"]')" "$OPD RUNNING"
 check "S3-22 다른 서비스 무중단 (uplink, collector-xgt)" eq "$(started uplink) $(started collector-xgt)" "$UP0 $XG0"
 check "S3-22 collector-opcua 다시 healthy" wait_for 40 '[ "$(E docker inspect --format "{{.State.Health.Status}}" "$(cid collector-opcua)")" = healthy ]'
 check "driver rollback xgt (직전 없음) → 22" eq "$(rc_of agent driver rollback xgt)" 22
+"$KIT" push-driver opcua 2.0.6 >/dev/null 2>&1   # ring-25 를 정상 팩으로 되돌린다 (실패 다이제스트는 다시 시도하지 않으므로)
+check "opcua 2.0.6 → sync 0" eq "$(sync_rc) $(st 'd["state"]')" "0 RUNNING"
+
+echo "== S3-33 팩 스키마 위반 설정 (콘솔 우회) =="
+C3=$(st 'd["configRev"]'); OP1=$(started collector-opcua)
+"$KIT" push-config edge-config-schema-bad.yaml >/dev/null 2>&1
+check "S3-33 sync → 20" eq "$(sync_rc)" 20
+check "S3-33 사유: endpoint 경로" grep -q 'devices\[PLC-03\].endpoint: does not match' /tmp/s2-out.txt
+check "S3-33 사유: params.security 경로" grep -q 'devices\[PLC-03\].params.security: must be one of' /tmp/s2-out.txt
+check "S3-33 CONFIG_INVALID, 설정 유지, 수집 유지" eq "$(st 'd["state"]+" "+d["configRev"]') $(started collector-opcua)" "CONFIG_INVALID $C3 $OP1"
+
+echo "== B16-4 명령 링크 팩 =="
+"$KIT" push-cmdlink demo 2.0.0 >/dev/null 2>&1
+"$KIT" push-config edge-config-cmdlink.yaml >/dev/null 2>&1
+check "명령 링크 demo → sync 0, RUNNING" eq "$(sync_rc) $(st 'd["state"]')" "0 RUNNING"
+LKD=$(st 'd["cmdlinks"]["demo"]')
+check "cmd 컨테이너 healthy" wait_for 30 '[ "$(E docker inspect --format "{{.State.Health.Status}}" "$(cid cmd)")" = healthy ]'
+check "cmd 가 링크를 /opt/iiot/cmdlinks/demo 에 읽기 전용으로 본다" E docker exec "$(cid cmd)" sh -c 'ls /opt/iiot/cmdlinks/demo/lib && ! touch /opt/iiot/cmdlinks/demo/x 2>/dev/null && test "$CMD_LINKS" = demo'
+check "R13 마운트 형식" E grep -q "/opt/iiot/cmdlinks/demo/${LKD#sha256:}:/opt/iiot/cmdlinks/demo:ro" /opt/iiot/current/render/compose.cmd.yaml
+check "cmdlink ls → demo (2인 검수)" eq "$(E iiot-agent cmdlink ls --json | python3 -c 'import sys,json; print(",".join(d["name"]+":"+str(d["reviewers"]) for d in json.load(sys.stdin)))')" "demo:2"
+"$KIT" push-cmdlink demo 2.0.1 bundlekey >/dev/null 2>&1
+check "S3-38 번들 키로 서명한 링크 → 20" eq "$(sync_rc)" 20
+check "S3-38 사유: signature" grep -q "signature" /tmp/s2-out.txt
+"$KIT" push-cmdlink demo 2.0.2 reviewers1 >/dev/null 2>&1
+check "S3-38 bundlectl 은 1인 검수 링크 게시를 거부 (1)" eq "$(rc_of "$KIT" bundlectl push-cmdlink --dir /work/lnk-demo-2.0.2 --registry "$REG" --plain-http --no-sign)" 1
+check "S3-38 1인 검수 링크 → 20" eq "$(sync_rc)" 20
+check "S3-38 사유: review.reviewers" grep -q "review.reviewers must be >= 2 for a command link" /tmp/s2-out.txt
+check "S3-38 기존 링크 유지, 풀지 않음" eq "$(st 'd["cmdlinks"]["demo"]') $(E sh -c 'ls /opt/iiot/cmdlinks/demo | wc -l')" "$LKD 1"
+OP2=$(started collector-opcua); XG2=$(started collector-xgt)
+"$KIT" push-cmdlink demo 2.0.3 broken >/dev/null 2>&1
+check "S3-39 헬스 미통과 링크 → 21" eq "$(sync_rc)" 21
+check "S3-39 그 링크만 직전 버전" eq "$(st 'd["cmdlinks"]["demo"]+" "+d["state"]')" "$LKD RUNNING"
+check "S3-39 수집 무중단 (collector-opcua, collector-xgt)" eq "$(started collector-opcua) $(started collector-xgt)" "$OP2 $XG2"
+check "S3-39 cmd 다시 healthy" wait_for 40 '[ "$(E docker inspect --format "{{.State.Health.Status}}" "$(cid cmd)")" = healthy ]'
+check "cmdlink rollback demo (직전 없음) → 22" eq "$(rc_of agent cmdlink rollback demo)" 22
 
 echo "== diag, status =="
 check "diag 종료 코드 0" eq "$(rc_of agent diag --out /tmp/diag.tgz)" 0

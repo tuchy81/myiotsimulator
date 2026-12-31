@@ -1,0 +1,16 @@
+# 명령 링크 덧씌움 템플릿 (B16-4, INTERFACES-v2.3 §2, R13). Go text/template. C15가 엣지 설정의 commandLinks를 받아 풀고
+# 한 번 실행해 render/compose.cmd.yaml을 만든다. 실행: -f compose.yaml -f render/compose.drivers.yaml -f render/compose.cmd.yaml
+# 변수: .Links = [{Name, Version, Digest(hex, sha256: 없음)}]. 링크가 없으면 services: {} (명령 없는 엣지).
+# cmd 서비스에 링크 디렉터리를 읽기 전용으로 붙이는 것 말고는 아무것도 바꾸지 않는다 (R13). 사람이 고치지 않는다.
+{{- if .Links }}
+services:
+  cmd:
+    environment:
+      CMD_LINKS: "{{ range $i, $l := .Links }}{{ if $i }},{{ end }}{{ $l.Name }}{{ end }}"
+    volumes:
+{{- range .Links }}
+      - /opt/iiot/cmdlinks/{{ .Name }}/{{ .Digest }}:/opt/iiot/cmdlinks/{{ .Name }}:ro
+{{- end }}
+{{- else }}
+services: {}
+{{- end }}

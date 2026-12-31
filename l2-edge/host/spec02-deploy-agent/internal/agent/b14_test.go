@@ -59,7 +59,7 @@ func TestSyncCheck(t *testing.T) {
 		t.Fatalf("no change: %+v %v", res, err)
 	}
 	e.pushBundle("ring-25", compose("v2"), "1.0.0", true)
-	e.pushConfig(edgeConfig(edge, "ring-25", "core, conn-opcua, cmd"), true)
+	e.pushConfig(edgeConfig(edge, "ring-25", "core, vendor-x, cmd"), true)
 	stBefore, _ := os.ReadFile(e.a.P.StateFile())
 	ups, restarts := len(e.d.ups), len(e.d.restarted)
 	res, err = e.a.SyncWith(context.Background(), SyncOpts{Check: true})
@@ -228,7 +228,7 @@ func (e *env) pack(token string) *EnrollPack {
 // S2-18: raCaSha256 변조 → 중단(30), 토큰 미소모. 꾸러미 파일은 성공 직후 지운다. hosts 관리 구역. 토큰은 디스크에 없다.
 func TestEnrollWithPack(t *testing.T) {
 	e := newEnv(t)
-	e.pushConfig(edgeConfig(edge, "ring-25", "core, conn-opcua"), true)
+	e.pushConfig(edgeConfig(edge, "ring-25", "core, vendor-x"), true)
 	e.pushBundle("ring-25", compose("v1"), "1.0.0", true)
 	e.est.AddToken("pack-tok-1", edge, 0, 0)
 	opts := EnrollOpts{PlainHTTP: true, HealthGateSeconds: 1}

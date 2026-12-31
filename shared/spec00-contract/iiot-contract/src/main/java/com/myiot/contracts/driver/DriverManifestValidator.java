@@ -8,29 +8,28 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
-/**
- * driver.yaml 검사 (B05 (5) 3단계). C15(Go)도 같은 규칙을 쓴다.
- * YAML의 "native" 키는 Java 예약어라 nativeLibs로 읽는다.
- */
+/** driver.yaml 검사 (계약 2.0). C15(Go)도 같은 규칙을 쓴다. */
 public final class DriverManifestValidator {
     private static final Set<String> MODES = Set.of("poll", "subscribe");
-    private static final Set<String> CAPS = Set.of("read", "write");
     private static final Set<String> PROTOS = Set.of("tcp", "udp");
+    public static final String SEMVER = "^\\d+\\.\\d+\\.\\d+([-+][0-9A-Za-z.-]+)?$";
 
     private DriverManifestValidator() {}
 
     public static DriverManifest parse(String yaml) {
         DriverManifest m = Yaml.read(yaml, DriverManifest.class);
+        Boolean nat = nativeFlag(yaml);
+        return nat == null ? m : new DriverManifest(m.apiVersion(), m.kind(), m.name(), m.version(), m.spiVersion(), m.minHostVer(),
+                m.maker(), m.mode(), m.egress(), m.resources(), nat, m.review());
+    }
+
+    static Boolean nativeFlag(String yaml) {
         try {
             JsonNode n = Yaml.MAPPER.readTree(yaml);
-            if (n.has("native")) {
-                return new DriverManifest(m.apiVersion(), m.kind(), m.name(), m.version(), m.spiVersion(), m.minHostVer(),
-                        m.maker(), m.mode(), m.capabilities(), m.egress(), m.resources(), n.get("native").asBoolean(), m.review());
-            }
-        } catch (Exception ignored) {
-            // parse 실패는 위 Yaml.read에서 이미 던졌다
+            return n != null && n.has("native") ? n.get("native").asBoolean() : null;
+        } catch (Exception e) {
+            return null;
         }
-        return m;
     }
 
     /** hostVer: 번들이 고정한 수집 호스트 버전 (null이면 minHostVer 검사 생략). expectedName이 null이 아니면 이름 일치 검사. */
@@ -39,18 +38,11 @@ public final class DriverManifestValidator {
         if (m == null) return List.of("empty driver.yaml");
         if (!DriverManifest.API_VERSION.equals(m.apiVersion())) e.add("apiVersion must be " + DriverManifest.API_VERSION);
         if (!DriverManifest.KIND.equals(m.kind())) e.add("kind must be " + DriverManifest.KIND);
-        if (!BundleSpec.isDriverName(m.name())) e.add("name invalid: " + m.name());
-        else if (expectedName != null && !expectedName.equals(m.name())) e.add("name " + m.name() + " does not match " + expectedName);
-        if (m.version() == null || !m.version().matches("^\\d+\\.\\d+\\.\\d+([-+][0-9A-Za-z.-]+)?$")) e.add("version must be semver: " + m.version());
+        common(e, m.name(), expectedName, m.version(), m.egress(), m.nativeLibs());
         if (!DriverManifest.SPI_VERSION.equals(m.spiVersion())) e.add("spiVersion " + m.spiVersion() + " not supported (want " + DriverManifest.SPI_VERSION + ")");
         if (m.minHostVer() != null && hostVer != null && compareSemver(hostVer, m.minHostVer()) < 0)
             e.add("minHostVer " + m.minHostVer() + " > collector-host " + hostVer);
         if (m.mode() == null || !MODES.contains(m.mode())) e.add("mode must be poll|subscribe");
-        if (m.capabilities() == null || m.capabilities().isEmpty() || !CAPS.containsAll(m.capabilities())) e.add("capabilities must be subset of [read, write]");
-        if (m.egress() != null) for (DriverManifest.Egress g : m.egress()) {
-            if (g.proto() == null || !PROTOS.contains(g.proto())) e.add("egress proto must be tcp|udp");
-            if (g.port() == null || g.port() < 1 || g.port() > 65535) e.add("egress port invalid: " + g.port());
-        }
         if (m.resources() != null) {
             try {
                 if (m.resources().cpus() != null && Double.parseDouble(m.resources().cpus()) > DriverManifest.MAX_CPUS)
@@ -62,10 +54,21 @@ public final class DriverManifestValidator {
                 else if (b > DriverManifest.MAX_MEMORY_BYTES) e.add("resources.memory exceeds 1g");
             }
         }
-        if (Boolean.TRUE.equals(m.nativeLibs())) e.add("native libraries are not allowed");
-        if (m.canWrite() && (m.review() == null || !"write".equals(m.review().level())))
-            e.add("write capability requires review.level write");
+        if (m.review() == null || m.review().id() == null || m.review().id().isBlank()) e.add("review.id required");
+        else if (m.review().reviewers() == null || m.review().reviewers() < 1) e.add("review.reviewers must be >= 1");
         return e;
+    }
+
+    /** 수집 드라이버·명령 링크 공통 항목 검사. */
+    public static void common(List<String> e, String name, String expectedName, String version, List<DriverManifest.Egress> egress, Boolean nativeLibs) {
+        if (!BundleSpec.isDriverName(name)) e.add("name invalid: " + name);
+        else if (expectedName != null && !expectedName.equals(name)) e.add("name " + name + " does not match " + expectedName);
+        if (version == null || !version.matches(SEMVER)) e.add("version must be semver: " + version);
+        if (egress != null) for (DriverManifest.Egress g : egress) {
+            if (g.proto() == null || !PROTOS.contains(g.proto())) e.add("egress proto must be tcp|udp");
+            if (g.port() == null || g.port() < 1 || g.port() > 65535) e.add("egress port invalid: " + g.port());
+        }
+        if (Boolean.TRUE.equals(nativeLibs)) e.add("native libraries are not allowed");
     }
 
     /** "512m", "1g", "768M", "1024k", "1073741824" → 바이트. 형식 오류는 -1. */

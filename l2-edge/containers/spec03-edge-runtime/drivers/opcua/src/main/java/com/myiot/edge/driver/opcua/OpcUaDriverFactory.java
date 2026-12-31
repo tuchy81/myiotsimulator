@@ -7,10 +7,10 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.eclipse.milo.opcua.stack.core.Stack;
 
-/** opcua 드라이버 팩의 진입점 (B05). 장치 1대당 {@link OpcUaDriver} 1개. */
+/** opcua 드라이버 팩의 진입점 (B05, 수집 SPI 2). 장치 1대당 {@link OpcUaDriver} 1개. */
 public final class OpcUaDriverFactory implements CollectorDriverFactory {
     public static final String NAME = "opcua";
-    public static final String VERSION = "1.0.0";
+    public static final String VERSION = "2.0.0";
 
     /** Milo는 이벤트 루프·타이머를 정적으로 공유한다. 마지막 클라이언트가 닫히면 풀어 close() 뒤 스레드가 남지 않게 한다. */
     static final AtomicInteger CLIENTS = new AtomicInteger();
@@ -37,7 +37,7 @@ public final class OpcUaDriverFactory implements CollectorDriverFactory {
 
     @Override
     public String spiVersion() {
-        return "1";
+        return SPI_VERSION;
     }
 
     @Override

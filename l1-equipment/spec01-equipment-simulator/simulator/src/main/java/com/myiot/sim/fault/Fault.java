@@ -9,7 +9,7 @@ import java.util.Set;
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public class Fault {
     public static final Set<String> KINDS = Set.of("disconnect", "quality", "freeze", "clockSkew", "slow", "burst",
-            "cmdTimeout", "cmdReject", "readbackDrift");
+            "cmdTimeout", "cmdReject", "readbackDrift", "noResponse");
     /** 태그를 고르는 종류. tag·tags가 없으면 그 PLC의 모든 태그. */
     public static final Set<String> TAG_KINDS = Set.of("quality", "freeze", "burst");
 

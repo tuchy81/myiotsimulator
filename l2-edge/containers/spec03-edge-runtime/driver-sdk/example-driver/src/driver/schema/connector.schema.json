@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:iiot:edge-driver:demo:connector:2",
+  "title": "demo 예제 수집 드라이버 장치 설정 (계약 2.0 devices[] 원소, 커넥터 스키마 프로파일 v1)",
+  "description": "새 드라이버는 이 파일을 본떠 쓴다. 허용 키워드는 shared/spec00-contract/schemas/connector-schema-profile-v1.md만.",
+  "type": "object",
+  "required": ["deviceId", "connector", "tags"],
+  "additionalProperties": false,
+  "properties": {
+    "deviceId": { "type": "string" },
+    "connector": { "const": "demo" },
+    "endpoint": { "type": "string", "description": "demo는 쓰지 않는다 (있어도 무시)" },
+    "scanIntervalMs": { "type": "integer", "minimum": 100, "maximum": 3600000 },
+    "params": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "amplitude": { "type": "number", "minimum": 0 },
+        "periodSec": { "type": "number", "minimum": 1 },
+        "failConnect": { "type": "boolean" }
+      }
+    },
+    "tags": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["tag", "type", "addr"],
+        "additionalProperties": false,
+        "properties": {
+          "tag": { "type": "string" },
+          "type": { "type": "string" },
+          "engUnit": { "type": "string" },
+          "addr": { "enum": ["sine", "counter", "toggle", "zero"], "description": "값의 종류" },
+          "params": { "type": "object", "additionalProperties": false, "properties": {} }
+        }
+      }
+    }
+  }
+}

@@ -103,23 +103,26 @@ class ContractsTest {
     @Test
     void edgeConfigAndBundlePolicy() {
         String yaml = """
-                apiVersion: iiot/v1
+                apiVersion: iiot/v2
                 kind: EdgeConfig
                 edgeNodeId: WELD-EDGE-012
                 groupId: HHI-D01-P03
                 ring: ring-25
                 brokerUrl: mqtts://mqtt.p03.local:8883
-                profiles: [core, conn-opcua, cmd]
+                profiles: [core, cmd]
                 journal: { retainHours: 72, replayFactor: 5, rewindSeconds: 10, commitMs: 1000 }
+                drivers: [ { name: opcua } ]
+                commandLinks: [ { name: opcua } ]
                 devices:
                   - deviceId: PLC-03
                     connector: opcua
                     endpoint: opc.tcp://10.20.3.13:4840
                     scanIntervalMs: 1000
                     tags:
-                      - { tag: weld/current,    nodeId: 'ns=3;s="DB10"."Weld"."Current"',   type: Float, engUnit: A }
-                      - { tag: weld/current_sp, nodeId: 'ns=3;s="DB10"."Weld"."CurrentSp"', type: Float, engUnit: A }
+                      - { tag: weld/current,    addr: 'ns=3;s="DB10"."Weld"."Current"',   type: Float, engUnit: A }
+                      - { tag: weld/current_sp, addr: 'ns=3;s="DB10"."Weld"."CurrentSp"', type: Float, engUnit: A }
                     command:
+                      link: opcua
                       base: 'ns=3;s="DB20"."Cmd"'
                       whitelist: [ { commandCode: 1201, tag: weld/current_sp, min: 80.0, max: 320.0 } ]
                 """;

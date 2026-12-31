@@ -7,6 +7,8 @@
 #   이미지:       docker build -f l2-edge/containers/spec03-edge-runtime/docker/edge-java.Dockerfile --build-arg MODULE=uplink -t iiot/uplink-agent:dev .
 #   단위 시험:    … --target test --build-arg MODULE=collector-host,cmd-agent,drivers:opcua .   (쉼표로 여러 모듈, 한 번의 Gradle 실행)
 #   드라이버 팩:  … --target driver-packs -o type=local,dest=<디렉터리> .   → <디렉터리>/{opcua,modbus,lora,demo}/driver.tar.gz, pack/, tck-report.txt
+#   명령 링크 팩: … --target cmdlink-packs -o type=local,dest=<디렉터리> .  → <디렉터리>/{opcua,modbus,demo}/cmdlink.tar.gz, pack/, (tck-report.txt)
+#                 (B16-4. 모듈 cmdlinks:{opcua,modbus,demo}가 cmdlink-sdk/cmdlink-pack.gradle.kts의 cmdlinkPack·cmdlinkTck를 쓴다)
 
 FROM gradle:8.10.2-jdk21 AS src
 WORKDIR /src
@@ -23,6 +25,7 @@ RUN --mount=type=cache,target=/home/gradle/.gradle,sharing=shared \
       d="$(echo "$m" | tr : /)/build/test-results/test"; \
       [ -d "$d" ] && echo "[test] $m: $(cat $d/*.xml | grep -o '<testsuite [^>]*' | sed 's/.*tests="\([0-9]*\)".*failures="\([0-9]*\)".*errors="\([0-9]*\)".*/\1 \2 \3/' | awk '{t+=$1; f+=$2; e+=$3} END {print t" tests, "f" failures, "e" errors"}')"; \
       [ -f "$(echo "$m" | tr : /)/build/driver/tck-report.txt" ] && cat "$(echo "$m" | tr : /)/build/driver/tck-report.txt"; \
+      [ -f "$(echo "$m" | tr : /)/build/cmdlink/tck-report.txt" ] && cat "$(echo "$m" | tr : /)/build/cmdlink/tck-report.txt"; \
     done; exit $rc
 
 FROM src AS build
@@ -31,7 +34,7 @@ RUN --mount=type=cache,target=/home/gradle/.gradle,sharing=shared \
     cd l2-edge/containers/spec03-edge-runtime && gradle --no-daemon -q -g /home/gradle/.gradle :${MODULE}:bootJar -x test \
  && mkdir -p /out && cp ${MODULE}/build/libs/*.jar /out/app.jar
 
-# 공식 드라이버 팩 3종 + SDK 예제: driver.tar.gz, 풀린 팩(pack/), 적합성 시험 결과
+# 공식 수집 드라이버 팩 3종 + SDK 예제 (2.0.0, 수집 SPI 2): driver.tar.gz, 풀린 팩(pack/), 적합성 시험 결과
 FROM src AS driver-build
 RUN --mount=type=cache,target=/home/gradle/.gradle,sharing=shared \
     cd l2-edge/containers/spec03-edge-runtime \
@@ -47,6 +50,24 @@ RUN --mount=type=cache,target=/home/gradle/.gradle,sharing=shared \
 
 FROM scratch AS driver-packs
 COPY --from=driver-build /out/ /
+
+# 공식 명령 링크 팩 opcua·modbus + 예제 demo (2.0.0, 명령 링크 SPI 1, B16-4): cmdlink.tar.gz, 풀린 팩(pack/), cmdlink-tck 결과(있으면)
+FROM src AS cmdlink-build
+RUN --mount=type=cache,target=/home/gradle/.gradle,sharing=shared \
+    cd l2-edge/containers/spec03-edge-runtime \
+ && gradle --no-daemon -q -g /home/gradle/.gradle \
+      :cmdlinks:opcua:cmdlinkPack :cmdlinks:modbus:cmdlinkPack :cmdlinks:demo:cmdlinkPack \
+      :cmdlinks:opcua:cmdlinkTck :cmdlinks:modbus:cmdlinkTck :cmdlinks:demo:cmdlinkTck \
+ && mkdir -p /out \
+ && for name in opcua modbus demo; do \
+      src="cmdlinks/$name/build/cmdlink"; mkdir -p "/out/$name"; \
+      cp "$src/cmdlink.tar.gz" "/out/$name/"; \
+      cp -r "$src/pack" "/out/$name/pack"; \
+      if [ -f "$src/tck-report.txt" ]; then cp "$src/tck-report.txt" "/out/$name/"; fi; \
+    done
+
+FROM scratch AS cmdlink-packs
+COPY --from=cmdlink-build /out/ /
 
 FROM eclipse-temurin:21-jre AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/* \

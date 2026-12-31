@@ -1,6 +1,7 @@
-# 드라이버 서비스 템플릿 (B05 (5), INTERFACES §1.2, R12). Go text/template. C15가 드라이버마다 한 번 실행해
+# 수집 드라이버 서비스 템플릿 (B05 (5), INTERFACES §1.2 / v2.3 §2, R12). Go text/template. C15가 드라이버마다 한 번 실행해
 # 문서 하나(services 1개 + networks 1개)를 만들고 모두 합쳐 render/compose.drivers.yaml로 쓴다. 사람이 고치지 않는다.
-# 변수: .Name .Version .Digest(hex, sha256: 없음) .HostImage .Cpus .Memory .AllowWrite(bool). .Version은 C15 상태·로그용이고 서비스에는 쓰지 않는다.
+# 변수: .Name .Version .Digest(hex, sha256: 없음) .HostImage .Cpus .Memory. .Version은 C15 상태·로그용이고 서비스에는 쓰지 않는다.
+# 번들 3.0.0 (B16-4): 수집 드라이버는 읽기 전용이라 쓰기 허용 변수·환경변수가 없다 (v2.2에서 제거).
 # 드라이버가 정할 수 있는 것은 자원 한도(driver.yaml resources)뿐이다. 마운트·네트워크·권한은 여기 적힌 것만 (R12).
 services:
   collector-{{.Name}}:
@@ -20,7 +21,6 @@ services:
       COLLECTOR_DRIVER_DIR: /opt/iiot/driver
       COLLECTOR_CONFIG_DIR: /opt/iiot/current/render/connectors
       LOCAL_BUS_USER: "c01-{{.Name}}"
-      COLLECTOR_ALLOW_WRITE: "{{.AllowWrite}}"
     volumes:
       - /opt/iiot/drivers/{{.Name}}/{{.Digest}}:/opt/iiot/driver:ro
       - /opt/iiot/current/render/connectors:/opt/iiot/current/render/connectors:ro

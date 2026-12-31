@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "cmdlink.yaml (명령 링크 팩, 계약 2.0, B16-4)",
+  "type": "object",
+  "required": [
+    "apiVersion",
+    "kind",
+    "name",
+    "version",
+    "spiVersion",
+    "review"
+  ],
+  "properties": {
+    "apiVersion": {
+      "const": "iiot/v2"
+    },
+    "kind": {
+      "const": "EdgeCommandLink"
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{1,15}$"
+    },
+    "version": {
+      "type": "string"
+    },
+    "spiVersion": {
+      "const": "1"
+    },
+    "minCmdVer": {
+      "type": "string"
+    },
+    "maker": {
+      "type": "string"
+    },
+    "egress": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "proto": {
+            "enum": [
+              "tcp",
+              "udp"
+            ]
+          },
+          "port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          }
+        }
+      }
+    },
+    "native": {
+      "const": false
+    },
+    "review": {
+      "type": "object",
+      "required": [
+        "id",
+        "reviewers"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "reviewers": {
+          "type": "integer",
+          "minimum": 2
+        }
+      }
+    }
+  }
+}

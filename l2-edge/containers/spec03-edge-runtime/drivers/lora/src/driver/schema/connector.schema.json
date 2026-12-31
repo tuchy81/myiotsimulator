@@ -1,20 +1,42 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:iiot:edge-driver:lora:connector",
-  "title": "lora 드라이버 장치 설정 (edge-config devices[] 원소). deviceId는 대문자 devEUI",
+  "$id": "urn:iiot:edge-driver:lora:connector:2",
+  "title": "lora 수집 드라이버 장치 설정 (계약 2.0 devices[] 원소, 커넥터 스키마 프로파일 v1). deviceId는 대문자 devEUI",
+  "description": "B16-3: 옛 하드코딩 검사(brokerUrl·topicFilter 필수)를 이 스키마의 params.required가 대신한다. 태그 addr = 업링크 JSON 필드 경로.",
   "type": "object",
-  "required": ["deviceId", "connector", "brokerUrl", "topicFilter", "tags"],
+  "required": ["deviceId", "connector", "params", "tags"],
+  "additionalProperties": false,
   "properties": {
     "deviceId": { "type": "string", "pattern": "^[0-9A-F]{16}$" },
     "connector": { "const": "lora" },
-    "brokerUrl": { "type": "string", "pattern": "^(tcp|mqtt|mqtts|ssl)://" },
-    "topicFilter": { "type": "string" },
-    "devEui": { "type": "string", "pattern": "^[0-9a-fA-F]{16}$" },
-    "expectedIntervalSec": { "type": "integer", "minimum": 1 },
-    "params": { "type": "object", "properties": { "missFactor": { "type": "integer", "minimum": 1 } } },
+    "scanIntervalMs": { "type": "integer", "minimum": 100, "maximum": 3600000 },
+    "params": {
+      "type": "object",
+      "required": ["brokerUrl", "topicFilter"],
+      "additionalProperties": false,
+      "properties": {
+        "brokerUrl": { "type": "string", "pattern": "^(tcp|mqtt|mqtts|ssl)://[^/]+$" },
+        "topicFilter": { "type": "string", "minLength": 1 },
+        "devEui": { "type": "string", "pattern": "^[0-9a-fA-F]{16}$" },
+        "expectedIntervalSec": { "type": "integer", "minimum": 1 },
+        "missFactor": { "type": "integer", "minimum": 1 }
+      }
+    },
     "tags": {
-      "type": "array", "minItems": 1,
-      "items": { "type": "object", "required": ["tag", "field", "type"], "properties": { "field": { "type": "string" } } }
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["tag", "type", "addr"],
+        "additionalProperties": false,
+        "properties": {
+          "tag": { "type": "string" },
+          "type": { "type": "string" },
+          "engUnit": { "type": "string" },
+          "addr": { "type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)*$", "description": "업링크 JSON 필드 경로 (예: temperature, door.open)" },
+          "params": { "type": "object", "additionalProperties": false, "properties": {} }
+        }
+      }
     }
   }
 }

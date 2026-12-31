@@ -98,3 +98,18 @@ func TestDriverSet(t *testing.T) {
 		t.Fatal(q)
 	}
 }
+
+// 재시도로 성공해 지금 돌고 있는 드라이버·명령 링크 다이제스트는 실패 기록이 남아 있어도 실패로 보지 않는다.
+func TestRunningPackIsNotFailed(t *testing.T) {
+	s := &State{}
+	s.MarkDriverFailed("demo", "sha256:aa")
+	s.MarkCmdLinkFailed("opcua", "sha256:bb")
+	if !s.IsDriverFailed("demo", "sha256:aa") || !s.IsCmdLinkFailed("opcua", "sha256:bb") {
+		t.Fatal("failed marks must hold before apply")
+	}
+	s.Pair.Drivers = s.Pair.Drivers.With("demo", "sha256:aa")
+	s.Pair.CmdLinks = s.Pair.CmdLinks.With("opcua", "sha256:bb")
+	if s.IsDriverFailed("demo", "sha256:aa") || s.IsCmdLinkFailed("opcua", "sha256:bb") {
+		t.Fatal("running digests must not count as failed")
+	}
+}

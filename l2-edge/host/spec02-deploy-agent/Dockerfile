@@ -13,19 +13,21 @@ RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY l2-edge/host/spec02-deploy-agent/ ./
 
 FROM src AS test
+# 계약 공용 시험 벡터 (B16 S0-20·S0-21). internal/testvectors 가 위 디렉터리로 올라가며 찾는다
+COPY shared/spec00-contract/schemas/test-vectors/ /shared/spec00-contract/schemas/test-vectors/
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     (gofmt -l . | tee /tmp/fmt.txt; test ! -s /tmp/fmt.txt) && go vet ./... && go test ./... && go vet -tags prod ./cmd/...
 
 # 개발 빌드: --dev 허용
 FROM src AS build
-ARG VERSION=1.1.0
+ARG VERSION=2.0.0
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/myiot/iiot-agent/internal/version.Version=${VERSION}" \
       -o /bin-out/ ./cmd/iiot-agent ./cmd/bundlectl ./testkit/mock-est
 
 # 운영 빌드: -tags prod (--dev 실행 거부, 스펙 02 §9)
 FROM src AS build-prod
-ARG VERSION=1.1.0
+ARG VERSION=2.0.0
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 go build -trimpath -tags prod -ldflags "-s -w -X github.com/myiot/iiot-agent/internal/version.Version=${VERSION}" \
       -o /bin-out/ ./cmd/iiot-agent
@@ -55,7 +57,7 @@ ENTRYPOINT ["/usr/local/bin/edge-host-entrypoint.sh"]
 # deb 패키지 (운영 빌드 바이너리 + systemd 유닛)
 FROM alpine:3.20 AS deb
 RUN apk add --no-cache dpkg
-ARG VERSION=1.1.0
+ARG VERSION=2.0.0
 WORKDIR /work
 COPY --from=build-prod /bin-out/iiot-agent pkg/usr/bin/iiot-agent
 COPY l2-edge/host/spec02-deploy-agent/packaging/iiot-agent.service pkg/lib/systemd/system/iiot-agent.service

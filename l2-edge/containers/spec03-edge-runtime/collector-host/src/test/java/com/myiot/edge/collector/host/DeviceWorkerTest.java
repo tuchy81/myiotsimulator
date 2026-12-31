@@ -81,7 +81,7 @@ class DeviceWorkerTest {
         Thread th = new Thread(w);
         th.start();
         waitFor(() -> List.copyOf(pubs).stream().filter(p -> p.topic.contains("/conn/")).count() >= 2);
-        CollectorApi.Device st = w.stat(false, System.currentTimeMillis());
+        CollectorApi.Device st = w.stat(System.currentTimeMillis());
         w.stop();
         th.interrupt();
         th.join(2000);
@@ -131,7 +131,7 @@ class DeviceWorkerTest {
         assertEquals(2, v.size(), "한 주기에 들어온 값을 raw 1건으로");
         assertEquals(lnsTs, v.get(0).ts(), "드라이버가 준 수집 시각을 쓴다");
         assertEquals(Quality.UNCERTAIN, v.get(1).quality());
-        CollectorApi.Device st = w.stat(false, System.currentTimeMillis());
+        CollectorApi.Device st = w.stat(System.currentTimeMillis());
         assertEquals(1, st.tagsGood());
         assertEquals(0.2, st.ratePerSec(), 1e-9, "최근 10초 동안 값 2개");
         sinks.get(0).disconnected("session lost");

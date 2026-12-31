@@ -10,6 +10,8 @@ plcs:
     opcua:  { port: 4842, namespaceIndex: 3 }          # opc.tcp://plc-sim:4842, 노드 ns=3;s="DB10"."Weld"."Current"
     modbus: { port: 504 }                              # 호스트에서는 1504
     command: { base: '"DB20"."Cmd"', modbusBase: 2000 }  # 명령 영역: OPC UA "DB20"."Cmd"."CMD_REQ" …, Modbus HR 2000–2012
+    # protocol: [opcua, modbus, demo]                 # 프로토콜 서버 (B16-9). 없으면 [opcua, modbus]
+    # params: { demo: { port: 7000 } }                 # 프로토콜별 값. demo 는 줄 단위 TCP 예제 (README §11)
 
   # 펌프. 포트를 적지 않으면 OPC UA 4840, Modbus 502부터 빈 번호를 차례로 받는다.
   - deviceId: PUMP-01

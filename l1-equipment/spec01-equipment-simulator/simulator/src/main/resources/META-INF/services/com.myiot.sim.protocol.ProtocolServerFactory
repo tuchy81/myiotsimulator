@@ -1,0 +1,3 @@
+com.myiot.sim.opcua.OpcUaProtocolFactory
+com.myiot.sim.modbus.ModbusProtocolFactory
+com.myiot.sim.protocol.demo.DemoProtocolFactory

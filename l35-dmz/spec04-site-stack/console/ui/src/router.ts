@@ -13,7 +13,7 @@ export const MENU = [
   { path: '/deploy', no: 'D8', title: '배포', component: () => import('./views/D8Deploy.vue') },
   { path: '/ext', no: 'D9', title: '예외 소스', component: () => import('./views/D9Ext.vue') },
   { path: '/alerts', no: 'D10', title: '경보·감사', component: () => import('./views/D10Alerts.vue') },
-  { path: '/drivers', no: 'D11', title: '드라이버', component: () => import('./views/D11Drivers.vue') },
+  { path: '/drivers', no: 'D11', title: '팩 카탈로그', component: () => import('./views/D11Drivers.vue') },
 ]
 
 export const router = createRouter({

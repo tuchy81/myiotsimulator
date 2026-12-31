@@ -38,7 +38,7 @@ class CatalogTest {
     @Test
     void catalogMatchesSpecTable() throws Exception {
         TopicCatalog c = topics();
-        assertEquals("1.1", c.contractVer());
+        assertEquals("2.0", c.contractVer());
         assertEquals(8, c.shared().size());
         assertEquals(8, c.perSite().size(), "v1.1: 사이트별 8개 (B03 리더 선출 토픽)");
         List<TopicSpec> site = c.siteTopics(SITE, (short) 3);
@@ -254,7 +254,7 @@ class CatalogTest {
         assertEquals("kafka-d01.hhi.local:9093", p.bootstrapServers());
         assertEquals("bridge-HHI-D01-P03", p.principal());
         assertEquals("mtls", p.auth());
-        assertEquals("1.1", p.contractVer());
+        assertEquals("2.0", p.contractVer());
         assertTrue(p.caCert().startsWith("-----BEGIN CERTIFICATE-----"));
         assertEquals(List.of("iiot.raw.HHI-D01-P03", "iiot.device.birth.HHI-D01-P03", "iiot.device.lifecycle",
                 "iiot.device.health", "iiot.cmd.result", "iiot.device.shadow.reported", "iiot.bridge.leader.HHI-D01-P03"), p.topics().write());

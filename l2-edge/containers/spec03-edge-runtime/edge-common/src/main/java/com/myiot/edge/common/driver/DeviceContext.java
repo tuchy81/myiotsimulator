@@ -16,29 +16,18 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * 커넥터 파일의 장치 1대 → SPI {@link DriverContext} (B05 (2)). 드라이버에는 계약 클래스가 보이지 않으므로 JDK 타입으로만 옮긴다.
- * 표준 항목(endpoint, host, port, unitId, scanIntervalMs) 밖의 내장 키(security, brokerUrl, topicFilter, devEui, expectedIntervalSec)는
- * params에 넣는다 (params에 같은 키가 있으면 params가 이긴다). 명령 영역 옵션은 params의 {@value #COMMAND_OPTIONS}.
+ * 커넥터 파일의 장치 1대(계약 2.0 v2 Device) → 수집 SPI 2 {@link DriverContext} (B16-5, INTERFACES-v2.3 §5).
+ * 정규화하지 않고 그대로 옮긴다 (옛 필드는 설정에 존재할 수 없다). 드라이버에는 계약 클래스가 보이지 않으므로 JDK 타입으로만 옮긴다.
+ * 명령 영역(command)은 수집 드라이버에 넘기지 않는다 (읽기 전용, 쓰기는 C04 명령 링크).
  */
-public record DeviceContext(String deviceId, String endpoint, String host, Integer port, Integer unitId, int scanIntervalMs,
-                            List<TagConfig> tags, Map<String, Object> params, String commandBase, Path workDir,
-                            DriverLogger log) implements DriverContext {
-    public static final String COMMAND_OPTIONS = "commandOptions";
+public record DeviceContext(String deviceId, String endpoint, int scanIntervalMs, Map<String, Object> params,
+                            List<TagConfig> tags, Path workDir, DriverLogger log) implements DriverContext {
 
     public static DeviceContext of(EdgeConfig.Device d, int scanIntervalMs, Path workRoot) {
         List<TagConfig> tags = new ArrayList<>();
         if (d.tags() != null) for (EdgeConfig.Tag t : d.tags()) {
-            tags.add(new TagConfig(t.tag(), t.type(), t.engUnit(), t.nodeId(), t.address(), t.words(), t.field(), t.addr(),
-                    t.params() == null ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(t.params()))));
+            tags.add(new TagConfig(t.tag(), t.type(), t.engUnit(), t.addr(), copy(t.params())));
         }
-        Map<String, Object> p = new LinkedHashMap<>();
-        putIf(p, "security", d.security());
-        putIf(p, "brokerUrl", d.brokerUrl());
-        putIf(p, "topicFilter", d.topicFilter());
-        putIf(p, "devEui", d.devEui());
-        putIf(p, "expectedIntervalSec", d.expectedIntervalSec());
-        if (d.command() != null && d.command().options() != null) p.put(COMMAND_OPTIONS, Collections.unmodifiableMap(new LinkedHashMap<>(d.command().options())));
-        if (d.params() != null) p.putAll(d.params());
         Path work = workRoot == null ? null : workRoot.resolve(d.deviceId());
         if (work != null) {
             try {
@@ -47,8 +36,7 @@ public record DeviceContext(String deviceId, String endpoint, String host, Integ
                 LoggerFactory.getLogger(DeviceContext.class).warn("cannot create driver work dir {}: {}", work, e.toString());
             }
         }
-        return new DeviceContext(d.deviceId(), d.endpoint(), d.host(), d.port(), d.unitId(), scanIntervalMs,
-                List.copyOf(tags), Collections.unmodifiableMap(p), d.command() == null ? null : d.command().base(), work,
+        return new DeviceContext(d.deviceId(), d.endpoint(), scanIntervalMs, copy(d.params()), List.copyOf(tags), work,
                 new Slf4jLogger(LoggerFactory.getLogger("driver." + d.connector()), d.deviceId()));
     }
 
@@ -56,8 +44,8 @@ public record DeviceContext(String deviceId, String endpoint, String host, Integ
         return of(d, ConnectorFiles.scanIntervalMs(d), workRoot);
     }
 
-    private static void putIf(Map<String, Object> m, String k, Object v) {
-        if (v != null) m.put(k, v);
+    private static Map<String, Object> copy(Map<String, Object> m) {
+        return m == null ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(m));
     }
 
     /** 드라이버 로그에 장치 ID를 붙인다. */

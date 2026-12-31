@@ -11,28 +11,27 @@ import (
 	"github.com/myiot/iiot-agent/internal/edgeconfig"
 )
 
-const sample = `apiVersion: iiot/v1
+const sample = `apiVersion: iiot/v2
 kind: EdgeConfig
 edgeNodeId: WELD-EDGE-012
 groupId: HHI-D01-P03
 ring: ring-25
 brokerUrl: mqtts://mqtt.p03.local:8883
-profiles: [core, conn-opcua, conn-modbus]
+profiles: [core, cmd]
 journal: { retainHours: 48 }
+drivers: [{name: opcua}, {name: modbus}]
 devices:
   - deviceId: PLC-03
     connector: opcua
     endpoint: opc.tcp://10.20.3.13:4840
     scanIntervalMs: 1000
     tags:
-      - { tag: weld/current, nodeId: 'ns=3;s="DB10"."Weld"."Current"', type: Float, engUnit: A }
+      - { tag: weld/current, addr: 'ns=3;s="DB10"."Weld"."Current"', type: Float, engUnit: A }
   - deviceId: PLC-04
     connector: modbus
-    host: 10.20.3.14
-    port: 502
-    unitId: 1
+    params: { host: 10.20.3.14, port: 502, unitId: 1 }
     tags:
-      - { tag: pump/speed, address: 100, words: 2, type: Float }
+      - { tag: pump/speed, addr: "100", params: { words: 2 }, type: Float }
 `
 
 func in(t *testing.T) Input {
@@ -40,13 +39,13 @@ func in(t *testing.T) Input {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Input{Registry: "harbor.p03.local", ContractVer: "1.0", Config: c}
+	return Input{Registry: "harbor.p03.local", ContractVer: "2.0", Config: c}
 }
 
 func TestEnvOnlyAllowedKeys(t *testing.T) {
 	env := string(Env(in(t)))
-	want := "IIOT_REGISTRY=harbor.p03.local\nIIOT_BROKER_URL=mqtts://mqtt.p03.local:8883\nCOMPOSE_PROFILES=core,conn-opcua,conn-modbus\n" +
-		"IIOT_JOURNAL_RETAIN_HOURS=48\nIIOT_JOURNAL_REPLAY_FACTOR=5\nIIOT_JOURNAL_REWIND_SECONDS=10\nIIOT_CONTRACT_VER=1.0\n"
+	want := "IIOT_REGISTRY=harbor.p03.local\nIIOT_BROKER_URL=mqtts://mqtt.p03.local:8883\nCOMPOSE_PROFILES=core,cmd\n" +
+		"IIOT_JOURNAL_RETAIN_HOURS=48\nIIOT_JOURNAL_REPLAY_FACTOR=5\nIIOT_JOURNAL_REWIND_SECONDS=10\nIIOT_CONTRACT_VER=2.0\n"
 	if env != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", env, want)
 	}
@@ -73,7 +72,7 @@ func TestRenderConnectorsAndPrune(t *testing.T) {
 	if err := yaml.Unmarshal(b, &d); err != nil {
 		t.Fatal(err)
 	}
-	if d.DeviceID != "PLC-03" || d.Connector != "opcua" || *d.Endpoint != "opc.tcp://10.20.3.13:4840" || *d.Tags[0].NodeID != `ns=3;s="DB10"."Weld"."Current"` {
+	if d.DeviceID != "PLC-03" || d.Connector != "opcua" || *d.Endpoint != "opc.tcp://10.20.3.13:4840" || *d.Tags[0].Addr != `ns=3;s="DB10"."Weld"."Current"` {
 		t.Fatalf("%+v", d)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "render", "connectors", "PLC-04.yaml")); err != nil {

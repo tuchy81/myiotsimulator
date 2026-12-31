@@ -1,5 +1,6 @@
-# hello 번들 (스펙 02 §9): 헬스체크가 있는 작은 컨테이너 2개, 프로파일 2개.
-# 서비스 이름은 런타임 번들과 같게 지었다 (uplink 는 인증서 갱신 뒤 재시작 대상).
+# hello 번들 (스펙 02 §9, 계약 2.0 공통 번들 3.0.0 형식): 헬스체크가 있는 작은 컨테이너 2개, 프로파일 2개.
+# uplink 는 런타임 번들과 같은 이름 (인증서 갱신 뒤 재시작 대상). 두 번째 서비스는 상용 SW 자리(vendor-* 프로파일)다:
+# 계약 2.0 에는 정적 collector 서비스·conn-* 프로파일이 없다 (수집은 드라이버 팩, hello2 번들).
 # @@IMAGE@@ = iiot/hello@sha256:… , @@VERSION@@ = 번들 판 표시 (make-bundles.sh 가 채운다)
 services:
   uplink:
@@ -26,10 +27,10 @@ services:
     stop_grace_period: 1s
     cpus: 0.25
     mem_limit: 32m
-  collector-opcua:
+  vendor-hello:
     image: ${IIOT_REGISTRY}/@@IMAGE@@
-    profiles: [conn-opcua]
-    command: ["sh", "-c", "echo hello collector @@VERSION@@; touch /tmp/ready; exec sleep infinity"]
+    profiles: [vendor-hello]
+    command: ["sh", "-c", "echo hello vendor @@VERSION@@; touch /tmp/ready; exec sleep infinity"]
     volumes:
       - /opt/iiot/current/render/connectors:/connectors:ro
     tmpfs: [/tmp]

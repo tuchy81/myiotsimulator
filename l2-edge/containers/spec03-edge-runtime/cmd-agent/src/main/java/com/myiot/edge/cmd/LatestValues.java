@@ -8,10 +8,10 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 쓰기 대행 장치의 최근 수집값 (B05 (6), INTERFACES §1.5). C04가 local/v1/raw/{dev}를 구독해 둔다. 사전조건(G4-7) 판정용.
+ * 명령 장치의 최근 수집값 (B16-4: 사전조건 현재값은 C04가 local/v1/raw/{deviceId}로 받는다). 사전조건(G4-7) 판정용.
  * raw는 변경분만 오므로 태그 하나가 오래 그대로여도 값은 유효하다. 그래서 신선도는 장치 단위로 본다:
  * 그 장치의 raw가 마지막으로 온 시각이 수집 주기 × 2보다 오래되면 E_PRECONDITION.
- * (값이 하나도 바뀌지 않는 장치는 raw가 오지 않아 사전조건 명령이 거부된다 — README 8장.)
+ * (값이 하나도 바뀌지 않아 raw가 오지 않으면 CommandProcessor가 명령 링크 readTag로 직접 읽는다.)
  */
 public final class LatestValues {
     private record Dev(Map<String, LocalTagValue> tags, long[] lastRx) {}

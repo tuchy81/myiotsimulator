@@ -23,8 +23,29 @@ public record SimConfig(String apiVersion, Long seed, List<PlcDef> plcs, Map<Str
     public static final ObjectMapper YAML = new ObjectMapper(new YAMLFactory())
             .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
 
+    /**
+     * {@code protocol}: 이 PLC를 낼 프로토콜 서버 이름 하나 또는 목록 (B16-9). 없으면 {@code [opcua, modbus]}.
+     * {@code params}: 프로토콜 이름별 값 ({@code params.demo.port} 등). opcua·modbus 포트는 기존 {@code opcua}·{@code modbus}를 쓴다.
+     */
     public record PlcDef(String deviceId, String template, Integer tagCount, OpcUaDef opcua, ModbusDef modbus,
-                         CommandDef command) {}
+                         CommandDef command, Object protocol, Map<String, Map<String, Object>> params) {
+        /** protocol 값을 목록으로 푼다. 문자열이면 쉼표로 나눈다. */
+        public List<String> protocols() {
+            List<String> out = new ArrayList<>();
+            if (protocol == null) return DEFAULT_PROTOCOLS;
+            if (protocol instanceof List<?> l) {
+                for (Object o : l) if (o != null) out.add(o.toString().trim());
+            } else {
+                for (String s : protocol.toString().split(",")) out.add(s.trim());
+            }
+            out.removeIf(String::isEmpty);
+            if (out.isEmpty()) throw new IllegalArgumentException(deviceId + ": protocol 이 비어 있다");
+            return List.copyOf(out);
+        }
+    }
+
+    /** {@code protocol:}을 적지 않은 PLC의 기본 프로토콜 서버 (지금까지의 동작). */
+    public static final List<String> DEFAULT_PROTOCOLS = List.of("opcua", "modbus");
 
     public record OpcUaDef(Integer port, Integer namespaceIndex) {}
 
@@ -57,7 +78,8 @@ public record SimConfig(String apiVersion, Long seed, List<PlcDef> plcs, Map<Str
     /** 템플릿과 기본값을 풀어낸 가상 PLC 1대. */
     public record ResolvedPlc(String deviceId, String template, int opcuaPort, int namespaceIndex, int modbusPort,
                               String commandBase, int commandModbusBase, List<TagDef> tags,
-                              List<InterlockDef> interlocks, long ackDelayMs, long doneDelayMs) {}
+                              List<InterlockDef> interlocks, long ackDelayMs, long doneDelayMs,
+                              List<String> protocols, Map<String, Map<String, Object>> params) {}
 
     public static SimConfig load(Path file) {
         try {
@@ -142,7 +164,8 @@ public record SimConfig(String apiVersion, Long seed, List<PlcDef> plcs, Map<Str
             TimingDef tm = c != null && c.timing() != null ? c.timing() : t != null ? t.timing() : null;
             long ack = tm != null && tm.ackDelayMs() != null ? tm.ackDelayMs() : 150;
             long done = tm != null && tm.doneDelayMs() != null ? tm.doneDelayMs() : 600;
-            out.add(new ResolvedPlc(p.deviceId(), tname, opc, ns, mod, base, mbase, tags, il, ack, Math.max(ack, done)));
+            out.add(new ResolvedPlc(p.deviceId(), tname, opc, ns, mod, base, mbase, tags, il, ack, Math.max(ack, done),
+                    p.protocols(), p.params() == null ? Map.of() : p.params()));
         }
         return out;
     }

@@ -1,0 +1,12 @@
+{{- if .Links }}
+services:
+  cmd:
+    environment:
+      CMD_LINKS: "{{ range $i, $l := .Links }}{{ if $i }},{{ end }}{{ $l.Name }}{{ end }}"
+    volumes:
+{{- range .Links }}
+      - /opt/iiot/cmdlinks/{{ .Name }}/{{ .Digest }}:/opt/iiot/cmdlinks/{{ .Name }}:ro
+{{- end }}
+{{- else }}
+services: {}
+{{- end }}

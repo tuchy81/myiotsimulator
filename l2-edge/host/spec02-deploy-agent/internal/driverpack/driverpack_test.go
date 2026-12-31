@@ -5,20 +5,19 @@ import (
 	"testing"
 )
 
-const ok = `apiVersion: iiot/v1
+const ok = `apiVersion: iiot/v2
 kind: EdgeDriver
 name: xgt
 version: 1.0.0
-spiVersion: "1"
+spiVersion: "2"
 minHostVer: 2.0.0
 maker: LS
 mode: poll
-capabilities: [read]
 egress:
   - { proto: tcp, port: 2004 }
 resources: { cpus: "0.5", memory: 512m }
 native: false
-review: { id: DRV-2027-0012, level: read }
+review: { id: DRV-2027-0012, reviewers: 1 }
 `
 
 // DriverManifestValidator (Java) 와 같은 규칙·문구.
@@ -30,18 +29,19 @@ func TestValidate(t *testing.T) {
 	if e := Validate(m, "xgt", "2.0.0"); len(e) != 0 {
 		t.Fatalf("%v", e)
 	}
-	if m.CPUs() != "0.5" || m.Memory() != "512m" || m.CanWrite() {
+	if m.CPUs() != "0.5" || m.Memory() != "512m" {
 		t.Fatal(m)
 	}
 	cases := []struct{ old, new, want string }{
 		{"kind: EdgeDriver", "kind: Driver", "kind must be EdgeDriver"},
 		{"name: xgt", "name: XGT", "name invalid: XGT"},
 		{"version: 1.0.0", "version: one", "version must be semver: one"},
-		{`spiVersion: "1"`, `spiVersion: "2"`, "spiVersion 2 not supported (want 1)"},
+		{"apiVersion: iiot/v2", "apiVersion: iiot/v1", "apiVersion must be iiot/v2"},
+		{`spiVersion: "2"`, `spiVersion: "1"`, "spiVersion 1 not supported (want 2)"},
+		{"reviewers: 1", "reviewers: 0", "review.reviewers must be >= 1"},
+		{"review: { id: DRV-2027-0012, reviewers: 1 }", "", "review.id required"},
 		{"minHostVer: 2.0.0", "minHostVer: 2.1.0", "minHostVer 2.1.0 > collector-host 2.0.0"},
 		{"mode: poll", "mode: push", "mode must be poll|subscribe"},
-		{"capabilities: [read]", "capabilities: [read, exec]", "capabilities must be subset of [read, write]"},
-		{"capabilities: [read]", "capabilities: [read, write]", "write capability requires review.level write"},
 		{"proto: tcp, port: 2004", "proto: icmp, port: 70000", "egress proto must be tcp|udp"},
 		{"proto: tcp, port: 2004", "proto: tcp, port: 70000", "egress port invalid: 70000"},
 		{`cpus: "0.5"`, `cpus: "1.5"`, "resources.cpus exceeds 1.0"},

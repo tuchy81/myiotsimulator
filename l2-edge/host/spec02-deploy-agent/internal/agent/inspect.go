@@ -204,10 +204,14 @@ func (a *Agent) ConfigShow(rendered bool) (string, error) {
 	fmt.Fprintf(&b, "# 엣지 설정 %s\n%s\n", st.ConfigRev, strings.TrimRight(string(raw), "\n"))
 	if ec, err := a.loadEdgeConfig(st.ConfigRev); err == nil {
 		fmt.Fprintf(&b, "\n# 프로파일: %s\n", strings.Join(ec.Profiles, ", "))
-		fmt.Fprintf(&b, "# 켜진 드라이버: %s\n", strings.Join(ec.EffectiveDrivers(), ", "))
+		fmt.Fprintf(&b, "# 켜진 드라이버: %s\n", strings.Join(ec.DriverNames(), ", "))
+		fmt.Fprintf(&b, "# 켜진 명령 링크: %s\n", strings.Join(ec.CommandLinkNames(), ", "))
 	}
 	if st.Drivers != "" {
 		fmt.Fprintf(&b, "# 드라이버 다이제스트: %s\n", strings.ReplaceAll(string(st.Drivers), ",", ", "))
+	}
+	if st.CmdLinks != "" {
+		fmt.Fprintf(&b, "# 명령 링크 다이제스트: %s\n", strings.ReplaceAll(string(st.CmdLinks), ",", ", "))
 	}
 	cur := a.P.Current()
 	if env, err := os.ReadFile(filepath.Join(cur, "render", ".env")); err == nil {
@@ -227,6 +231,9 @@ func (a *Agent) ConfigShow(rendered bool) (string, error) {
 	}
 	if d, err := os.ReadFile(filepath.Join(cur, "render", render.DriversComposeFile)); err == nil {
 		fmt.Fprintf(&b, "\n# render/%s\n%s", render.DriversComposeFile, d)
+	}
+	if d, err := os.ReadFile(filepath.Join(cur, "render", render.CmdComposeFile)); err == nil {
+		fmt.Fprintf(&b, "\n# render/%s\n%s", render.CmdComposeFile, d)
 	}
 	if acl, err := os.ReadFile(filepath.Join(cur, "render", "localbus", "acl.drivers")); err == nil {
 		fmt.Fprintf(&b, "\n# render/localbus/acl.drivers\n%s", acl)

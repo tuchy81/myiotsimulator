@@ -20,13 +20,12 @@ const DriversComposeFile = "compose.drivers.yaml"
 
 // DriverVars 는 공통 번들 driver-service.tmpl.yaml 의 템플릿 변수다 (INTERFACES §1.2 표).
 type DriverVars struct {
-	Name       string // 드라이버 이름 (xgt)
-	Version    string // driver.yaml 의 version
-	Digest     string // 팩 매니페스트 다이제스트 hex (sha256: 뺀 것)
-	HostImage  string // bundle.yaml 의 collectorHost.image
-	Cpus       string // driver.yaml resources (없으면 "0.5")
-	Memory     string // driver.yaml resources (없으면 512m)
-	AllowWrite bool   // 엣지 설정 allowWrite 이면서 팩이 write 선언
+	Name      string // 드라이버 이름 (xgt)
+	Version   string // driver.yaml 의 version
+	Digest    string // 팩 매니페스트 다이제스트 hex (sha256: 뺀 것)
+	HostImage string // bundle.yaml 의 collectorHost.image
+	Cpus      string // driver.yaml resources (없으면 "0.5")
+	Memory    string // driver.yaml resources (없으면 512m)
 }
 
 // DriversCompose 는 드라이버마다 템플릿을 한 번 실행해 나온 YAML 문서(services 1개 + networks 1개)를 합친다.
@@ -94,70 +93,122 @@ func DriversCompose(tmpl []byte, vars []DriverVars) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// DriverACL 은 로컬 버스 ACL 을 만들 드라이버 하나다.
-type DriverACL struct {
-	Name       string
-	AllowWrite bool
-}
-
-// LocalbusACL 은 render/localbus/acl.drivers (Mosquitto ACL) 다 (INTERFACES §1.3).
-// 드라이버 계정 c01-{name} 은 자기 장치의 raw·birth·conn 발행만, allowWrite 일 때 cmd/write 구독·cmd/result 발행·cmd/alive 구독.
-func LocalbusACL(c *edgeconfig.EdgeConfig, drivers []DriverACL) []byte {
-	sort.Slice(drivers, func(i, j int) bool { return drivers[i].Name < drivers[j].Name })
+// LocalbusACL 은 render/localbus/acl.drivers (Mosquitto ACL) 다 (INTERFACES-v2.3 §6).
+// 수집 드라이버는 읽기 전용이다 (계약 2.0): 계정 c01-{name} 은 자기 장치의 raw·birth·conn 발행만 한다. 쓰기 관련 줄은 없다.
+func LocalbusACL(c *edgeconfig.EdgeConfig, drivers []string) []byte {
+	names := append([]string(nil), drivers...)
+	sort.Strings(names)
 	var b bytes.Buffer
-	b.WriteString("# C15 가 엣지 설정으로 만든 드라이버 계정 ACL (B05, INTERFACES §1.3). 고치지 않는다.\n")
-	for _, d := range drivers {
-		fmt.Fprintf(&b, "\nuser c01-%s\n", d.Name)
-		for _, dev := range c.DevicesOf(d.Name) {
+	b.WriteString("# C15 가 엣지 설정으로 만든 드라이버 계정 ACL (B05, INTERFACES-v2.3 §6). 고치지 않는다.\n")
+	for _, n := range names {
+		fmt.Fprintf(&b, "\nuser c01-%s\n", n)
+		for _, dev := range c.DevicesOf(n) {
 			fmt.Fprintf(&b, "topic write local/v1/raw/%s\n", dev.DeviceID)
 			fmt.Fprintf(&b, "topic write local/v1/birth/%s\n", dev.DeviceID)
 			fmt.Fprintf(&b, "topic write local/v1/conn/%s\n", dev.DeviceID)
-			if d.AllowWrite {
-				fmt.Fprintf(&b, "topic read local/v1/cmd/write/%s\n", dev.DeviceID)
-				fmt.Fprintf(&b, "topic write local/v1/cmd/result/%s\n", dev.DeviceID)
-			}
-		}
-		if d.AllowWrite {
-			b.WriteString("topic read local/v1/cmd/alive\n")
 		}
 	}
 	return b.Bytes()
 }
 
-// Localbus 는 releaseDir/render/localbus 를 쓴다: acl.drivers, credentials/c01-{name}. 바뀌었으면 changed=true.
+// CmdComposeFile 은 C15 가 만드는 명령 링크 덧씌움 compose 파일이다 (B16-4, INTERFACES-v2.3 §2·3). 사람이 고치지 않는다.
+const CmdComposeFile = "compose.cmd.yaml"
+
+// CmdLinkVars 는 공통 번들 cmd-links.tmpl.yaml 의 .Links 원소다.
+type CmdLinkVars struct {
+	Name    string // 링크 이름 (opcua)
+	Version string // cmdlink.yaml 의 version
+	Digest  string // 팩 매니페스트 다이제스트 hex (sha256: 뺀 것)
+}
+
+// CmdLinksCompose 는 템플릿을 .Links 로 한 번 실행한다. 링크가 없으면 템플릿과 상관없이 "services: {}" 다.
+// 결과가 YAML 이 아니거나 cmd 서비스 말고 다른 것을 만들면 거부한다 (나머지는 정책 R13 과 MergeCmdOverlay 가 본다).
+func CmdLinksCompose(tmpl []byte, links []CmdLinkVars) ([]byte, error) {
+	if len(links) == 0 {
+		return []byte("services: {}\n"), nil
+	}
+	t, err := template.New("cmd-links").Option("missingkey=error").Parse(string(tmpl))
+	if err != nil {
+		return nil, fmt.Errorf("cmd-links template: %v", err)
+	}
+	sort.Slice(links, func(i, j int) bool { return links[i].Name < links[j].Name })
+	var buf bytes.Buffer
+	if err := t.Execute(&buf, struct{ Links []CmdLinkVars }{links}); err != nil {
+		return nil, fmt.Errorf("cmd-links template: %v", err)
+	}
+	var top struct {
+		Services map[string]interface{} `yaml:"services"`
+	}
+	var any map[string]interface{}
+	if err := yaml.Unmarshal(buf.Bytes(), &any); err != nil {
+		return nil, fmt.Errorf("cmd-links template output is not YAML: %v", err)
+	}
+	for k := range any {
+		if k != "services" {
+			return nil, fmt.Errorf("cmd-links template: top-level key %s not allowed", k)
+		}
+	}
+	yaml.Unmarshal(buf.Bytes(), &top)
+	for n := range top.Services {
+		if n != "cmd" {
+			return nil, fmt.Errorf("cmd-links template may only change service cmd (got %s)", n)
+		}
+	}
+	out := append([]byte("# C15 가 만든 파일이다. 고치지 않는다 (B16-4, INTERFACES-v2.3 §2).\n"), buf.Bytes()...)
+	return out, nil
+}
+
+// LocalbusResult 는 render/localbus 쓰기 결과다. NewAccounts 는 새로 생기거나 비밀번호가 바뀐 드라이버 이름이다
+// (SIGHUP 뒤 접속 확인 대상, B16-7).
+type LocalbusResult struct {
+	Changed     bool
+	NewAccounts []string
+}
+
+// Localbus 는 releaseDir/render/localbus 를 쓴다: acl.drivers, credentials/c01-{name}.
 // 비밀번호 파일은 컨테이너 사용자(1001)가 읽어야 해서 0644 다 (render 디렉터리는 root 만 쓴다).
-func Localbus(releaseDir string, acl []byte, passwords map[string]string) (changed bool, err error) {
+func Localbus(releaseDir string, acl []byte, passwords map[string]string) (LocalbusResult, error) {
+	var r LocalbusResult
 	ld := filepath.Join(releaseDir, "render", "localbus")
 	cd := filepath.Join(ld, "credentials")
 	if err := os.MkdirAll(cd, 0o755); err != nil {
-		return false, err
+		return r, err
 	}
-	write := func(p string, data []byte) error {
+	write := func(p string, data []byte) (bool, error) {
 		if old, err := os.ReadFile(p); err == nil && bytes.Equal(old, data) {
-			return nil
+			return false, nil
 		}
-		changed = true
-		return config.WriteFileAtomic(p, data, 0o644)
+		r.Changed = true
+		return true, config.WriteFileAtomic(p, data, 0o644)
 	}
-	if err := write(filepath.Join(ld, "acl.drivers"), acl); err != nil {
-		return changed, err
+	if _, err := write(filepath.Join(ld, "acl.drivers"), acl); err != nil {
+		return r, err
 	}
 	want := map[string]bool{}
-	for name, pw := range passwords {
+	names := make([]string, 0, len(passwords))
+	for name := range passwords {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
 		f := "c01-" + name
 		want[f] = true
-		if err := write(filepath.Join(cd, f), []byte(pw+"\n")); err != nil {
-			return changed, err
+		w, err := write(filepath.Join(cd, f), []byte(passwords[name]+"\n"))
+		if err != nil {
+			return r, err
+		}
+		if w {
+			r.NewAccounts = append(r.NewAccounts, name)
 		}
 	}
 	entries, _ := os.ReadDir(cd)
 	for _, e := range entries {
 		if !want[e.Name()] && strings.HasPrefix(e.Name(), "c01-") {
-			changed = true
+			r.Changed = true
 			os.RemoveAll(filepath.Join(cd, e.Name()))
 		}
 	}
-	return changed, nil
+	return r, nil
 }
 
 // WriteIfChanged 는 내용이 다를 때만 원자적으로 쓴다.

@@ -1,14 +1,20 @@
 package com.myiot.edge.tck;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.myiot.contracts.BundleSpec;
 import com.myiot.contracts.Yaml;
+import com.myiot.contracts.connector.ConnectorSchema;
 import com.myiot.contracts.driver.DriverManifest;
 import com.myiot.contracts.driver.DriverManifestValidator;
 import com.myiot.contracts.edgeconfig.EdgeConfig;
+import com.myiot.contracts.edgeconfig.EdgeConfigValidator;
+import com.myiot.contracts.edgeconfig.PackCatalog;
 import com.myiot.contracts.payload.TagType;
 import com.myiot.edge.common.driver.DeviceContext;
 import com.myiot.edge.common.driver.DriverLoader;
 import com.myiot.edge.spi.CollectorDriver;
-import com.myiot.edge.spi.CommandWrite;
 import com.myiot.edge.spi.DriverException;
 import com.myiot.edge.spi.SampleSink;
 import com.myiot.edge.spi.TagDescriptor;
@@ -18,6 +24,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -30,22 +37,25 @@ import java.util.jar.JarFile;
 import java.util.stream.Collectors;
 
 /**
- * 드라이버 적합성 시험 (B05 (7) 자동 검사). 풀린 드라이버 팩을 수집 호스트와 같은 격리 클래스 로더로 올려 본다.
+ * 드라이버 적합성 시험 (B05 (7) 자동 검사, 계약 2.0·수집 SPI 2). 풀린 드라이버 팩을 수집 호스트와 같은 격리 클래스 로더로 올려 본다.
  * <pre>
- * T1 driver.yaml 검사 (DriverManifestValidator, minHostVer는 --host-ver 기준)
+ * T1 driver.yaml 검사 (DriverManifestValidator: apiVersion iiot/v2, spiVersion "2", review.reviewers, minHostVer는 --host-ver 기준),
+ *    capabilities 등 2.0에서 없앤 키가 없음
+ * TS schema/connector.schema.json 필수, 커넥터 스키마 프로파일 v1 준수 (계약 ConnectorSchema, B16-2·D-4).
+ *    예시 장치(--device, 보통 src/tck/device.yaml) 필수: 계약 2.0 구조 검사 + 공통 검사 + 이 스키마를 통과해야 한다
  * T2 lib/*.jar, SPI 미포함, SBOM
- * T3 ServiceLoader로 팩토리 1개, name = driver.yaml name, spiVersion = "1"
+ * T3 ServiceLoader로 팩토리 1개, name = driver.yaml name, spiVersion = "2"
  * T4 격리: 드라이버 로더에서 호스트 라이브러리가 보이지 않음
  * T5 create(ctx) · describe() · mode() (설정 태그 전부 선언, 타입 유효, mode = driver.yaml)
  * T6 connect(): 성공하거나 DriverException으로 30초 안에 끝남. 성공하면 poll()/subscribe() 계약
- * T7 write 선언 ↔ write() 구현
+ * T7 읽기 전용 (B16-5): 드라이버 클래스에 SPI 1의 write/heartbeat 같은 쓰기 메서드가 남아 있으면 실패
  * T8 close() 두 번, close() 뒤 드라이버가 만든 스레드가 남지 않음 (non-daemon은 실패, daemon은 경고)
  * T9 금지 API 바이트코드 검사 (드라이버 자신의 jar는 실패, 의존 jar는 경고)
  * </pre>
  * 하나라도 FAIL이면 종료 코드 1.
  */
 public final class DriverTck {
-    public static final String DEFAULT_HOST_VER = "2.0.0";
+    public static final String DEFAULT_HOST_VER = "3.0.0";
     static final long CONNECT_TIMEOUT_S = 30;
     static final long THREAD_GRACE_MS = 10_000;
 
@@ -80,10 +90,15 @@ public final class DriverTck {
             fail("T1", "driver.yaml unreadable: " + e.getMessage());
             return this;
         }
-        List<String> errs = DriverManifestValidator.validate(m, null, hostVer);
-        if (errs.isEmpty()) pass("T1", "driver.yaml valid: " + m.name() + "@" + m.version() + " mode=" + m.mode() + " caps=" + m.capabilities());
+        List<String> errs = new ArrayList<>(DriverManifestValidator.validate(m, null, hostVer));
+        errs.addAll(removedKeys(dir));
+        if (errs.isEmpty()) pass("T1", "driver.yaml valid: " + m.name() + "@" + m.version() + " mode=" + m.mode() + " spi=" + m.spiVersion());
         else errs.forEach(e -> fail("T1", "driver.yaml: " + e));
         if (m.name() == null) return this;
+
+        // TS
+        ConnectorSchema schema = schema(dir);
+        EdgeConfig.Device dev = exampleDevice(m.name(), schema, device);
 
         // T2
         List<Path> jars;
@@ -118,8 +133,9 @@ public final class DriverTck {
             return this;
         }
         try (loaded) {
-            if (!"1".equals(loaded.factory().spiVersion())) fail("T3", "spiVersion() = " + loaded.factory().spiVersion() + " (want 1)");
-            else pass("T3", "factory " + loaded.factory().getClass().getName() + " name=" + loaded.factory().name() + " spiVersion=1");
+            String spi = DriverManifest.SPI_VERSION;
+            if (!spi.equals(loaded.factory().spiVersion())) fail("T3", "spiVersion() = " + loaded.factory().spiVersion() + " (want " + spi + ")");
+            else pass("T3", "factory " + loaded.factory().getClass().getName() + " name=" + loaded.factory().name() + " spiVersion=" + spi);
 
             // T4
             boolean leak = false;
@@ -136,7 +152,7 @@ public final class DriverTck {
                 }
             }
             if (!leak) pass("T4", "isolated: host libraries are not visible, SPI comes from the host");
-            behaviour(m, loaded, device);
+            if (dev != null) behaviour(m, loaded, dev);
         }
         return this;
     }
@@ -168,27 +184,87 @@ public final class DriverTck {
         if (depFindings > 0) warn("T9", depFindings + " forbidden-API reference(s) in dependency jars (review with SBOM): " + depSamples);
     }
 
-    static EdgeConfig.Device syntheticDevice(String name) {
-        return Yaml.read("""
-                deviceId: TCK-01
-                connector: %s
-                endpoint: tcp://127.0.0.1:1
-                host: 127.0.0.1
-                port: 1
-                scanIntervalMs: 500
-                tags:
-                  - { tag: tck/value, type: Float, address: 0, nodeId: 'ns=1;s=tck', field: tck, addr: D0 }
-                """.formatted(name), EdgeConfig.Device.class);
+    /** 2.0에서 없앤 driver.yaml 키 (B16-5). */
+    static List<String> removedKeys(Path dir) {
+        List<String> e = new ArrayList<>();
+        try {
+            JsonNode n = Yaml.MAPPER.readTree(Files.readString(dir.resolve(BundleSpec.DRIVER_FILE)));
+            if (n != null && n.has("capabilities")) e.add("capabilities is removed in iiot/v2 (collector drivers are read-only)");
+            if (n != null && n.path("review").has("level")) e.add("review.level is removed in iiot/v2; use review.reviewers");
+        } catch (Exception x) {
+            e.add("unreadable: " + x.getMessage());
+        }
+        return e;
     }
 
-    private void behaviour(DriverManifest m, DriverLoader.Loaded loaded, Path devicePath) {
-        EdgeConfig.Device dev;
+    /** TS: 스키마 존재·프로파일 v1. 없거나 어기면 FAIL, null. */
+    ConnectorSchema schema(Path dir) {
+        Path f = dir.resolve(BundleSpec.CONNECTOR_SCHEMA_FILE);
+        if (!Files.isRegularFile(f)) {
+            fail("TS", BundleSpec.CONNECTOR_SCHEMA_FILE + " missing (required for every pack, D-4)");
+            return null;
+        }
         try {
-            dev = devicePath == null ? syntheticDevice(m.name()) : Yaml.read(Files.readString(devicePath), EdgeConfig.Device.class);
+            ConnectorSchema s = ConnectorSchema.parse(Files.readString(f));
+            pass("TS", BundleSpec.CONNECTOR_SCHEMA_FILE + " follows connector schema profile v1");
+            return s;
+        } catch (IllegalArgumentException | IOException e) {
+            fail("TS", e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * TS: 예시 장치를 최소 엣지 설정(drivers: [name])에 넣어 계약 2.0 검사(구조·공통·팩 스키마)를 돌린다.
+     * 예시가 없거나 통과하지 못하면 FAIL. 행동 시험(T5–T8)에 쓸 장치를 돌려준다 (읽지 못하면 null).
+     */
+    EdgeConfig.Device exampleDevice(String name, ConnectorSchema schema, Path devicePath) {
+        if (devicePath == null || !Files.isRegularFile(devicePath)) {
+            fail("TS", "example device config missing (src/tck/device.yaml, --device): required to check the schema");
+            return null;
+        }
+        JsonNode dev;
+        try {
+            dev = Yaml.MAPPER.readTree(Files.readString(devicePath));
+        } catch (Exception e) {
+            fail("TS", "device config unreadable: " + e.getMessage());
+            return null;
+        }
+        if (dev == null || !dev.isObject()) {
+            fail("TS", "device config must be a mapping");
+            return null;
+        }
+        ObjectNode d = ((ObjectNode) dev).deepCopy();
+        d.remove("command"); // 명령 영역은 명령 링크의 몫 (cmdlink-tck)
+        String yaml = configYaml(name, d);
+        PackCatalog catalog = new PackCatalog(Map.of(name, new PackCatalog.Pack(name, null, schema)), Map.of());
+        List<String> errs = EdgeConfigValidator.check(yaml, null, catalog);
+        if (errs.isEmpty()) pass("TS", "example device " + d.path("deviceId").asText() + " passes contract 2.0 checks and the connector schema");
+        else errs.forEach(e -> fail("TS", "example device: " + e));
+        try {
+            return Yaml.MAPPER.treeToValue(d, EdgeConfig.Device.class);
         } catch (Exception e) {
             fail("T5", "device config: " + e.getMessage());
-            return;
+            return null;
         }
+    }
+
+    static String configYaml(String driver, ObjectNode device) {
+        ObjectNode c = Yaml.MAPPER.createObjectNode();
+        c.put("apiVersion", EdgeConfig.API_VERSION);
+        c.put("kind", EdgeConfig.KIND);
+        c.put("edgeNodeId", "TCK-EDGE-001");
+        c.put("groupId", "TCK-GROUP");
+        c.put("ring", BundleSpec.RINGS.get(0));
+        c.put("brokerUrl", "mqtts://tck.local:8883");
+        c.putArray("profiles").add("core");
+        c.putArray("drivers").addObject().put("name", driver);
+        ArrayNode devs = c.putArray("devices");
+        devs.add(device);
+        return Yaml.write(c);
+    }
+
+    private void behaviour(DriverManifest m, DriverLoader.Loaded loaded, EdgeConfig.Device dev) {
         Path work;
         try {
             work = Files.createTempDirectory("tck-work");
@@ -233,17 +309,9 @@ public final class DriverTck {
             else pass("T5", "mode() = " + d.mode());
 
             // T7
-            try {
-                Class<?> decl = d.getClass().getMethod("write", CommandWrite.class).getDeclaringClass();
-                boolean implemented = decl != CollectorDriver.class;
-                if (m.canWrite() && !implemented) fail("T7", "driver.yaml declares write but write() is not implemented");
-                else if (!m.canWrite() && implemented) warn("T7", "write() implemented but driver.yaml does not declare write (it will never be called)");
-                else pass("T7", "write capability consistent (" + (m.canWrite() ? "write" : "read-only") + ")");
-                if (m.canWrite() && d.getClass().getMethod("heartbeat", long.class).getDeclaringClass() == CollectorDriver.class)
-                    warn("T7", "write driver does not implement heartbeat() (HB_EDGE)");
-            } catch (NoSuchMethodException e) {
-                fail("T7", e.toString());
-            }
+            List<String> leftovers = writeMethods(d.getClass());
+            if (leftovers.isEmpty()) pass("T7", "read-only: no write methods (SPI " + DriverManifest.SPI_VERSION + ")");
+            else fail("T7", "collector drivers are read-only (B16-5); remove " + leftovers + " (PLC writes belong to command link packs)");
 
             // T6
             CollectorDriver drv = d;
@@ -336,6 +404,17 @@ public final class DriverTck {
         pass("T6", d.mode() + " contract: " + got.size() + " sample(s) checked");
     }
 
+    /** SPI 1의 쓰기 메서드 흔적 (write(…), heartbeat(long)). 드라이버 클래스와 상위 클래스의 public 메서드를 본다. */
+    static List<String> writeMethods(Class<?> c) {
+        List<String> out = new ArrayList<>();
+        for (java.lang.reflect.Method mt : c.getMethods()) {
+            if (mt.getDeclaringClass() == Object.class) continue;
+            String n = mt.getName();
+            if (n.equals("write") || n.equals("heartbeat")) out.add(mt.getDeclaringClass().getSimpleName() + "." + n + "(" + mt.getParameterCount() + ")");
+        }
+        return out;
+    }
+
     private static Throwable call(ExecutorService ex, Callable<Void> c, long timeoutS) {
         Future<Void> f = ex.submit(c);
         try {
@@ -398,7 +477,7 @@ public final class DriverTck {
                 case "--report" -> report = Path.of(a[++i]);
                 case "--host-ver" -> hostVer = a[++i];
                 default -> {
-                    System.err.println("usage: driver-tck --driver-dir <unpacked pack> [--device device.yaml] [--report file] [--host-ver 2.0.0]");
+                    System.err.println("usage: driver-tck --driver-dir <unpacked pack> [--device device.yaml] [--report file] [--host-ver " + DEFAULT_HOST_VER + "]");
                     System.exit(2);
                 }
             }

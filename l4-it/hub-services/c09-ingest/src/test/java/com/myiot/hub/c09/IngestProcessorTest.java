@@ -55,7 +55,7 @@ class IngestProcessorTest {
         HubHeaders.put(h, KafkaHeaderNames.EDGE_NODE_ID, EDGE);
         HubHeaders.put(h, KafkaHeaderNames.DEVICE_ID, DEV);
         HubHeaders.put(h, KafkaHeaderNames.MSG_TYPE, type);
-        HubHeaders.put(h, KafkaHeaderNames.CONTRACT_VER, "1.1");
+        HubHeaders.put(h, KafkaHeaderNames.CONTRACT_VER, "2.0");
         HubHeaders.put(h, KafkaHeaderNames.JID, "1001-1002");
         return h;
     }

@@ -1,5 +1,6 @@
-// Package driverpack 은 드라이버 팩(B05 (3), INTERFACES §1.1)의 driver.yaml 검사와 팩 형식이다.
+// Package driverpack 은 수집 드라이버 팩(B05 (3), 계약 2.0 B16-5, INTERFACES-v2.3)의 driver.yaml 검사와 팩 형식이다.
 // 검사 규칙과 문구는 계약 라이브러리의 com.myiot.contracts.driver.DriverManifestValidator (Java) 와 같다.
+// 수집 드라이버는 읽기 전용이라 권한(capabilities) 항목이 없다. 모든 팩은 schema/connector.schema.json 을 낸다 (D-4).
 package driverpack
 
 import (
@@ -9,12 +10,15 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/myiot/iiot-agent/internal/connschema"
+	"github.com/myiot/iiot-agent/internal/oci"
 )
 
 const (
-	APIVersion = "iiot/v1"
+	APIVersion = "iiot/v2"
 	Kind       = "EdgeDriver"
-	SPIVersion = "1"
+	SPIVersion = "2"
 	MaxCPUs    = 1.0
 	MaxMemory  = int64(1024 * 1024 * 1024)
 
@@ -22,6 +26,10 @@ const (
 	ArtifactType = "application/vnd.iiot.edge.driver.v1"
 	LayerType    = "application/vnd.iiot.edge.driver.layer.v1.tar+gzip"
 	File         = "driver.yaml"
+	// SchemaFile 은 팩 안 커넥터 스키마다 (BundleSpec.CONNECTOR_SCHEMA_FILE, 수집 드라이버·명령 링크 공통, D-4 로 필수).
+	SchemaFile = "schema/connector.schema.json"
+	// CmdlinkFile 은 명령 링크 팩의 매니페스트 이름이다. 드라이버 저장소에 이것이 있으면 거부한다 (B16-4).
+	CmdlinkFile  = "cmdlink.yaml"
 	ServicePfx   = "collector-"
 	MaxPackBytes = 128 << 20
 	// 템플릿 값이 없을 때의 자원 (INTERFACES §1.2)
@@ -47,35 +55,26 @@ type Resources struct {
 	Memory *string `yaml:"memory" json:"memory,omitempty"`
 }
 
+// Review: id 검수 번호, reviewers 코드 리뷰 인원 (수집 드라이버 1 이상, 명령 링크 2 이상).
 type Review struct {
-	ID    string `yaml:"id" json:"id"`
-	Level string `yaml:"level" json:"level"`
+	ID        string `yaml:"id" json:"id"`
+	Reviewers *int   `yaml:"reviewers" json:"reviewers,omitempty"`
 }
 
 // Manifest 는 driver.yaml 이다. YAML 의 "native" 를 NativeLibs 로 읽는다 (Java 와 같다).
 type Manifest struct {
-	APIVersion   string     `yaml:"apiVersion" json:"apiVersion"`
-	Kind         string     `yaml:"kind" json:"kind"`
-	Name         string     `yaml:"name" json:"name"`
-	Version      string     `yaml:"version" json:"version"`
-	SPIVersion   string     `yaml:"spiVersion" json:"spiVersion"`
-	MinHostVer   string     `yaml:"minHostVer" json:"minHostVer,omitempty"`
-	Maker        string     `yaml:"maker" json:"maker,omitempty"`
-	Mode         string     `yaml:"mode" json:"mode"`
-	Capabilities []string   `yaml:"capabilities" json:"capabilities"`
-	Egress       []Egress   `yaml:"egress" json:"egress,omitempty"`
-	Resources    *Resources `yaml:"resources" json:"resources,omitempty"`
-	NativeLibs   *bool      `yaml:"native" json:"native,omitempty"`
-	Review       *Review    `yaml:"review" json:"review,omitempty"`
-}
-
-func (m *Manifest) CanWrite() bool {
-	for _, c := range m.Capabilities {
-		if c == "write" {
-			return true
-		}
-	}
-	return false
+	APIVersion string     `yaml:"apiVersion" json:"apiVersion"`
+	Kind       string     `yaml:"kind" json:"kind"`
+	Name       string     `yaml:"name" json:"name"`
+	Version    string     `yaml:"version" json:"version"`
+	SPIVersion string     `yaml:"spiVersion" json:"spiVersion"`
+	MinHostVer string     `yaml:"minHostVer" json:"minHostVer,omitempty"`
+	Maker      string     `yaml:"maker" json:"maker,omitempty"`
+	Mode       string     `yaml:"mode" json:"mode"`
+	Egress     []Egress   `yaml:"egress" json:"egress,omitempty"`
+	Resources  *Resources `yaml:"resources" json:"resources,omitempty"`
+	NativeLibs *bool      `yaml:"native" json:"native,omitempty"`
+	Review     *Review    `yaml:"review" json:"review,omitempty"`
 }
 
 // CPUs, Memory: 템플릿 변수 값 (없으면 0.5, 512m).
@@ -115,43 +114,15 @@ func Validate(m *Manifest, expectedName, hostVer string) []string {
 	if m.Kind != Kind {
 		add("kind must be %s", Kind)
 	}
-	if !IsName(m.Name) {
-		add("name invalid: %s", m.Name)
-	} else if expectedName != "" && expectedName != m.Name {
-		add("name %s does not match %s", m.Name, expectedName)
-	}
-	if !semverRe.MatchString(m.Version) {
-		add("version must be semver: %s", m.Version)
-	}
+	Common(&e, m.Name, expectedName, m.Version, m.Egress, m.NativeLibs)
 	if m.SPIVersion != SPIVersion {
-		add("spiVersion %s not supported (want %s)", m.SPIVersion, SPIVersion)
+		add("spiVersion %s not supported (want %s)", orNull(m.SPIVersion), SPIVersion)
 	}
 	if m.MinHostVer != "" && hostVer != "" && CompareSemver(hostVer, m.MinHostVer) < 0 {
 		add("minHostVer %s > collector-host %s", m.MinHostVer, hostVer)
 	}
 	if m.Mode != "poll" && m.Mode != "subscribe" {
 		add("mode must be poll|subscribe")
-	}
-	capsOK := len(m.Capabilities) > 0
-	for _, c := range m.Capabilities {
-		if c != "read" && c != "write" {
-			capsOK = false
-		}
-	}
-	if !capsOK {
-		add("capabilities must be subset of [read, write]")
-	}
-	for _, g := range m.Egress {
-		if g.Proto != "tcp" && g.Proto != "udp" {
-			add("egress proto must be tcp|udp")
-		}
-		if g.Port == nil || *g.Port < 1 || *g.Port > 65535 {
-			if g.Port == nil {
-				add("egress port invalid: null")
-			} else {
-				add("egress port invalid: %d", *g.Port)
-			}
-		}
 	}
 	if m.Resources != nil {
 		if m.Resources.CPUs != nil {
@@ -171,13 +142,59 @@ func Validate(m *Manifest, expectedName, hostVer string) []string {
 			}
 		}
 	}
-	if m.NativeLibs != nil && *m.NativeLibs {
+	ReviewCheck(&e, m.Review, 1, "")
+	return e
+}
+
+func orNull(s string) string {
+	if s == "" {
+		return "null"
+	}
+	return s
+}
+
+// ReviewCheck 는 review.id 와 review.reviewers ≥ min 을 본다. suffix 는 문구 꼬리 (명령 링크 " for a command link").
+func ReviewCheck(e *[]string, r *Review, min int, suffix string) {
+	if r == nil || strings.TrimSpace(r.ID) == "" {
+		*e = append(*e, "review.id required")
+	} else if r.Reviewers == nil || *r.Reviewers < min {
+		*e = append(*e, fmt.Sprintf("review.reviewers must be >= %d%s", min, suffix))
+	}
+}
+
+// Common 은 수집 드라이버·명령 링크 공통 항목 검사다 (DriverManifestValidator.common).
+func Common(e *[]string, name, expectedName, version string, egress []Egress, native *bool) {
+	add := func(f string, a ...interface{}) { *e = append(*e, fmt.Sprintf(f, a...)) }
+	if !IsName(name) {
+		add("name invalid: %s", orNull(name))
+	} else if expectedName != "" && expectedName != name {
+		add("name %s does not match %s", name, expectedName)
+	}
+	if !semverRe.MatchString(version) {
+		add("version must be semver: %s", orNull(version))
+	}
+	for _, g := range egress {
+		if g.Proto != "tcp" && g.Proto != "udp" {
+			add("egress proto must be tcp|udp")
+		}
+		if g.Port == nil {
+			add("egress port invalid: null")
+		} else if *g.Port < 1 || *g.Port > 65535 {
+			add("egress port invalid: %d", *g.Port)
+		}
+	}
+	if native != nil && *native {
 		add("native libraries are not allowed")
 	}
-	if m.CanWrite() && (m.Review == nil || m.Review.Level != "write") {
-		add("write capability requires review.level write")
+}
+
+// PackSchema 는 팩의 schema/connector.schema.json 을 읽고 프로파일 v1 을 지키는지 본다 (D-4: 없으면 오류).
+func PackSchema(files []oci.BundleFile) (*connschema.Schema, error) {
+	raw := oci.FindFile(files, SchemaFile)
+	if raw == nil {
+		return nil, fmt.Errorf("pack has no %s (required, D-4)", SchemaFile)
 	}
-	return e
+	return connschema.Parse(raw)
 }
 
 // MemoryBytes: "512m", "1g", "768M", "1024k", "1073741824" → 바이트. 형식 오류는 -1.

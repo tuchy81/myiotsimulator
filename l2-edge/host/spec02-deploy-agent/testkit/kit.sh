@@ -4,8 +4,9 @@
 #   kit.sh up                   레지스트리 + 모의 EST + 엣지 호스트 기동, hello 이미지와 번들·설정 게시
 #   kit.sh push <이름> [ring]   번들 게시: hello | hello-v2 | hello-v3 | … | bad-unsigned | bad-ports | bad-health | bad-foreign
 #   kit.sh push-config <파일>   엣지 설정 게시 (configs/ 아래 파일 이름 또는 경로). 서명 없이: NO_SIGN=1
-#   kit.sh push hello2 [ring]   번들 2.0 (드라이버 템플릿, 정적 collector 없음, B05)
-#   kit.sh push-driver <이름> <버전> [signed|unsigned|bundlekey|broken|native]   드라이버 팩 게시 (ring-25 태그도 옮긴다)
+#   kit.sh push hello2 [ring]   공통 번들 3.0.0 (드라이버·명령 링크 템플릿, localbus·cmd 흉내, B05·B16)
+#   kit.sh push-driver <이름> <버전> [signed|unsigned|bundlekey|broken|native|noschema|spi1]   수집 드라이버 팩 게시 (ring-25 태그도 옮긴다)
+#   kit.sh push-cmdlink <이름> <버전> [signed|bundlekey|broken|reviewers1|noschema]           명령 링크 팩 게시 (B16-4)
 #   kit.sh est-admin <경로?질의>  모의 EST 관리 API (예: ratelimit?reset=WELD-EDGE-012)
 #   kit.sh token <토큰> [엣지] [ttl초] [유효일수]   모의 EST 에 1회용 토큰 추가
 #   kit.sh edge <명령…>         엣지 호스트 안에서 실행 (예: kit.sh edge iiot-agent status)
@@ -68,7 +69,7 @@ stage() {
   cp -r "$src/config" "$dir/"
   sed -e "s#@@IMAGE@@#$image#g" "$src/bundle.yaml" > "$dir/bundle.yaml"
   cp "$PKI"/trust/cmd-sign-*.pub "$dir/trust/"
-  # 번들 2.0: 드라이버 서명 공개키 (C15 는 드라이버 팩을 이 키로만 검증한다)
+  # 번들 3.0: 드라이버 서명 공개키 (C15 는 드라이버·명령 링크 팩을 이 키로만 검증한다, D-7)
   case $name in hello2*) cp "$PKI"/driver-sign/driver-sign-*.pub "$dir/trust/" ;; esac
   case $name in
     bad-ports) extra='    ports: ["18080:8080"]' ;;                 # R2 위반
@@ -92,35 +93,82 @@ push() {
   bundlectl push-bundle --dir "/work/$name" --ref "$REG/iiot/edge-bundle:$ring" --key /keys/cosign.key "${flags[@]}"
 }
 
-# push_driver <이름> <버전> [signed|unsigned|bundlekey|broken|native] : 드라이버 팩을 만들어 게시한다 (INTERFACES §1.1)
+# 팩 스키마 (schema/connector.schema.json, 커넥터 스키마 프로파일 v1, D-4 필수).
+# 시험 키트 opcua 팩은 endpoint·params.security 를 검사한다 (S3-33). 다른 팩은 객체이기만 하면 된다
+pack_schema() {
+  if [ "$1" = opcua ]; then
+    cat <<'JSON'
+{ "type": "object", "required": ["endpoint", "tags"],
+  "properties": {
+    "endpoint": { "type": "string", "pattern": "^opc\\.tcp://" },
+    "params": { "type": "object", "additionalProperties": false, "properties": { "security": { "enum": ["none", "basic256sha256"] } } },
+    "tags": { "type": "array", "items": { "type": "object", "required": ["addr"] } } } }
+JSON
+  else
+    echo '{ "type": "object" }'
+  fi
+}
+
+# push_driver <이름> <버전> [signed|unsigned|bundlekey|broken|native|noschema|spi1] : 수집 드라이버 팩 (INTERFACES-v2.3)
 push_driver() {
-  local name=$1 ver=$2 mode=${3:-signed} dir flags=(--plain-http --ring ring-25 --key /dkeys/driver-sign-2027.key) native=false
+  local name=$1 ver=$2 mode=${3:-signed} dir flags=(--plain-http --ring ring-25 --key /dkeys/driver-sign-2027.key) native=false spi=2
   dir=$WORK/drv-$name-$ver
-  rm -rf "$dir" && mkdir -p "$dir/lib"
+  rm -rf "$dir" && mkdir -p "$dir/lib" "$dir/schema"
   [ "$mode" = native ] && native=true
+  [ "$mode" = spi1 ] && spi=1
   cat > "$dir/driver.yaml" <<YAML
-apiVersion: iiot/v1
+apiVersion: iiot/v2
 kind: EdgeDriver
 name: $name
 version: $ver
-spiVersion: "1"
-minHostVer: 2.0.0
+spiVersion: "$spi"
+minHostVer: 3.0.0
 maker: 시험 키트
 mode: poll
-capabilities: [read]
 egress: [{proto: tcp, port: 2004}]
 resources: {cpus: "0.25", memory: 64m}
 native: $native
-review: {id: KIT-$name-$ver, level: read}
+review: {id: KIT-$name-$ver, reviewers: 1}
 YAML
   echo "kit driver $name $ver" > "$dir/lib/$name-driver-$ver.jar"
+  pack_schema "$name" > "$dir/schema/connector.schema.json"
   case $mode in
     unsigned) flags+=(--no-sign) ;;
     bundlekey) flags=(--plain-http --ring ring-25 --key /keys/cosign.key) ;;   # 번들 키로 서명 (S3-20: 거부돼야 한다)
     broken) echo broken > "$dir/broken" ;;                                     # 헬스 게이트 미통과 (S3-22)
-    native) flags+=(--no-validate) ;;
+    native|spi1) flags+=(--no-validate) ;;                                      # bundlectl 은 거부한다. 시험용으로 우회
+    noschema) rm -rf "$dir/schema"; flags+=(--no-validate) ;;                  # D-4 위반 (S3-34)
   esac
   bundlectl push-driver --dir "/work/drv-$name-$ver" --registry "$REG" "${flags[@]}"
+}
+
+# push_cmdlink <이름> <버전> [signed|bundlekey|broken|reviewers1|noschema] : 명령 링크 팩 (INTERFACES-v2.3 §3)
+push_cmdlink() {
+  local name=$1 ver=$2 mode=${3:-signed} dir flags=(--plain-http --ring ring-25 --key /dkeys/driver-sign-2027.key) reviewers=2
+  dir=$WORK/lnk-$name-$ver
+  rm -rf "$dir" && mkdir -p "$dir/lib" "$dir/schema"
+  [ "$mode" = reviewers1 ] && reviewers=1
+  cat > "$dir/cmdlink.yaml" <<YAML
+apiVersion: iiot/v2
+kind: EdgeCommandLink
+name: $name
+version: $ver
+spiVersion: "1"
+minCmdVer: 3.0.0
+maker: 시험 키트
+egress: [{proto: tcp, port: 4840}]
+native: false
+review: {id: KIT-LNK-$name-$ver, reviewers: $reviewers}
+YAML
+  echo "kit cmdlink $name $ver" > "$dir/lib/$name-link-$ver.jar"
+  echo '{ "type": "object", "required": ["base"], "properties": { "base": { "type": "string", "minLength": 1 } } }' > "$dir/schema/connector.schema.json"
+  case $mode in
+    bundlekey) flags=(--plain-http --ring ring-25 --key /keys/cosign.key) ;;   # S3-38: 번들 키 서명 → 거부
+    broken) echo broken > "$dir/broken" ;;                                     # S3-39: cmd 헬스 게이트 미통과
+    reviewers1) flags+=(--no-validate) ;;                                      # S3-38: 1인 검수 (bundlectl 은 거부)
+    noschema) rm -rf "$dir/schema"; flags+=(--no-validate) ;;
+  esac
+  bundlectl push-cmdlink --dir "/work/lnk-$name-$ver" --registry "$REG" "${flags[@]}"
 }
 
 push_config() {
@@ -146,11 +194,12 @@ case ${1:-} in
   push) shift; push "$@" ;;
   push-config) shift; push_config "$@" ;;
   push-driver) shift; push_driver "$@" ;;
+  push-cmdlink) shift; push_cmdlink "$@" ;;
   push-image) push_image ;;
   token) est_admin "tokens?token=$2&edge=${3:-$EDGE_ID}&ttl=${4:-3600}&validDays=${5:-365}" ;;
   est-admin) est_admin "$2" ;;
   edge) shift; edge "$@" ;;
   bundlectl) shift; bundlectl "$@" ;;
   down) "${DC[@]}" down -v --remove-orphans ;;
-  *) sed -n '2,15p' "$0"; exit 2 ;;
+  *) sed -n '2,16p' "$0"; exit 2 ;;
 esac

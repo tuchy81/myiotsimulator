@@ -555,7 +555,7 @@ func serviceMetrics(s *Snapshot, svc string, p painter) []string {
 		name := strings.TrimPrefix(svc, "collector-")
 		for _, d := range s.Drivers {
 			if d.Name == name {
-				out = append(out, fmt.Sprintf("드라이버 팩 %s %s (%s)  검수 %s  권한 %s", d.Name, d.Version, short7(d.Digest), orDash(d.Review), strings.Join(d.Caps, ",")))
+				out = append(out, fmt.Sprintf("드라이버 팩 %s %s (%s)  검수 %s (%d인)  읽기 전용", d.Name, d.Version, short7(d.Digest), orDash(d.Review), d.Reviewers))
 			}
 		}
 		for _, c := range st.EdgeStatus.Collectors {
@@ -614,16 +614,8 @@ func renderDevice(s *Snapshot, id string, w, h int, p painter) []string {
 				continue
 			}
 			ep := ""
-			switch {
-			case d.Endpoint != nil:
+			if d.Endpoint != nil {
 				ep = *d.Endpoint
-			case d.Host != nil:
-				ep = *d.Host
-				if d.Port != nil {
-					ep += fmt.Sprintf(":%d", *d.Port)
-				}
-			case d.BrokerURL != nil:
-				ep = *d.BrokerURL
 			}
 			sc := "-"
 			if d.ScanIntervalMs != nil {

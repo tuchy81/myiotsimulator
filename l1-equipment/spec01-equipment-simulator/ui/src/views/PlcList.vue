@@ -19,14 +19,21 @@
         </el-table-column>
         <el-table-column label="OPC UA 엔드포인트" min-width="220">
           <template #default="{ row }">
-            <span class="mono">{{ row.opcua.endpoint }}</span>
-            <div class="muted">ns={{ row.opcua.namespaceIndex }} · 보안 {{ row.opcua.security }}</div>
+            <template v-if="row.opcua.enabled !== false">
+              <span class="mono">{{ row.opcua.endpoint }}</span>
+              <div class="muted">ns={{ row.opcua.namespaceIndex }} · 보안 {{ row.opcua.security }}</div>
+            </template>
+            <span v-else class="muted">꺼짐</span>
+            <div v-for="p in otherProtocols(row)" :key="p.name" class="muted">{{ p.name }} <span class="mono">{{ p.endpoint }}</span></div>
           </template>
         </el-table-column>
         <el-table-column label="Modbus TCP" width="150">
           <template #default="{ row }">
-            <span class="mono">포트 {{ row.modbus.port }}</span>
-            <div class="muted">HR 0–{{ row.modbus.registers - 1 }}</div>
+            <template v-if="row.modbus.enabled !== false">
+              <span class="mono">포트 {{ row.modbus.port }}</span>
+              <div class="muted">HR 0–{{ row.modbus.registers - 1 }}</div>
+            </template>
+            <span v-else class="muted">꺼짐</span>
           </template>
         </el-table-column>
         <el-table-column label="명령 영역" min-width="170">
@@ -37,7 +44,7 @@
         </el-table-column>
         <el-table-column prop="tagCount" label="태그 수" width="80" align="right" />
         <el-table-column label="접속 중인 클라이언트" width="170">
-          <template #default="{ row }">OPC UA {{ row.opcua.clients }} · Modbus {{ row.modbus.clients }}</template>
+          <template #default="{ row }">OPC UA {{ row.opcua.clients }} · Modbus {{ row.modbus.clients }}<span v-for="p in otherProtocols(row)" :key="p.name"> · {{ p.name }} {{ p.clients }}</span></template>
         </el-table-column>
         <el-table-column label="진행 중인 장애" min-width="140">
           <template #default="{ row }">
@@ -81,6 +88,11 @@ const store = useSimStore()
 const router = useRouter()
 const info = ref<any>(null)
 const statusText: Record<string, string> = { RUNNING: '동작 중', DISCONNECTED: '접속 끊김', STARTING: '여는 중' }
+
+// opcua·modbus 밖의 프로토콜 서버 (B16-9, 예: demo)
+function otherProtocols(row: any): any[] {
+  return (row.protocols || []).filter((p: any) => p.name !== 'opcua' && p.name !== 'modbus')
+}
 
 function openTags(id: string) {
   store.selected = id

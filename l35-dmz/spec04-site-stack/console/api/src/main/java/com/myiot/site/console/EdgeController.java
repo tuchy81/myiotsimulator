@@ -104,7 +104,17 @@ public class EdgeController {
         edges.require(edge);
         String yaml = EdgeConfigs.importCsv(b.yaml(), b.csv());
         EdgeConfigs.Validation v = edges.validateConfig(yaml, edge);
-        return Map.of("yaml", yaml, "valid", v.valid(), "errors", v.errors());
+        return Map.of("yaml", yaml, "valid", v.valid(), "errors", v.errors(), "issues", v.issues(), "needsMigration", v.needsMigration());
+    }
+
+    /**
+     * iiot/v1 → v2 변환 (B16-8, S4-27). 본문 yaml이 없으면 저장된 설정. apply=true면 변환 실패가 없을 때 저장 (게시는 따로).
+     * 응답: changed, yaml, problems(변환 실패 항목), validation(변환 결과 검증), applied.
+     */
+    @PostMapping("/edges/{edge}/config/migrate")
+    public Map<String, Object> migrate(@PathVariable String edge, @RequestParam(defaultValue = "false") boolean apply,
+                                       @RequestBody(required = false) ConfigBody b, Authentication auth) {
+        return edges.migrateConfig(edge, b == null ? null : b.yaml(), apply, auth == null ? null : auth.getName());
     }
 
     @PostMapping("/edges/{edge}/config/publish")

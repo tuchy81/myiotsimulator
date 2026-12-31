@@ -13,7 +13,8 @@ import java.util.Locale;
 
 /**
  * LoRa 센서 1대 (스펙 03 §5.2, B05로 팩 분리). 구독형. ts는 LNS 수신 시각, RSSI·SNR·배터리를 태그(rssi, snr, battery)로 함께 낸다.
- * 장치 설정: brokerUrl, topicFilter, devEui(없으면 deviceId), expectedIntervalSec(기본 300), params.missFactor(기본 3).
+ * 2.0.0 (B16-5·6, 수집 SPI 2): 장치 params.brokerUrl·topicFilter(필수)·devEui(없으면 deviceId)·expectedIntervalSec(기본 300)·missFactor(기본 3),
+ * 태그 addr = 업링크 JSON 필드 경로 (예: temperature, door.open).
  */
 final class LoraDriver implements CollectorDriver {
     public static final String TAG_RSSI = "rssi";
@@ -50,7 +51,7 @@ final class LoraDriver implements CollectorDriver {
     public void connect() throws DriverException {
         Object url = ctx.params().get("brokerUrl");
         Object filter = ctx.params().get("topicFilter");
-        if (url == null || filter == null) throw new DriverException("config", ctx.deviceId() + ": brokerUrl and topicFilter required");
+        if (url == null || filter == null) throw new DriverException("config", ctx.deviceId() + ": params.brokerUrl and params.topicFilter required");
         if (!eui().matches("^[0-9A-F]{16}$")) throw new DriverException("config", "devEUI malformed: " + eui());
         if (!eui().equals(ctx.deviceId())) ctx.log().warn("deviceId should be the upper-case devEUI " + eui(), null);
         LoraHub.Sensor s = hub.attach(eui(), String.valueOf(url), String.valueOf(filter), limitMs(), System.currentTimeMillis());
@@ -112,8 +113,8 @@ final class LoraDriver implements CollectorDriver {
     List<TagSample> samples(LoraUplink u) {
         List<TagSample> out = new ArrayList<>();
         for (DriverContext.TagConfig t : ctx.tags()) {
-            if (t.field() == null) continue;
-            Object v = u.field(t.field());
+            if (t.addr() == null || t.addr().isBlank()) continue;
+            Object v = u.field(t.addr());
             out.add(v == null ? new TagSample(t.tag(), null, "BAD", u.lnsTs()) : new TagSample(t.tag(), v, "GOOD", u.lnsTs()));
         }
         if (u.rssi() != null && !hasTag(TAG_RSSI)) out.add(new TagSample(TAG_RSSI, u.rssi(), "GOOD", u.lnsTs()));

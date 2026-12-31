@@ -1,10 +1,14 @@
-apiVersion: iiot/v1
+# 공통 배포 번들 3.0.0 (계약 2.0, INTERFACES-v2.3 §2). 이미지 다이제스트는 CI(ci/build-bundle.sh)가 채운다. 0…0은 자리 표시다.
+apiVersion: iiot/v2
 kind: EdgeBundle
-version: 2.0.0
-contractVer: "1.1"
-minAgentVer: 1.1.0
-services: [localbus, uplink, health, cmd]          # 정적 서비스만. collector-* 는 C15가 드라이버마다 만든다
+version: 3.0.0
+contractVer: "2.0"
+minAgentVer: 2.0.0
+services: [localbus, uplink, health, cmd]          # 정적 서비스만. collector-* 는 C15가 수집 드라이버마다 만든다
 collectorHost:
   image: ${IIOT_REGISTRY}/iiot/collector-host@sha256:0000000000000000000000000000000000000000000000000000000000000000
-  version: 2.0.0
+  version: 3.0.0
+cmd:
+  version: 3.0.0                         # 명령 링크 cmdlink.yaml minCmdVer 검사용 (이미지는 compose.yaml의 cmd 서비스)
 driverTemplate: config/driver-service.tmpl.yaml
+cmdLinkTemplate: config/cmd-links.tmpl.yaml

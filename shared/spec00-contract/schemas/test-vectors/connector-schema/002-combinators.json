@@ -1,0 +1,23 @@
+{ "name": "anyOf, oneOf, not, integer vs number, type array",
+  "profileValid": true,
+  "schema": {
+    "type": "object",
+    "anyOf": [ {"required": ["endpoint"]}, {"properties": {"params": {"required": ["host"]}}, "required": ["params"]} ],
+    "properties": {
+      "endpoint": {"type": "string", "pattern": "^tcp://"},
+      "params": {"type": "object", "properties": {
+        "host": {"type": "string"}, "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "unitId": {"type": ["integer", "null"], "minimum": 0, "maximum": 255},
+        "mode": {"oneOf": [{"const": "fast"}, {"const": "slow"}]},
+        "ratio": {"type": "number", "not": {"const": 0}}}},
+      "tags": {"type": "array", "items": {"type": "object", "properties": {"addr": {"type": "string", "pattern": "^[0-9]+$"}}}}
+    }
+  },
+  "cases": [
+    {"name": "endpoint form", "value": {"endpoint": "tcp://10.0.0.1:502", "tags": [{"tag": "w", "addr": "40001"}]}, "errorPaths": []},
+    {"name": "params form", "value": {"params": {"host": "10.0.0.1", "port": 502, "unitId": 1, "mode": "fast", "ratio": 1.5}}, "errorPaths": []},
+    {"name": "neither form", "value": {"params": {"port": 502}}, "errorPaths": ["$"]},
+    {"name": "integer given as 502.0 is integer, 1.5 is not", "value": {"endpoint": "tcp://h", "params": {"port": 502.0, "unitId": 1.5}}, "errorPaths": ["$.params.unitId"]},
+    {"name": "oneOf none, not matched, null allowed", "value": {"endpoint": "tcp://h", "params": {"mode": "x", "ratio": 0, "unitId": null}}, "errorPaths": ["$.params.mode", "$.params.ratio"]},
+    {"name": "addr pattern", "value": {"endpoint": "tcp://h", "tags": [{"tag": "w", "addr": "%DW100"}, {"addr": "1"}]}, "errorPaths": ["$.tags[w].addr"]}
+  ] }

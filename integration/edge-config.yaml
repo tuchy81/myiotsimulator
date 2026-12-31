@@ -1,27 +1,31 @@
-# C15 경로에서 사이트 콘솔에 저장·게시하는 엣지 설정 (스펙 00 §8.2, 계약 1.1). 대상: 스펙 01 시뮬레이터의 PLC-03.
-# 수집은 드라이버 팩(B05)으로 돈다. drivers 의 version 을 비우면 엣지의 ring 태그를 따른다.
+# C15 경로에서 사이트 콘솔에 저장·게시하는 엣지 설정 (계약 2.0, B16). 대상: 스펙 01 시뮬레이터의 PLC-03.
+# 수집은 수집 드라이버 팩(읽기 전용), PLC 쓰기는 C04가 올리는 명령 링크 팩이 한다. version을 비우면 엣지의 ring 태그를 따른다.
+# 프로토콜 고유 값은 params·addr에만 쓴다. 허용 키와 표기는 각 팩의 schema/connector.schema.json이 정한다.
 # integration/edges.sh 가 이 파일을 본으로 edgeNodeId·ring·PLC 주소만 바꿔 쌍마다 게시한다.
-apiVersion: iiot/v1
+apiVersion: iiot/v2
 kind: EdgeConfig
 edgeNodeId: WELD-EDGE-012
 groupId: HHI-D01-P03
 ring: ring-25
 brokerUrl: mqtts://mqtt.p03.local:8883
 profiles: [core, cmd]
+journal: { retainHours: 72, replayFactor: 5, rewindSeconds: 10, commitMs: 1000 }
 drivers:
   - name: opcua
-journal: { retainHours: 72, replayFactor: 5, rewindSeconds: 10, commitMs: 1000 }
+commandLinks:
+  - name: opcua
 devices:
   - deviceId: PLC-03
     connector: opcua
     endpoint: opc.tcp://10.210.5.10:4842   # 중첩 Docker 안에서는 바깥 이름이 풀리지 않아 주소를 쓴다 (실제 설비도 IP다)
-    security: none
     scanIntervalMs: 1000
+    params: { security: none }
     tags:
-      - { tag: weld/current,    nodeId: 'ns=3;s="DB10"."Weld"."Current"',   type: Float, engUnit: A }
-      - { tag: weld/voltage,    nodeId: 'ns=3;s="DB10"."Weld"."Voltage"',   type: Float, engUnit: V }
-      - { tag: weld/current_sp, nodeId: 'ns=3;s="DB10"."Weld"."CurrentSp"', type: Float, engUnit: A }
-      - { tag: run/state,       nodeId: 'ns=3;s="DB10"."Run"."State"',      type: Int32 }
+      - { tag: weld/current,    type: Float, engUnit: A, addr: 'ns=3;s="DB10"."Weld"."Current"' }
+      - { tag: weld/voltage,    type: Float, engUnit: V, addr: 'ns=3;s="DB10"."Weld"."Voltage"' }
+      - { tag: weld/current_sp, type: Float, engUnit: A, addr: 'ns=3;s="DB10"."Weld"."CurrentSp"' }
+      - { tag: run/state,       type: Int32,           addr: 'ns=3;s="DB10"."Run"."State"' }
     command:
+      link: opcua
       base: 'ns=3;s="DB20"."Cmd"'
       whitelist: [ { commandCode: 1201, tag: weld/current_sp, min: 80.0, max: 320.0 } ]

@@ -3,6 +3,7 @@
 #   docker compose --env-file dev/.env.example -f bundle/compose.yaml -f dev/compose.dev.yaml up -d
 # 운영과 다른 점: 다이제스트 대신 로컬 :dev 이미지, 파일 인증서(개발 CA), 손으로 쓴 커넥터 설정, 저널은 이름 있는 볼륨,
 # 수집 서비스는 C15 대신 여기서 정의한다(collector-host + 풀린 드라이버 팩 out/drivers/{name}/pack 마운트, 계정 c01, 네트워크 edge-ot),
+# 명령 링크도 C15 대신 여기서 cmd에 붙인다(out/cmdlinks/{name}/pack → /opt/iiot/cmdlinks/{name}, CMD_LINKS=${DEV_CMD_LINKS}),
 # 디버깅 포트 게시(8181 uplink, 8182 health, 8183 cmd, 8184 collector-opcua, 8185 사이트 스텁, 18883 스텁 브로커), 메모리 한도 축소(개발 PC 8GB), 사이트 스텁·가짜 PLC·시뮬레이터.
 # 상대 경로는 첫 compose 파일의 디렉터리(bundle/) 기준이다.
 
@@ -60,6 +61,8 @@ services:
       args: { MODULE: cmd-agent }
     mem_limit: 256m
     ports: ["8183:8080"]
+    environment:
+      CMD_LINKS: ${DEV_CMD_LINKS:-}
     volumes: !override
       - ${DEV_PKI_DIR:-../../../../shared/dev-pki/out}/trust:/etc/iiot/trust:ro
       - ../dev/local:/etc/iiot/local:ro
@@ -67,9 +70,13 @@ services:
       - ${DEV_RENDER_DIR:-../dev/render}/connectors:/opt/iiot/current/render/connectors:ro
       - cmd-data:/var/lib/iiot/cmd
       - ./config/localbus/credentials/c04:/etc/iiot-localbus/c04:ro
+      # 명령 링크 팩 (B16-4). 운영은 render/compose.cmd.yaml이 /opt/iiot/cmdlinks/{name}/{digest}를 붙인다 (R13)
+      - ${DEV_CMDLINKS_DIR:-../out/cmdlinks}/opcua/pack:/opt/iiot/cmdlinks/opcua:ro
+      - ${DEV_CMDLINKS_DIR:-../out/cmdlinks}/modbus/pack:/opt/iiot/cmdlinks/modbus:ro
+      - ${DEV_CMDLINKS_DIR:-../out/cmdlinks}/demo/pack:/opt/iiot/cmdlinks/demo:ro
 
   # ---- 수집 (B05): 드라이버 팩마다 collector-host 컨테이너 하나. 운영은 C15가 config/driver-service.tmpl.yaml로 만든다.
-  # 팩은 bundle/ci/build-bundle.sh build가 out/drivers/{name}/pack 에 풀어 둔다. DEV_ALLOW_WRITE=true면 쓰기 대행을 켠다 (S3-25)
+  # 팩은 bundle/ci/build-bundle.sh build가 out/drivers/{name}/pack 에 풀어 둔다. 수집 드라이버는 읽기 전용이다 (B16-4)
   collector-opcua:
     image: iiot/collector-host:dev
     build:
@@ -88,7 +95,6 @@ services:
       localbus: { condition: service_healthy }
     environment:
       COLLECTOR_DRIVER: opcua
-      COLLECTOR_ALLOW_WRITE: ${DEV_ALLOW_WRITE:-false}
     volumes:
       - ${DEV_DRIVERS_DIR:-../out/drivers}/opcua/pack:/opt/iiot/driver:ro
       - ${DEV_RENDER_DIR:-../dev/render}/connectors:/opt/iiot/current/render/connectors:ro
@@ -114,7 +120,6 @@ services:
       localbus: { condition: service_healthy }
     environment:
       COLLECTOR_DRIVER: modbus
-      COLLECTOR_ALLOW_WRITE: ${DEV_ALLOW_WRITE:-false}
     volumes:
       - ${DEV_DRIVERS_DIR:-../out/drivers}/modbus/pack:/opt/iiot/driver:ro
       - ${DEV_RENDER_DIR:-../dev/render}/connectors:/opt/iiot/current/render/connectors:ro

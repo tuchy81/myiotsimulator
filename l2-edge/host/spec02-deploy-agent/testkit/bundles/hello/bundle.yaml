@@ -1,6 +1,6 @@
-apiVersion: iiot/v1
+apiVersion: iiot/v2
 kind: EdgeBundle
-version: 1.0.0
-contractVer: "1.0"
-minAgentVer: 1.0.0
-services: [uplink, collector-opcua]
+version: 3.0.0
+contractVer: "2.0"
+minAgentVer: 2.0.0
+services: [uplink, vendor-hello]

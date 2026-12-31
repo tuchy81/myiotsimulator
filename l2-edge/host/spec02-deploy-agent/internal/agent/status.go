@@ -44,6 +44,7 @@ type Status struct {
 
 	// B14 (3)(8) 확장
 	Drivers         state.DriverSet     `json:"drivers,omitempty"`
+	CmdLinks        state.DriverSet     `json:"cmdlinks,omitempty"`
 	BundleVersion   string              `json:"bundleVersion,omitempty"`
 	Cert            *CertInfo           `json:"cert,omitempty"`
 	EdgeStatus      *EdgeStatus         `json:"edgeStatus,omitempty"`
@@ -83,7 +84,9 @@ func (a *Agent) Status(ctx context.Context) (*Status, error) {
 		Previous: st.Previous, CertRenewFailures: st.CertRenewFailures, LastSyncTs: st.LastSyncTs, LastSyncError: st.LastSyncError,
 		LastApply: st.LastApply, InvalidConfig: st.InvalidConfig, InvalidConfigReason: st.InvalidConfigReason,
 		DegradedReasons: st.DegradedReasons, RetryCount: st.RetryCount, Containers: []ContainerMetrics{}}
-	s.Drivers, s.Pending, s.FailedCount, s.RejectedCount = st.Drivers, st.Pending, len(st.Failed)+len(st.FailedDrivers), len(st.Rejected)+len(st.RejectedDrivers)
+	s.Drivers, s.CmdLinks, s.Pending = st.Drivers, st.CmdLinks, st.Pending
+	s.FailedCount = len(st.Failed) + len(st.FailedDrivers) + len(st.FailedCmdLinks)
+	s.RejectedCount = len(st.Rejected) + len(st.RejectedDrivers) + len(st.RejectedCmdLinks)
 	s.SyncHistory, s.RenewHistory, s.CmdSwitch, s.LastLocalOp = st.SyncHistory, st.RenewHistory, a.CmdSwitch(), a.LastLocalOp()
 	if n := len(st.SyncHistory); n > 0 {
 		s.LastSync = &st.SyncHistory[n-1]
@@ -174,6 +177,9 @@ func (s *Status) Text() string {
 	}
 	if s.Drivers != "" {
 		f("drivers", strings.ReplaceAll(string(s.Drivers), ",", " "))
+	}
+	if s.CmdLinks != "" {
+		f("cmdlinks", strings.ReplaceAll(string(s.CmdLinks), ",", " "))
 	}
 	if s.LastSync != nil {
 		f("syncResult", fmt.Sprintf("%s %s (%s)", time.UnixMilli(s.LastSync.EndTs).Format("15:04:05"), s.LastSync.Result, s.LastSync.Trigger))

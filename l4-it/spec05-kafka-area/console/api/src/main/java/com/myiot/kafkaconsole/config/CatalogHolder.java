@@ -36,7 +36,7 @@ public class CatalogHolder {
               brokers: 1
               defaults: { replicationFactor: 1, minInsyncReplicas: 1 }
             auth: { mode: mtls }
-            contractVer: "1.0"
+            contractVer: "2.0"
             """;
 
     public static final String SITES_FILE = "sites.yaml";
