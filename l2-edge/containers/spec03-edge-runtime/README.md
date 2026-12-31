@@ -52,7 +52,7 @@ spec03-edge-runtime/
   - Sparkplug: NBIRTH(seq 0, bdSeq, `Node Control/Rebirth`, `_sys/*` 정의) → DBIRTH(alias, engUnit, Quality) → DDATA(alias만, 256KB 초과 시 분할) → DDEATH. NCMD Rebirth면 전부 재발행. client id `edge-{E}`, Will = NDEATH(QoS 1), 재접속 1–60초 + 지터 ±20%.
 - **C04**: `RECEIVED` → G4(1 서명·kid, 2 대상, 3 만료, 4 중복, 5 로컬 스위치, 6 화이트리스트, 7 precondition) → 스펙 00 §3.3 핸드셰이크(ACK·NAK 2초) → `EXECUTED` → 대상 태그 재읽기 → `VERIFIED` 또는 `E_READBACK`. 장치마다 직렬 실행기라 한 번에 한 명령만 실행하고, 기다리다 TTL이 지나면 `EXPIRED`. `HB_EDGE`는 장치마다 1초에 한 번.
   - **(v2.2 기록, v2.3에서 폐기) 쓰기 대행 (B05 (6), INTERFACES §1.5)**: 장치의 `connector`가 내장 3종이 아니거나(jar 드라이버, `vendor`) `command.options.writeVia: driver`면 PlcLink를 쓰지 않는다. G4 1–6 통과 → 그 드라이버의 허용 여부(수집 호스트 `/internal/stats`의 `allowWrite`·장치별 `writeProxy`, false면 `REJECTED(E_WHITELIST)`이고 `cmd/write` 0건) → 사전조건(로컬 버스 `local/v1/raw/{dev}` 최근값, 그 장치의 raw가 수집 주기 × 2보다 오래되면 `E_PRECONDITION`) → `local/v1/cmd/write/{dev}`(`CmdWrite`, writeId `{commandId}/1`, cmdSeq = `CommandArea.seqOf`, deadlineTs = 지금 + ACK 2초 + DONE 10초 + 2초) → `cmd/result` 대기 → `DONE`이면 `EXECUTED` 후 `result`를 허용오차로 판정해 `VERIFIED`/`E_READBACK`, `NAK` → `E_PLC_REJECT`(+plcReason), `TIMEOUT` → `E_PLC_TIMEOUT`, 회신 없음 → `EXPIRED`(이력 사유 `E_EXPIRED:UNCERTAIN`). `local/v1/cmd/alive`를 1초마다 QoS 0으로 낸다.
-  - (v2.3에서 제거) 수집 호스트의 쓰기 대행(`WriteProxy`, `COLLECTOR_ALLOW_WRITE`, `cmd/write`·`cmd/result`·`cmd/alive`)은 없앴다 (B16-4). 위 쓰기 대행 항목은 v2.2 기록이고, C04의 명령 링크 경로는 C04 절을 본다.
+  - (v2.3에서 제거) 수집 호스트의 쓰기 대행(`WriteProxy`, `COLLECTOR_ALLOW_WRITE`, `cmd/write`·`cmd/result`·`cmd/alive`)은 없앴다 (B16-4). 위 쓰기 대행 항목은 v2.2 기록이다. C04의 명령 링크 경로는 아래 "C04 명령 링크 (B16-4)" 절을 본다.
 - **C05**: `/run/iiot/host-metrics.json`(C15) + C03 저널 지표 + `local/v1/conn` + C01 오류 수·수집 시각 + C04 스위치 상태를 모아 `local/v1/sys`로 낸다. 섀도는 `scanIntervalMs`와 `logLevel`만 적용하고 나머지 키는 `NOT_ALLOWED`로 보고한다.
   - v2.2: 수집기는 커넥터 파일들의 `connector` 값마다 `http://collector-{connector}:8080`. `_sys/connector_ver`는 `{name}@{version}` 쉼표 목록(이름순), `_sys/last_local_op`는 `host-metrics.json`의 `lastLocalOp`(문자열이 아니면 JSON 문자열).
   - 상태 파일 (B14 (8), INTERFACES §2): 5초마다 `/run/iiot/status/edge-status.json`(계약 `EdgeStatus`)을 임시 파일 → rename으로 쓴다. 업링크는 `/internal/stats` + `/api/uplink/status`(edgeNodeId, connected, hostOnline)를 JSON으로 읽어 B02 필드(`uplinkMode`, `journalUnacked`, `journalCompleteUntilTs`, `sentPerSec`, `lastSentTs`, `backlogRows`/`journalUnsent`)가 있으면 채우고 없으면 기본값. 명령은 C04 `/internal/stats`의 `last`.
@@ -111,14 +111,15 @@ l2-edge/containers/spec03-edge-runtime/bundle/ci/build-bundle.sh build
 | `collector-host` `DriverIsolationTest` | **격리 클래스 로더**: 그 자리에서 컴파일한 드라이버 jar로 SPI는 호스트와 같은 클래스, 호스트 라이브러리(Jackson, Spring, 호스트 클래스)는 안 보임, JDK는 보임, 이름이 같은 클래스는 드라이버 사본, 호스트 클래스를 쓰는 드라이버는 `NoClassDefFoundError`, 이름이 같은 팩토리 둘·없는 이름은 거부 |
 | `collector-host` `HostSpi2Test` (B16) | **SPI "2"만**: v2 driver.yaml 통과, SPI 1 팩토리·`iiot/v1`·spiVersion 1 매니페스트·minHostVer 초과·이름 불일치 거부, **v2 장치가 그대로 DriverContext로**(endpoint·params·tag addr/params, 읽기 전용 맵, 명령 영역 미전달) |
 | `collector-host` `DeviceWorkerTest` | 폴링형 birth → conn → 변경분 raw(선언 타입으로 변환, 선언 안 한 태그 버림), 구독형 주기 묶음·드라이버 시각·끊김 → 재연결, 장치별 tags·tagsGood·ratePerSec, 드라이버 버그(LinkageError)도 그 장치만 |
-| `drivers:cmdarea` `CommandAreaDriverTest` | 명령 영역 핸드셰이크 5종(수락·쓰기 순서, 거부 NAK 4, 무응답 TIMEOUT, 재읽기 불일치는 결과만 넘김, SEQ 재전송 재실행 0), HB_EDGE 16비트·재연결 |
 | `drivers:opcua` `OpcUaDriverTest` + driver-tck | StatusCode → 품질, Milo 부호 없는 정수 → JDK 타입 |
 | `drivers:modbus` `ModbusDriverTest` + driver-tck | 연속 주소 묶음, 워드 규칙 벡터(edge-common ModbusCodec과 같은 값), **태그 `addr`(10진 문자열)·`params.words`, endpoint `tcp://`가 `params.host`보다 먼저, `params.port`·`unitId`**, 잘못된 addr 거부, 연결 실패 DriverException |
 | `drivers:lora` `LoraDriverTest` + driver-tck | 등록 devEUI만·LNS 시각·RSSI·SNR·배터리·v3 표기, 무수신 3배 한 번만 알림, 브로커 접속 공유, 재연결 때 다음 uplink 대기, LNS 불통 DriverException |
 | `driver-sdk:driver-tck` `BytecodeScannerTest` | 금지 API(프로세스, 네이티브, 서버 소켓, exit, setAccessible) 탐지, 깨끗한 클래스 0건. `example-driver`는 driver-tck만 |
 | `driver-sdk:driver-tck` `DriverTckSchemaTest` (B16) | **스키마 없음·프로파일 밖 키워드(`$defs`)·예시 장치의 스키마 위반·1.x 필드(`nodeId`)·예시 없음 → FAIL**, `iiot/v1`·spiVersion 1·`capabilities` → T1 FAIL, SPI 1 쓰기 메서드(`write`·`heartbeat`) 흔적 탐지 |
 | `cmd-agent` `CommandAgentTest` | 수락 흐름과 핸드셰이크 쓰기 순서, 사유 코드 10종, G4 검사 순서, 동시 실행 제한·EXPIRED, 가짜 PLC 인터록(NAK 4·5·9, 같은 SEQ), 신뢰 키·스위치·이력 24시간 |
-| `cmd-agent` `DriverWritePathTest` | **쓰기 대행 단계 전이(S3-25)** RECEIVED → EXECUTED → VERIFIED와 CmdWrite 필드, **allowWrite=false → E_WHITELIST·cmd/write 0건(S3-26)**, NAK·TIMEOUT·재읽기 불일치·회신 없음 EXPIRED(UNCERTAIN), 사전조건 최근값·2×주기 신선도, `writeVia: driver`, 장치별 한 번에 하나, 로컬 버스 writeId 매칭·수집 호스트 허용 조회 캐시 |
+| `cmd-agent` `CommandLinkPathTest` (B16-4) | **명령 링크 경로**: `CMD_LINKS`의 링크로 `RECEIVED → EXECUTED → VERIFIED`, NAK → `E_PLC_REJECT`(+`plcReason`), 시간 초과·`LinkException` → `E_PLC_TIMEOUT`, 재읽기 실패 → `E_READBACK`, `deviceParams` 전달(읽기 전용), 사전조건 로컬 버스 값 → 없거나 오래되면 링크 `readTag`(D-9), 장치별 직렬 실행 |
+| `cmdlink-sdk:cmdlink-host` `CommandLinkLoaderTest` (B16-4) | 링크 격리 클래스 로더(부모 = 명령 링크 SPI + JDK), `cmdlink.yaml` 재검사(spiVersion·minCmdVer·reviewers ≥ 2), 적재 실패 시 cmd 헬스 DOWN |
+| `cmdlink-sdk:cmdlink-tck` `HandshakeScenariosTest`·`BytecodeScannerTest` (B16-4) | 핸드셰이크 5종(수락·거부·무응답·재읽기 불일치·SEQ 재전송)을 가짜 PLC로, 금지 API 바이트코드 탐지. 링크 팩 3종(opcua·modbus·demo)의 `cmdlinkTck`가 같은 시험을 돈다 |
 | `health-agent` `HealthAgentTest` | 지표 조립(시각 오차 반영), 없는 출처는 생략, 섀도 허용 항목, `connector_ver` = `{name}@{version}` 목록, `last_local_op` |
 | `health-agent` `EdgeStatusTest` | **상태 파일**: 계약 `EdgeStatus` 형식, B02 필드 유무 모두, 서비스 없음, 임시 파일 → rename(남는 파일 없음) |
 | `testkit` `TestkitTest` (B05) | bundle.yaml 형식(collectorHost 다이제스트 자리 표시·`--final`), **정적 collector 없음(S3-31)**, **드라이버 서비스 템플릿이 R1–R12·INTERFACES §1.2 규칙 통과, 마운트·네트워크·권한·템플릿 액션 변조 감지** |
@@ -295,7 +296,7 @@ driver.tar.gz  ── driver.yaml (DriverManifest v2), lib/*.jar (드라이버 j
 파일 형식
 
 - **커넥터 설정** `connectors/{deviceId}.yaml`: `edge-config.yaml`(계약 2.0, `iiot/v2`)의 `devices[]` 원소 하나(`deviceId`, `connector`, `endpoint`, `scanIntervalMs`, `params`, `tags[tag,type,engUnit,addr,params]`, `command[link,base,params,whitelist]`) 그대로. 파일 이름이 `deviceId`와 다르거나 1.x 필드·알 수 없는 필드가 있으면 읽지 않는다. 예: `dev/render/connectors/PLC-03.yaml`(OPC UA), `dev/render-fakeplc/connectors/PLC-03.yaml`(Modbus), `A84041000181C061.yaml`(LoRa).
-  - Modbus 명령 영역 베이스는 `command.base`(숫자 문자열), 해석은 명령 링크 modbus가 한다. 재읽기 허용오차 등 명령 쪽 `command.params`는 C04 절을 본다.
+  - Modbus 명령 영역 베이스는 `command.base`(숫자 문자열), 해석은 명령 링크 modbus가 한다. 재읽기 허용오차 등 명령 쪽 `command.params`는 "C04 명령 링크 (B16-4)" 절을 본다.
   - Modbus 태그 `params.words` 기본값: Boolean 1, Int32 2(1이면 16비트 INT), Float 2, Int64·Double 4.
 - **로컬 스위치** `/etc/iiot/local/cmd-switch`: 내용이 `enabled`일 때만 켜짐. 파일이 없으면 꺼짐.
 - **신뢰 키** `/etc/iiot/trust/{kid}.pub`: Ed25519 SPKI PEM. 다른 종류의 키(`cosign.pub`)는 건너뛴다. 명령마다 다시 읽는다.
@@ -386,23 +387,38 @@ edge-internal 안의 서비스 간 HTTP (`InternalApi`): `GET /internal/stats`(C
 | S3-36 | 수집 호스트 코드에서 `opcua`·`modbus`·`lora` 검색 → 시험·예시 말고 0건 | `WriteRoute`(BUILTIN_DRIVERS) 제거, `DeviceContext` 정규화 제거 | `grep -rniE 'opcua|modbus|lora' collector-host/src/main edge-common/src/main/java/com/myiot/edge/common/driver` → 0건 **확인** (edge-common `ModbusCodec`은 시험 키트 가짜 PLC용으로 남김) |
 | S3-37 | 수집 드라이버 컨테이너가 `cmd/*`에 발행 → ACL 거부, SPI에 쓰기 API 없음 | 기본 ACL c01·c04에서 쓰기 대행 줄 제거, 드라이버 ACL은 raw·birth·conn 쓰기만, 수집 호스트는 구독 없음, driver-tck T7(쓰기 메서드 흔적 FAIL) | localbus 이미지 실행 시험 **확인**: `c01-demo`가 `local/v1/cmd/ack`·`raw/DEMO-01`에 발행 → 구독자(c03)는 raw만 받음, `acl.drivers`의 `cmd/result`·`cmd/write` 줄 거부 로그 |
 
+### C04 명령 링크 (B16-4)
+
+- C04 3.0.0에는 프로토콜 코드가 없다. `CMD_LINKS`(C15가 `render/compose.cmd.yaml`로 줌)의 각 이름에 대해 `/opt/iiot/cmdlinks/{name}/lib/*.jar`를 격리 클래스 로더로 올리고(`cmdlink-sdk/cmdlink-host`), 장치마다 `command.link`의 링크로 **프로토콜 중립 핸드셰이크**를 돈다: `CMD_REQ` 내림·확인 → `CMD_SEQ`·`CMD_CODE`·`CMD_VALUE` → `CMD_REQ` → `CMD_ACK`/`CMD_NAK` → `EXECUTED` → `CMD_DONE` → `CMD_RESULT` → `readTag` 재읽기 → `VERIFIED`/`E_READBACK`.
+- `command.params`: `ackTimeoutMs`(기본 2000), `doneTimeoutMs`(기본 10000), `readbackTolerance`, `precondition.tolerance`. 링크 스키마는 이 키를 받아야 한다.
+- HB_EDGE는 명령 장치마다 1초 주기로 C04가 링크로 쓴다. 링크 호출은 잠금으로 겹치지 않는다.
+- 사전조건 현재값(D-9): 로컬 버스 `local/v1/raw/{dev}` 최근값 → 없거나 수집 주기 × 2보다 오래됐거나 BAD면 링크 `readTag`.
+- 공식 링크 팩: `cmdlinks/opcua`, `cmdlinks/modbus`, `cmdlinks/demo` (2.0.0, `minCmdVer 3.0.0`, `review.reviewers 2`). 만드는 법은 `docs/guides/cmdlink-developer-guide.md`.
+
+| ID | 시나리오 | 결과 |
+|---|---|---|
+| S3-35 | 명령 링크 경로 명령 왕복 | **확인**: 통합 `check.sh --cmd`(opcua 링크) `VERIFIED`, 엣지 쌍 `WELD-EDGE-013`에서 `VERIFIED`(운전 상태 아닐 때는 PLC 인터록 `NAK 3`), `cmdlink-tck` 5종 |
+| S3-38 | 번들 키 서명·종류 불일치·리뷰어 1인 링크 팩 | C15 시험 키트 **확인** (P2) |
+| S3-39 | 링크 갱신이 헬스 게이트 실패 → 그 링크만 직전 버전 | C15 시험 키트 **확인** (P2), cmd 헬스는 링크 적재 실패 시 DOWN |
+| S3-40 | C04 강제 종료 → HB_EDGE 정지 | 설계·단위 시험 (HB 주기가 C04 안에만 있음). 실기 미확인 |
+
 ## 8. 하지 않은 것, 스펙과 다른 점
 
 ### 하지 않은 것
 
-- **B16 (계약 2.0) 연기·통합 확인**: 수집 쪽은 단위·TCK·localbus 이미지 시험까지만 했다. `dev/smoke.sh`, `edges.sh` 엣지 쌍에서의 S3-32·S6-07, `build-bundle.sh` 전체 실행(이미지 게시·`push-cmdlink`)은 돌리지 않았다. CI의 `cmdlinks` 단계는 `bundlectl push-cmdlink`·`verify-cmdlink`(P2)와 `cmdlinks:*` 모듈의 `cmdlinkPack`(C04 담당)이 있어야 동작한다.
+- **B16 통합 확인**: 통합 스택(`check.sh --cmd`)과 엣지 쌍에서 S3-32·S3-33·S3-35·S6-07·S3-19를 확인했다 (B16 사양 §8). `dev/smoke.sh`는 다시 돌리지 않았다.
 - **TPM·PKCS#11**: 개인키는 PEM 파일(`/etc/iiot/certs/edge.key`)만 지원한다 (규약 §6). `key.ref`를 읽어 PKCS#11로 TLS를 맺는 코드는 없고, 그래서 `bundle/compose.yaml`의 `devices: /dev/tpmrm0`도 주석으로 막아 두었다 (TPM 없는 개발 호스트·dind에서는 그 매핑 때문에 컨테이너가 만들어지지 않는다). 키 파일이 없으면 C03는 기동하지 않는다.
 - **OPC UA 보안**: 보안 정책 None만 쓴다. Basic256Sha256 + 사용자 인증은 구현하지 않았다 (`security`가 `none`이 아니면 연결을 거부한다).
 - **상용 SW 연결** (스펙 03 §5.3): `vendor-*` 프로파일과 `local/vendor/#` → 계약 JSON 어댑터는 없다. `connector: vendor` 장치의 명령은 v2.3부터 다른 장치와 같이 `command.link`의 명령 링크로 간다 (상용 SW의 OPC UA에 쓰는 링크를 둔다).
 - **B05 C15 쪽** (P2 몫): 팩 받기·서명 검증·풀기, `render/compose.drivers.yaml`·`render/localbus/` 렌더링, 드라이버 단위 롤백, 거부 목록 적용, DOCKER-USER egress 제한. 이 파트는 템플릿·거부 목록 파일·수집 호스트·localbus 병합만 만든다. 그래서 S3-19–24·28·30은 이 파트만으로 끝까지 확인할 수 없다 (7장).
 - **B05 드라이버 jar의 slf4j 로그**: 팩 안 라이브러리(Milo, j2mod, HiveMQ)의 slf4j는 호스트 로거에 닿지 않는다(격리). 드라이버 자신의 로그는 `DriverLogger`로 호스트에 간다.
 - **driver-tck의 금지 API 검사**는 드라이버 자신의 jar만 실패로 본다. 의존 jar(Netty 등)는 setAccessible·네이티브 로드 참조가 있어 경고로만 내고 SBOM 검수에 맡긴다. 리플렉션 문자열 우회는 찾지 못한다.
-- **P1 시뮬레이터의 새 프로토콜 명령 영역 서버** (B05 (6) 마지막 줄): 새 프로토콜 드라이버가 없으므로 만들지 않았다. 공식 opcua·modbus 팩의 쓰기는 기존 명령 영역(시뮬레이터·가짜 PLC)으로 시험한다 (`writeVia: driver`).
+- **새 프로토콜 시험 대역**: 시뮬레이터에 프로토콜 서버 SPI(B16-9)와 예제 `demo` 서버가 있다. 새 프로토콜 드라이버·링크를 만들 때 같은 프로토콜 서버를 그 SPI로 추가한다.
 - **Sparkplug TCK(S3-01), 성능·장시간 시험(S3-02, S3-03, S3-05의 지연 p95)**: 실행하지 않았다 (규약 §6).
 - **전원 차단 시험(S3-09)**: 실행하지 않았다. WAL + 1초 커밋 + "커밋 뒤 로컬 버스 PUBACK"(B02) 순서로 설계만 맞췄다. 커밋 전 행은 PUBACK을 받지 못했으므로 Mosquitto가 다시 보낸다 (Mosquitto 자체의 영속 저장 주기 `autosave_interval 30`은 별개).
 - **링 승격·자동 롤백**: CI는 `ring-5` 태그를 옮기는 데까지다.
 - **스키마 검사**: `bundle.yaml`은 필드 검사만 한다. JSON Schema 파일은 쓰지 않는다.
-- **B02 남은 것**: 섀도 `config.uplink`(L2 승인 대상) 적용 경로 없음 — 태그 그룹은 기동 때 파일에서만 읽는다. C15가 `render/uplink.yaml`을 렌더링하고 `bundle/compose.yaml`의 `uplink`에 마운트하는 것은 P2·번들 쪽과 맞춘 뒤 넣는다 (지금 compose는 바꾸지 않았다). 행 여러 개를 DDATA 1건에 묶는 백필 묶음 전송은 하지 않았다 (행 1개 = DDATA 1건). DDATA를 256KB로 나누면 조각마다 같은 jid가 실리므로 브리지가 첫 조각만 보고 ack하면 나머지 조각은 확인 없이 지나간다 (브리지 쪽 합의 필요, 드묾).
+- **B02 남은 것**: 섀도 `config.uplink`(L2 승인 대상) 적용 경로 없음 — 태그 그룹은 기동 때 파일에서만 읽는다. (C15가 `render/uplink.yaml`을 렌더링하고 번들 `uplink`가 마운트한다.)
 - **Eclipse Tahu 라이브러리**: 쓰지 않는다. 계약 라이브러리가 Tahu의 `sparkplug_b.proto`로 만든 클래스(`org.eclipse.tahu.protobuf`)와 `SparkplugCodec`으로 인코딩한다.
 
 ### 스펙과 다르거나 스펙이 정하지 않아 정한 것

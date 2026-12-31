@@ -151,6 +151,17 @@ class EnrollPackAndDriverTest {
     }
 
     @Test
+    void revokeEdgeAlsoInvalidatesUnusedEnrollTokens() {
+        Db db = mock(Db.class);
+        EmqxClient emqx = mock(EmqxClient.class);
+        when(db.rows(startsWith("select serial from cert"), any())).thenReturn(List.of());
+        when(db.update(startsWith("update enroll_token set revoked_at"), any(), any())).thenReturn(1);
+        Map<String, Object> r = new Revocation(db, emqx).revokeEdge(EDGE, "test", "admin");
+        assertEquals(1, r.get("tokensRevoked"));
+        verify(db).update(startsWith("update enroll_token set revoked_at = ? where edge_node_id = ? and used_at is null"), any(), eq(EDGE));
+    }
+
+    @Test
     void deleteRevokesCertsBeforeRemovingRegistration(@TempDir Path dir) {
         Db db = mock(Db.class);
         EmqxClient emqx = mock(EmqxClient.class);

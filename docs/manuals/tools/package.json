@@ -1,0 +1,6 @@
+{
+  "name": "iiot-manual-tools",
+  "private": true,
+  "description": "매뉴얼 캡처·PDF 도구 (puppeteer-core + 시스템 Chromium)",
+  "dependencies": { "puppeteer-core": "23.11.1", "marked": "15.0.6" }
+}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/myiot/iiot-agent/internal/config"
 )
@@ -299,4 +300,22 @@ func (s *State) Reject(digest, reason string) {
 		s.Rejected = map[string]string{}
 	}
 	s.Rejected[digest] = reason
+}
+
+// ClearAppliedFailures 는 지금 적용된 조합(Pair)의 드라이버·명령 링크 다이제스트에 남은 실패 기록을 지운다.
+// --retry-failed 로 성공한 뒤에도 status·ui 의 실패 개수에 남아 있지 않게 한다 (매뉴얼 작성 중 찾음).
+func (s *State) ClearAppliedFailures() {
+	keep := func(list []string, cur DriverSet) []string {
+		out := list[:0]
+		for _, k := range list {
+			i := strings.LastIndex(k, "@")
+			if i > 0 && cur.Get(k[:i]) == k[i+1:] {
+				continue
+			}
+			out = append(out, k)
+		}
+		return out
+	}
+	s.FailedDrivers = keep(s.FailedDrivers, s.Pair.Drivers)
+	s.FailedCmdLinks = keep(s.FailedCmdLinks, s.Pair.CmdLinks)
 }

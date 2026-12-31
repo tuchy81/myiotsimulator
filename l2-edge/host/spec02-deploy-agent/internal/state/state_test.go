@@ -113,3 +113,16 @@ func TestRunningPackIsNotFailed(t *testing.T) {
 		t.Fatal("running digests must not count as failed")
 	}
 }
+
+func TestClearAppliedFailures(t *testing.T) {
+	s := &State{}
+	s.MarkDriverFailed("demo", "sha256:aa")
+	s.MarkDriverFailed("xgt", "sha256:cc")
+	s.MarkCmdLinkFailed("opcua", "sha256:bb")
+	s.Pair.Drivers = s.Pair.Drivers.With("demo", "sha256:aa")
+	s.Pair.CmdLinks = s.Pair.CmdLinks.With("opcua", "sha256:bb")
+	s.ClearAppliedFailures()
+	if len(s.FailedDrivers) != 1 || s.FailedDrivers[0] != "xgt@sha256:cc" || len(s.FailedCmdLinks) != 0 {
+		t.Fatalf("drivers=%v links=%v", s.FailedDrivers, s.FailedCmdLinks)
+	}
+}

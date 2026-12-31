@@ -1,0 +1,11 @@
+[32m#[0m iiot-agent unenroll --help
+Usage of unenroll:
+  -dev
+    	개발 모드 (default true)
+  -purge
+    	저널·릴리스·드라이버까지 지운다
+  -root string
+    	경로 접두 디렉터리 (시험용)
+  -yes
+    	확인 문구를 묻지 않는다 (스크립트용)
+[2m(종료 코드 0)[0m

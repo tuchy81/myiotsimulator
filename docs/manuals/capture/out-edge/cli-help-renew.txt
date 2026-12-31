@@ -1,0 +1,11 @@
+[32m#[0m iiot-agent renew --help
+Usage of renew:
+  -dev
+    	개발 모드 (default true)
+  -if-due
+    	잔여 30일 이하일 때만
+  -rekey
+    	새 키로 갱신
+  -root string
+    	경로 접두 디렉터리 (시험용)
+[2m(종료 코드 0)[0m

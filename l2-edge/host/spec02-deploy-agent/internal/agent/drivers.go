@@ -457,6 +457,7 @@ func (a *Agent) DriverRollback(ctx context.Context, name string) error {
 	}
 	st.MarkDriverFailed(name, cur)
 	st.Pair = p
+	st.ClearAppliedFailures()
 	st.PrevDrivers[name] = cur
 	st.LastApply = &state.ApplyResult{Ts: a.Now().UnixMilli(), Pair: p, Result: "rolled_back", Message: "manual driver rollback " + name}
 	a.logf("드라이버 %s 를 %s 로 되돌렸다", name, short12(prev))

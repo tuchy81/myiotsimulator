@@ -1031,6 +1031,7 @@ func (a *Agent) commit(cfg *config.Agent, st *state.State, old, cand state.Pair,
 		}
 	}
 	st.Pair = cand
+	st.ClearAppliedFailures()
 	if ec, err := a.loadEdgeConfig(cand.ConfigRev); err == nil {
 		st.Ring = ec.Ring
 	}

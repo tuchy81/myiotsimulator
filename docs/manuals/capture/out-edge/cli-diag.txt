@@ -1,0 +1,13 @@
+[32m#[0m iiot-agent diag --out /tmp/iiot-diag-manual.tar.gz && tar tzf /tmp/iiot-diag-manual.tar.gz
+/tmp/iiot-diag-manual.tar.gz
+iiot-diag/status.json
+iiot-diag/state.json
+iiot-diag/agent.yaml
+iiot-diag/host-metrics.json
+iiot-diag/render.env
+iiot-diag/bundle.yaml
+iiot-diag/docker-version.txt
+iiot-diag/compose-ps.txt
+iiot-diag/compose-logs.txt
+iiot-diag/agent-log.txt
+[2m(종료 코드 0)[0m

@@ -1,0 +1,31 @@
+[32m#[0m integration/edges.sh help
+사용법: integration/edges.sh <명령> [인자]
+
+  up EDGE [옵션]              엣지 PC + 설비 호스트 한 쌍을 띄우고 등록한다
+  up-many 부서코드 시작 끝 [옵션]
+                              예) up-many WELD 13 15  → WELD-EDGE-013..015
+  ls                          쌍 목록과 상태
+  sh EDGE                     엣지 PC 안으로 들어간다
+  ui EDGE                     대시보드 (iiot-agent ui, 없으면 2초 갱신 상태 화면)
+  status EDGE                 iiot-agent status
+  sync EDGE                   지금 동기화 (iiot-agent sync)
+  renew EDGE                  지금 인증서 갱신 (iiot-agent renew)
+  ps EDGE                     엣지 PC 안쪽 컨테이너 목록
+  exec EDGE -- 명령...        엣지 PC 안에서 명령 실행
+  cmd-switch EDGE on|off      로컬 명령 스위치
+  stop EDGE / start EDGE      쌍을 정지 / 시작 (볼륨 유지, 전원 차단 시험)
+  down EDGE [-v]              쌍 삭제. -v 는 볼륨·설비망·콘솔 등록까지 삭제
+  stop-direct                 up.sh 가 직접 띄운 엣지 런타임(WELD-EDGE-012)을 내린다
+
+up 옵션
+  --ring RING          등록할 링 (기본 ring-25)
+  --org 이름           콘솔에 적을 담당 조직 (기본 시험조직)
+  --config FILE        엣지 설정 본 (기본 integration/edge-config.yaml)
+  --sim-config PATH    시뮬레이터 설정, 설비 호스트 안 경로 (기본 /etc/sim/sim.yaml)
+  --no-sim             설비 호스트 없이 엣지 PC만
+  --cmd-enabled        로컬 명령 스위치를 켠 채로 시작 (기본 꺼짐)
+  --mem SIZE           엣지 PC 메모리 한도 (기본 2g)
+  --force-enroll       등록돼 있어 보여도 토큰을 새로 받아 enroll 한다
+
+EDGE 형식: {부서코드}-EDGE-{3자리}   예) WELD-EDGE-013
+[2m(종료 코드 0)[0m

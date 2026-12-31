@@ -1,59 +1,27 @@
-# 콘솔 사용 매뉴얼 (역할별)
+# 운영 매뉴얼
 
-사이트 브로커 관리 화면(사이트 콘솔, 스펙 04 v1.1)과 Kafka 관리 화면(Kafka 콘솔, 스펙 05 v1.1)의 사용법을 역할별로 정리했다.
-화면 캡처는 2026-12-01에 통합 스택(`integration/up.sh`)을 올린 상태에서 역할마다 로그인해 찍었다.
+계약 2.0 (아키텍처 v2.4, 구현 사양서 v2.3) 기준의 운영 매뉴얼이다. 화면과 명령 출력은 2026-12-31에 통합 스택(`integration/up.sh`)과 엣지 쌍(`integration/edges.sh up WELD-EDGE-013`)을 올린 상태에서 찍었다.
 
-| 콘솔 | 주소 (개발 환경) | viewer | operator | admin |
+| 매뉴얼 | 대상 | 다루는 것 | 문서 | PDF |
 |---|---|---|---|---|
-| 사이트 콘솔 | http://localhost:3001 | [매뉴얼](site-console-viewer.md) | [매뉴얼](site-console-operator.md) | [매뉴얼](site-console-admin.md) |
-| Kafka 콘솔 | http://localhost:3002 | [매뉴얼](kafka-console-viewer.md) | [매뉴얼](kafka-console-operator.md) | [매뉴얼](kafka-console-admin.md) |
+| 엣지 운영 매뉴얼 | 현장 설치 담당, 엣지 운영자, 플랫폼 운영자 | C15 `iiot-agent`(preflight, 꾸러미 등록, status, 대시보드 `ui`, sync·renew, 드라이버·명령 링크, 명령 스위치, 인증서, 문제 해결), DinD 개발 엣지 쌍 | [edge-manual.md](edge-manual.md) | [pdf/edge-manual.pdf](pdf/edge-manual.pdf) |
+| 사이트 브로커 운영 매뉴얼 | 사이트 운영자·관리자 (viewer·operator·admin) | 사이트 콘솔 D1–D11(엣지 온보딩, 스키마 검증, 2.0 변환, 등록 꾸러미, 인증서 폐기·재발급, 브로커, 브리지, 배포, 드라이버·명령 링크 카탈로그, 경보·감사), EMQX, `iiot-site` CLI | [site-broker-manual.md](site-broker-manual.md) | [pdf/site-broker-manual.pdf](pdf/site-broker-manual.pdf) |
+| Kafka 영역 운영 매뉴얼 | Kafka·플랫폼 운영자·관리자 (viewer·operator·admin) | Kafka 콘솔 K1–K10(카탈로그, 사이트 온보딩, ACL, 컨슈머 그룹, 레코드 조회·jid, DLQ·미매핑, 스키마, 경보), 허브 서비스 C09–C14, `iiot-kafka` CLI, 유실 대조(`jid-check`) | [kafka-manual.md](kafka-manual.md) | [pdf/kafka-manual.pdf](pdf/kafka-manual.pdf) |
 
-- 상위 역할은 하위 역할이 하는 일을 모두 할 수 있다. operator 매뉴얼은 viewer 매뉴얼에, admin 매뉴얼은 operator 매뉴얼에 더해지는 내용만 다룬다.
-- 개발 환경의 계정은 `viewer/viewer`, `operator/operator`, `admin/admin`이다. 운영에서는 사내 SSO(Keycloak)의 역할을 쓴다.
-- 변경 동작은 모두 감사 기록에 누가·언제·무엇을 했는지 남는다. 권한이 없어 거부된 시도도 남는다.
+- 개발 환경 계정: `viewer/viewer`, `operator/operator`, `admin/admin` (운영은 사내 SSO의 역할). 각 매뉴얼에 역할별로 할 수 있는 것을 표로 적었다.
+- 드라이버·명령 링크를 **만드는** 개발자는 [수집 드라이버 개발자 안내서](../guides/driver-developer-guide.md)와 [명령 링크 개발자 안내서](../guides/cmdlink-developer-guide.md)를 본다.
+- 매뉴얼을 쓰며 찾은 화면·동작 결함은 아키텍처 v2.4 §15의 X28(엣지), X29(사이트 콘솔), X30(Kafka 콘솔·허브)에 있다. 그중 엣지 폐기가 미사용 등록 토큰을 남기던 것과 C15 실패 개수가 남던 것은 고쳤다.
 
-## 역할별로 할 수 있는 일
+## 다시 만들기
 
-### 사이트 콘솔
+| 작업 | 명령 (저장소 루트에서) |
+|---|---|
+| 도구 설치 | `cd docs/manuals/tools && npm install` (puppeteer-core + 시스템 Chromium, Noto Sans CJK KR 글꼴) |
+| 엣지 캡처 | `python3 docs/manuals/capture/capture-edge.py` (엣지 쌍 필요), 브라우저 화면 `node docs/manuals/capture/capture-edge.js` |
+| 사이트 캡처 | `node docs/manuals/capture/capture-site.js all` |
+| Kafka 캡처 | `node docs/manuals/capture/capture-kafka.js`, CLI·허브 `bash docs/manuals/capture/capture-kafka-cli.sh` |
+| 터미널 출력 → PNG | `node docs/manuals/tools/term2png.js <출력.txt> <out.png> --title …` |
+| PDF | `node docs/manuals/tools/md2pdf.js docs/manuals/edge-manual.md docs/manuals/pdf/edge-manual.pdf` (나머지 둘도 같음) |
 
-모든 역할이 D1–D10 화면을 볼 수 있다. 권한이 없는 조작은 버튼이 흐리게 꺼져 있다.
-
-| 화면 | viewer | operator | admin |
-|---|---|---|---|
-| D1 설치 점검 | 결과 보기 | 결과 보기 | 점검·마법사 실행, 접속 패키지 등록 |
-| D2 대시보드 | 보기 | 보기 | 보기 |
-| D3 엣지 | 목록·상세·흐름 보기 | Rebirth, 접속 끊기, 흐름 추적 시작·중지 | 같음 |
-| D4 엣지 온보딩 | 목록·설정·이력 보기 | 엣지 등록·수정, 토큰 발급, 설정 편집·게시, 내보내기 | 엣지 삭제 |
-| D5 브로커 | 보기, 어긋남 "지금 검사" | 보기 | 설정 재적용, 한도 변경, 어긋남 되돌리기, retained 삭제, 세션 큐 비우기 |
-| D6 브리지 | 보기 | 보기 | 액티브 전환 (Kubernetes 설치만) |
-| D7 인증서 | 보기 | 폐기 요청, 토큰 무효화 | 같음 |
-| D8 배포 | 보기 | 복제 재시도 | 같음 |
-| D9 예외 소스 | 보기 | 보기 | 소스 등록·중지, 매핑 편집 |
-| D10 경보·감사 | 보기 | 경보 확인 처리 | 같음 |
-
-### Kafka 콘솔
-
-권한이 없는 화면은 메뉴에 나타나지 않고, 주소를 직접 넣어도 대시보드로 돌아간다.
-
-| 화면 | viewer | operator | admin |
-|---|---|---|---|
-| K1 설치 점검 | — | — | 점검, 카탈로그 적용, 클러스터 기준 되돌리기 |
-| K2 대시보드 | 보기 | 보기 | 보기 |
-| K3 토픽 카탈로그 | — | — | 차이 적용, 파티션 증가, 카탈로그 밖 토픽 삭제 |
-| K4 사이트 온보딩 | — | 사이트 추가, 접속 패키지 내보내기, 중지, 브리지 인증서 등록 | 사이트 폐기 |
-| K5 계정·ACL | — | — | 차이 적용(회수 포함) |
-| K6 컨슈머 그룹 | 랙·멤버·추세 보기 | 보기 | 오프셋 재설정 |
-| K7 레코드 뷰어 | — | 조회, 내보내기, 키 흐름 추적 | 같음 |
-| K8 DLQ·미매핑 | — | 조회, 내보내기 | 레코드 삭제, 폐기 엣지의 키 정리 |
-| K9 스키마 | 보기 | 보기 | 보기 |
-| K10 경보·감사 | 보기 | 경보 확인 처리, 지금 평가 | 같음 |
-
-## 캡처를 다시 찍으려면
-
-통합 스택이 떠 있는 상태에서 [capture/](capture/)의 스크립트를 쓴다. Chromium과 `puppeteer-core`가 필요하다.
-
-```bash
-cd docs/manuals/capture && npm i puppeteer-core@23
-node capture-screens.js ../img     # 역할 × 화면 전체
-node capture-details.js ../img     # 엣지 상세, 레코드 조회, 키 흐름 추적
-```
+- 시스템 Chromium이 snap이면 `/tmp` 아래 파일을 읽지 못한다. 입력·출력은 저장소 안에 둔다.
+- 캡처 스크립트 일부는 상태를 바꾸는 시연(임시 엣지 `DOC-EDGE-9xx`, 임시 사이트 `HHI-D01-P99`)을 하고 지운다. 각 스크립트 머리의 주석을 먼저 읽는다.

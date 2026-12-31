@@ -1,0 +1,7 @@
+[32m#[0m iiot-agent logs cmd --tail 30 | grep CommandProcessor   (시각·수준·내용만 추림)
+2026-12-31T08:19:30.349Z WARN command 2b62d17b-3931-4a93-ac5f-d5b9caaa6906 rejected: E_LOCAL_DISABLED (local command switch is off)
+2026-12-31T08:20:00.326Z WARN command 21738e89-fbfd-49a3-b421-d2d6359659c0 rejected by PLC, reason 3
+2026-12-31T08:20:19.845Z INFO command 9c0b8b17-8338-465e-8ef9-b6177251e538 verified: weld/current_sp = 240.0
+2026-12-31T08:21:56.909Z WARN command 5e97a47d-d90e-44f1-a9f8-21c5ae2bc0dd rejected: E_LOCAL_DISABLED (local command switch is off)
+2026-12-31T08:22:57.534Z WARN command 08953cf0-3ccb-4653-9e6f-8f32cf9e768f rejected: E_LOCAL_DISABLED (local command switch is off)
+[2m(종료 코드 0)[0m

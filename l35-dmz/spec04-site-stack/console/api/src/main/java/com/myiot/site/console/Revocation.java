@@ -57,6 +57,10 @@ public class Revocation {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("edgeNodeId", edge);
         m.put("revoked", revokeAllCerts(edge, reason, actor));
+        // 아직 쓰지 않은 등록 토큰도 무효로 한다. 남겨 두면 그 토큰으로 다시 발급받고 접속 금지도 자동으로 풀린다 (매뉴얼 작성 중 찾은 결함).
+        // 재발급(reissue)은 이 뒤에 새 토큰을 낸다.
+        m.put("tokensRevoked", db.update("update enroll_token set revoked_at = ? where edge_node_id = ? and used_at is null and revoked_at is null",
+                System.currentTimeMillis(), edge));
         m.putAll(ban(edge, reason, actor));
         return m;
     }
