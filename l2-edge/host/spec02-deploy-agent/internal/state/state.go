@@ -45,13 +45,26 @@ func CanTransition(from, to Name) bool {
 	return false
 }
 
-// Pair 는 적용 단위다: 공통 번들 다이제스트 + 엣지 설정 다이제스트.
+// Pair 는 적용 단위다: 공통 번들 다이제스트 + 엣지 설정 다이제스트 + 드라이버 다이제스트 목록 (B05, 아키텍처 §12.1).
+// 이름은 예전 그대로 둔다 (조합 3개지만 기존 코드·state.json 과의 호환).
 type Pair struct {
-	DeployRev string `json:"deployRev"`
-	ConfigRev string `json:"configRev"`
+	DeployRev string    `json:"deployRev"`
+	ConfigRev string    `json:"configRev"`
+	Drivers   DriverSet `json:"drivers,omitempty"`
 }
 
-func (p Pair) Key() string    { return p.DeployRev + "|" + p.ConfigRev }
+// Key: 드라이버가 없으면 예전 형식("bundle|config")과 같다.
+func (p Pair) Key() string {
+	k := p.DeployRev + "|" + p.ConfigRev
+	if p.Drivers != "" {
+		k += "|" + string(p.Drivers)
+	}
+	return k
+}
+
+// Base 는 드라이버를 뺀 (번들, 설정) 조합이다.
+func (p Pair) Base() Pair { return Pair{DeployRev: p.DeployRev, ConfigRev: p.ConfigRev} }
+
 func (p Pair) Empty() bool    { return p.DeployRev == "" || p.ConfigRev == "" }
 func (p Pair) String() string { return p.Key() }
 
@@ -60,6 +73,26 @@ type ApplyResult struct {
 	Pair    Pair   `json:"pair"`
 	Result  string `json:"result"` // ok, rolled_back, failed
 	Message string `json:"message,omitempty"`
+}
+
+// SyncRecord 는 동기화 1회의 결과다 (ui 동기화 상세, 최근 10회).
+type SyncRecord struct {
+	Ts      int64  `json:"ts"`
+	EndTs   int64  `json:"endTs"`
+	Trigger string `json:"trigger"` // auto | manual | check
+	Result  string `json:"result"`  // ok | no_change | failed | rolled_back | partial | busy
+	Summary string `json:"summary,omitempty"`
+	Pair    Pair   `json:"pair"`
+}
+
+// RenewRecord 는 인증서 갱신 1회의 결과다.
+type RenewRecord struct {
+	Ts       int64  `json:"ts"`
+	Trigger  string `json:"trigger"` // auto | manual
+	Result   string `json:"result"`  // ok | failed | rate_limited
+	Serial   string `json:"serial,omitempty"`
+	NotAfter string `json:"notAfter,omitempty"`
+	Message  string `json:"message,omitempty"`
 }
 
 type State struct {
@@ -86,6 +119,58 @@ type State struct {
 	LastCertCheckTs     int64          `json:"lastCertCheckTs,omitempty"`
 	AgentRestarts       map[string]int `json:"agentRestarts,omitempty"` // 서비스별 에이전트가 한 재시작 수
 	DegradedReasons     []string       `json:"degradedReasons,omitempty"`
+
+	// 마지막 동기화가 끝난 시각. 데몬의 다음 자동 동기화 = 이 값 + sync 간격 (B14 (9)).
+	LastSyncEndTs int64         `json:"lastSyncEndTs,omitempty"`
+	SyncHistory   []SyncRecord  `json:"syncHistory,omitempty"`
+	RenewHistory  []RenewRecord `json:"renewHistory,omitempty"`
+	// 드라이버 (B05): 거부한 팩 다이제스트와 이유, 헬스 게이트에 실패한 name@digest, 드라이버별 직전 다이제스트,
+	// 개발 빌드의 무서명 로컬 설치(이름 → 다이제스트).
+	RejectedDrivers map[string]string `json:"rejectedDrivers,omitempty"`
+	FailedDrivers   []string          `json:"failedDrivers,omitempty"`
+	PrevDrivers     map[string]string `json:"prevDrivers,omitempty"`
+	DevDrivers      map[string]string `json:"devDrivers,omitempty"`
+}
+
+// AddSync 는 동기화 기록을 남긴다 (최근 10개).
+func (s *State) AddSync(r SyncRecord) {
+	s.SyncHistory = append(s.SyncHistory, r)
+	if len(s.SyncHistory) > 10 {
+		s.SyncHistory = s.SyncHistory[len(s.SyncHistory)-10:]
+	}
+}
+
+// AddRenew 는 갱신 기록을 남긴다 (최근 10개).
+func (s *State) AddRenew(r RenewRecord) {
+	s.RenewHistory = append(s.RenewHistory, r)
+	if len(s.RenewHistory) > 10 {
+		s.RenewHistory = s.RenewHistory[len(s.RenewHistory)-10:]
+	}
+}
+
+func (s *State) IsDriverFailed(name, digest string) bool {
+	for _, k := range s.FailedDrivers {
+		if k == name+"@"+digest {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *State) MarkDriverFailed(name, digest string) {
+	if !s.IsDriverFailed(name, digest) {
+		s.FailedDrivers = append(s.FailedDrivers, name+"@"+digest)
+	}
+	if len(s.FailedDrivers) > 20 {
+		s.FailedDrivers = s.FailedDrivers[len(s.FailedDrivers)-20:]
+	}
+}
+
+func (s *State) RejectDriver(digest, reason string) {
+	if s.RejectedDrivers == nil || len(s.RejectedDrivers) > 20 {
+		s.RejectedDrivers = map[string]string{}
+	}
+	s.RejectedDrivers[digest] = reason
 }
 
 func Load(path string) (*State, error) {

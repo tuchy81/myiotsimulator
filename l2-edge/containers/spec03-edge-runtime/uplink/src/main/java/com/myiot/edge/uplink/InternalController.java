@@ -8,7 +8,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
-/** edge-internal 전용 API: C05가 저널 지표를 읽고 로그 수준을 바꾼다. 디버깅용 상태 조회도 여기 둔다. */
+/** edge-internal 전용 API: C05가 저널 지표(B02 필드 포함)를 읽고 로그 수준을 바꾼다. 디버깅용 상태 조회도 여기 둔다. */
 @RestController
 public class InternalController {
     private final UplinkRuntime runtime;
@@ -20,7 +20,7 @@ public class InternalController {
     }
 
     @GetMapping(InternalApi.STATS)
-    public InternalApi.JournalStats stats() {
+    public UplinkStats stats() {
         return runtime.stats();
     }
 

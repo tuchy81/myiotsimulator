@@ -1,0 +1,8 @@
+deviceId: DEMO-01
+connector: demo
+scanIntervalMs: 500
+params: { amplitude: 10.0, periodSec: 60 }
+tags:
+  - { tag: demo/sine, addr: sine, type: Float, engUnit: A }
+  - { tag: demo/count, addr: counter, type: Int64 }
+  - { tag: demo/flag, addr: toggle, type: Boolean }

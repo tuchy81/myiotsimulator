@@ -37,6 +37,7 @@ services:
       EST_EDGES: ${EST_EDGES:-WELD-EDGE-012:HHI-D01-P03,WELD-EDGE-013:HHI-D01-P03}
       EST_TOKENS: ${EST_TOKENS:-dev-token-012:WELD-EDGE-012}
       EST_VALID_DAYS: ${EST_VALID_DAYS:-365}
+      EST_REENROLL_LIMIT: ${EST_REENROLL_LIMIT:-3}     # 엣지당 1시간 simplereenroll 허용 횟수 (C20 과 같다, 넘으면 429)
     volumes:
       - ../../../../shared/dev-pki/out:/pki:ro
     networks:

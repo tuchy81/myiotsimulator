@@ -5,9 +5,9 @@ import { computed } from 'vue'
 const props = defineProps<{ status?: string | null; ok?: boolean | null; yes?: string; no?: string }>()
 
 const GOOD = ['PASS', 'UP', 'OK', 'ACTIVE', 'ENROLLED', 'LIVE', 'RUNNING_OK', 'ONLINE']
-const WARN = ['WARN', 'USED', 'EXPIRED', 'REPLAY', 'REPLAYING', 'DEGRADED', 'STANDBY']
+const WARN = ['WARN', 'USED', 'EXPIRING', 'EXPIRED', 'REPLAY', 'REPLAYING', 'DEGRADED', 'STANDBY']
 const BAD = ['FAIL', 'DOWN', 'ERROR', 'CRIT', 'DENIED', 'REVOKED', 'DISABLED', 'OFFLINE', 'CONFIG_INVALID']
-const LABEL: Record<string, string> = { PASS: '통과', WARN: '경고', FAIL: '실패', PENDING: '대기', RUNNING: '실행 중' }
+const LABEL: Record<string, string> = { PASS: '통과', WARN: '경고', FAIL: '실패', PENDING: '대기', RUNNING: '실행 중', EXPIRING: '만료 임박' }
 
 const view = computed(() => {
   if (props.status === undefined) {

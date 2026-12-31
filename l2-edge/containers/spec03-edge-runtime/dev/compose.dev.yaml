@@ -2,6 +2,7 @@
 #   cd l2-edge/containers/spec03-edge-runtime
 #   docker compose --env-file dev/.env.example -f bundle/compose.yaml -f dev/compose.dev.yaml up -d
 # 운영과 다른 점: 다이제스트 대신 로컬 :dev 이미지, 파일 인증서(개발 CA), 손으로 쓴 커넥터 설정, 저널은 이름 있는 볼륨,
+# 수집 서비스는 C15 대신 여기서 정의한다(collector-host + 풀린 드라이버 팩 out/drivers/{name}/pack 마운트, 계정 c01, 네트워크 edge-ot),
 # 디버깅 포트 게시(8181 uplink, 8182 health, 8183 cmd, 8184 collector-opcua, 8185 사이트 스텁, 18883 스텁 브로커), 메모리 한도 축소(개발 PC 8GB), 사이트 스텁·가짜 PLC·시뮬레이터.
 # 상대 경로는 첫 compose 파일의 디렉터리(bundle/) 기준이다.
 
@@ -12,6 +13,10 @@ services:
       context: ../../../..
       dockerfile: l2-edge/containers/spec03-edge-runtime/localbus/Dockerfile
     mem_limit: 64m
+    # C15가 없으므로 드라이버 계정 렌더링(/opt/iiot/current/render/localbus)은 붙이지 않는다. 수집 호스트는 c01로 붙는다
+    volumes: !override
+      - localbus-data:/mosquitto/data
+      - ./config/localbus/credentials:/etc/iiot-localbus:ro
 
   uplink:
     image: iiot/uplink-agent:dev
@@ -30,6 +35,7 @@ services:
       - ${DEV_PKI_DIR:-../../../../shared/dev-pki/out}/edges/${DEV_EDGE_ID:-WELD-EDGE-012}/ca.crt:/etc/iiot/certs/ca.crt:ro
       - uplink-journal:/var/lib/iiot/buffer
       - ./config/localbus/credentials/c03:/etc/iiot-localbus/c03:ro
+      - ../dev/uplink.yaml:/opt/iiot/current/render/uplink.yaml:ro
 
   health:
     image: iiot/health-agent:dev
@@ -43,6 +49,8 @@ services:
       HEALTH_INTERVAL_SEC: ${DEV_HEALTH_INTERVAL_SEC:-15}
     volumes: !override
       - ../dev/run-iiot:/run/iiot:ro
+      - health-status:/run/iiot/status
+      - ${DEV_RENDER_DIR:-../dev/render}/connectors:/opt/iiot/current/render/connectors:ro
       - ./config/localbus/credentials/c05:/etc/iiot-localbus/c05:ro
 
   cmd:
@@ -60,30 +68,99 @@ services:
       - cmd-data:/var/lib/iiot/cmd
       - ./config/localbus/credentials/c04:/etc/iiot-localbus/c04:ro
 
+  # ---- 수집 (B05): 드라이버 팩마다 collector-host 컨테이너 하나. 운영은 C15가 config/driver-service.tmpl.yaml로 만든다.
+  # 팩은 bundle/ci/build-bundle.sh build가 out/drivers/{name}/pack 에 풀어 둔다. DEV_ALLOW_WRITE=true면 쓰기 대행을 켠다 (S3-25)
   collector-opcua:
-    image: iiot/collector:dev
+    image: iiot/collector-host:dev
     build:
       <<: *java-build
-      args: { MODULE: collector }
+      args: { MODULE: collector-host }
+    profiles: [conn-opcua]
+    networks: [edge-internal, edge-ot]
+    restart: unless-stopped
+    cpus: 1.0
     mem_limit: 320m
+    read_only: true
+    tmpfs: [/tmp]
+    user: "1001:1001"
     ports: ["8184:8080"]
-    volumes: !override
+    depends_on:
+      localbus: { condition: service_healthy }
+    environment:
+      COLLECTOR_DRIVER: opcua
+      COLLECTOR_ALLOW_WRITE: ${DEV_ALLOW_WRITE:-false}
+    volumes:
+      - ${DEV_DRIVERS_DIR:-../out/drivers}/opcua/pack:/opt/iiot/driver:ro
       - ${DEV_RENDER_DIR:-../dev/render}/connectors:/opt/iiot/current/render/connectors:ro
       - ./config/localbus/credentials/c01:/etc/iiot-localbus/c01:ro
+    healthcheck: &collector-health
+      test: ["CMD", "curl", "-fs", "http://localhost:8080/actuator/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 60s
 
   collector-modbus:
-    image: iiot/collector:dev
+    image: iiot/collector-host:dev
+    profiles: [conn-modbus]
+    networks: [edge-internal, edge-ot]
+    restart: unless-stopped
+    cpus: 0.5
     mem_limit: 256m
-    volumes: !override
+    read_only: true
+    tmpfs: [/tmp]
+    user: "1001:1001"
+    depends_on:
+      localbus: { condition: service_healthy }
+    environment:
+      COLLECTOR_DRIVER: modbus
+      COLLECTOR_ALLOW_WRITE: ${DEV_ALLOW_WRITE:-false}
+    volumes:
+      - ${DEV_DRIVERS_DIR:-../out/drivers}/modbus/pack:/opt/iiot/driver:ro
       - ${DEV_RENDER_DIR:-../dev/render}/connectors:/opt/iiot/current/render/connectors:ro
       - ./config/localbus/credentials/c01:/etc/iiot-localbus/c01:ro
+    healthcheck: *collector-health
 
   collector-lora:
-    image: iiot/collector:dev
+    image: iiot/collector-host:dev
+    profiles: [conn-lora]
+    networks: [edge-internal, edge-ot]
+    restart: unless-stopped
+    cpus: 0.5
     mem_limit: 256m
-    volumes: !override
+    read_only: true
+    tmpfs: [/tmp]
+    user: "1001:1001"
+    depends_on:
+      localbus: { condition: service_healthy }
+    environment:
+      COLLECTOR_DRIVER: lora
+    volumes:
+      - ${DEV_DRIVERS_DIR:-../out/drivers}/lora/pack:/opt/iiot/driver:ro
       - ${DEV_RENDER_DIR:-../dev/render}/connectors:/opt/iiot/current/render/connectors:ro
       - ./config/localbus/credentials/c01:/etc/iiot-localbus/c01:ro
+    healthcheck: *collector-health
+
+  # SDK 예제 드라이버 (장비 없이 값을 만든다): COMPOSE_PROFILES에 conn-demo, 커넥터 설정 dev/render-demo
+  collector-demo:
+    image: iiot/collector-host:dev
+    profiles: [conn-demo]
+    networks: [edge-internal]
+    restart: unless-stopped
+    cpus: 0.25
+    mem_limit: 192m
+    read_only: true
+    tmpfs: [/tmp]
+    user: "1001:1001"
+    depends_on:
+      localbus: { condition: service_healthy }
+    environment:
+      COLLECTOR_DRIVER: demo
+    volumes:
+      - ${DEV_DRIVERS_DIR:-../out/drivers}/demo/pack:/opt/iiot/driver:ro
+      - ${DEV_DEMO_RENDER_DIR:-../dev/render-demo}/connectors:/opt/iiot/current/render/connectors:ro
+      - ./config/localbus/credentials/c01:/etc/iiot-localbus/c01:ro
+    healthcheck: *collector-health
 
   # ---- 시험 키트: 사이트 스텁 (브로커 + STATE 발행기 + NCMD 발신 + 명령 시험 서명기)
   site-broker:
@@ -173,3 +250,4 @@ networks:
 
 volumes:
   uplink-journal: {}
+  health-status: {}

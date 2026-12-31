@@ -1,6 +1,10 @@
 apiVersion: iiot/v1
 kind: EdgeBundle
-version: 1.0.0
-contractVer: "1.0"
-minAgentVer: 1.0.0
-services: [localbus, uplink, health, cmd, collector-opcua, collector-modbus, collector-lora]
+version: 2.0.0
+contractVer: "1.1"
+minAgentVer: 1.1.0
+services: [localbus, uplink, health, cmd]          # 정적 서비스만. collector-* 는 C15가 드라이버마다 만든다
+collectorHost:
+  image: ${IIOT_REGISTRY}/iiot/collector-host@sha256:0000000000000000000000000000000000000000000000000000000000000000
+  version: 2.0.0
+driverTemplate: config/driver-service.tmpl.yaml

@@ -24,6 +24,11 @@ public class EdgeSession {
     volatile long lastRebirthTs;
     volatile long kafkaAcked;
     volatile long lastKafkaAckTs;
+    /** BIRTH 없이 데이터가 처음 온 시각 (재정렬 대기 시작). 0이면 해당 없음. */
+    volatile long noBirthSince;
+    /** BIRTH 캐시(iiot.device.birth)에서 채운 세션인가 (스탠바이 준비, B03). */
+    volatile boolean warmedFromCache;
+    volatile long ddataWithoutBirth;
     volatile long healthTs;
     volatile Map<String, Object> health = Map.of();
     /** NBIRTH의 노드 메트릭 alias → 이름. */
@@ -34,6 +39,7 @@ public class EdgeSession {
     final RateCounter rate = new RateCounter();
 
     static final class DeviceInfo {
+        volatile boolean birthReceived;
         volatile boolean online;
         volatile long lastSeen;
         volatile long birthTs;
@@ -76,6 +82,8 @@ public class EdgeSession {
                 "rebirthCount", rebirthCount,
                 "lastRebirthTs", lastRebirthTs == 0 ? null : lastRebirthTs,
                 "kafkaAcked", kafkaAcked,
+                "ddataWithoutBirth", ddataWithoutBirth,
+                "warmedFromCache", warmedFromCache,
                 "lastKafkaAckTs", lastKafkaAckTs == 0 ? null : lastKafkaAckTs,
                 "journalState", h.get("journal_state"),
                 "certDaysLeft", h.get("cert_days_left"),

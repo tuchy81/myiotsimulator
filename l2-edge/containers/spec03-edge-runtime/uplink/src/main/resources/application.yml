@@ -29,5 +29,7 @@ uplink:
     max-bytes: ${UPLINK_JOURNAL_MAX_BYTES:0}
     # 실시간 유입이 없을 때의 재전송 속도 하한 (건/초)
     replay-min-rate: ${UPLINK_REPLAY_MIN_RATE:1}
+  # 업링크 설정 (B02 config.uplink: tagGroups, subscribeCmd). 없으면 기본값. C15가 렌더링할 자리
+  settings-file: ${UPLINK_SETTINGS_FILE:/opt/iiot/current/render/uplink.yaml}
   contract-ver: ${IIOT_CONTRACT_VER:1.0}
   test-seq-skip-every: ${UPLINK_TEST_SEQ_SKIP_EVERY:0}

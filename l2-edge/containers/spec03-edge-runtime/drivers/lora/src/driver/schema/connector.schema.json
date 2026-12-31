@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:iiot:edge-driver:lora:connector",
+  "title": "lora 드라이버 장치 설정 (edge-config devices[] 원소). deviceId는 대문자 devEUI",
+  "type": "object",
+  "required": ["deviceId", "connector", "brokerUrl", "topicFilter", "tags"],
+  "properties": {
+    "deviceId": { "type": "string", "pattern": "^[0-9A-F]{16}$" },
+    "connector": { "const": "lora" },
+    "brokerUrl": { "type": "string", "pattern": "^(tcp|mqtt|mqtts|ssl)://" },
+    "topicFilter": { "type": "string" },
+    "devEui": { "type": "string", "pattern": "^[0-9a-fA-F]{16}$" },
+    "expectedIntervalSec": { "type": "integer", "minimum": 1 },
+    "params": { "type": "object", "properties": { "missFactor": { "type": "integer", "minimum": 1 } } },
+    "tags": {
+      "type": "array", "minItems": 1,
+      "items": { "type": "object", "required": ["tag", "field", "type"], "properties": { "field": { "type": "string" } } }
+    }
+  }
+}

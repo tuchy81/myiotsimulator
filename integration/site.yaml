@@ -19,12 +19,18 @@ bridge:
   hostId: bridge-HHI-D01-P03
   kafkaOfflineAfterMs: 5000
   kafka: { packageFile: __RUN_DIR__/bridge-conn.json }
+  # B03 이중화: 2 = bridge + bridge-b. 메모리가 넉넉하면 IIOT_BRIDGE_INSTANCES=2 integration/up.sh
+  instances: __BRIDGE_INSTANCES__
 ra:
   mode: dev
   pkiUrl: https://pki.hd.local/api
   tokenTtlHours: 24
 registry:
   upstream: harbor.hd.local
+# 등록 꾸러미(B14 (2))에 넣을 엣지 쪽 주소. 엣지 호스트(DinD)가 iiot-edge-dmz 망에서 보는 이름이다
+edgeEndpoints:
+  registry: harbor.p03.local:5000
+  ra: https://est.p03.local:8443
 ext:
   enabled: false
 console:

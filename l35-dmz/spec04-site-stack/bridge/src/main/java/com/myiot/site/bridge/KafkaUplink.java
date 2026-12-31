@@ -17,6 +17,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
+import java.util.function.LongConsumer;
 import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.clients.producer.ProducerRecord;
@@ -63,6 +64,7 @@ public class KafkaUplink {
     private volatile long lastSuccessTs;
     private volatile boolean running;
     private volatile BiConsumer<Boolean, String> stateListener = (b, r) -> {};
+    private volatile LongConsumer produceLatencyListener = ms -> {};
     private Thread worker;
 
     public KafkaUplink(BridgeProperties props, BridgeEvents events, MeterRegistry meters) {
@@ -78,6 +80,24 @@ public class KafkaUplink {
     /** (online, 사유) — STATE를 바꿔야 할 때 불린다. */
     public void onStateChange(BiConsumer<Boolean, String> listener) {
         this.stateListener = listener;
+    }
+
+    /** Kafka 발행 지연(send → acks=all 응답, ms). 백필 허가 판단에 쓴다 (B02). */
+    public void onProduceLatency(LongConsumer listener) {
+        this.produceLatencyListener = listener;
+    }
+
+    /** 내부 큐를 거치지 않고 바로 보낸다 (리더 선출 토픽 기록용, 실패해도 무시). */
+    public void sendDirect(ProducerRecord<String, byte[]> r) {
+        KafkaProducer<String, byte[]> p = producer;
+        if (p == null) return;
+        try {
+            p.send(r, (md, err) -> {
+                if (err != null) log.debug("direct send to {} failed: {}", r.topic(), err.toString());
+            });
+        } catch (RuntimeException e) {
+            log.debug("direct send to {} failed: {}", r.topic(), e.toString());
+        }
     }
 
     public static Properties producerProps(Properties common, String clientId) {
@@ -157,6 +177,7 @@ public class KafkaUplink {
     /** 앞에서부터 성공한 Pending 수를 돌려준다. */
     private int sendBatch(List<Pending> batch) {
         List<List<Future<?>>> futures = new ArrayList<>(batch.size());
+        long batchStart = System.currentTimeMillis();
         try {
             for (Pending p : batch) {
                 List<Future<?>> f = new ArrayList<>(p.records().size());
@@ -196,6 +217,11 @@ public class KafkaUplink {
                 rate.inc();
             }
             sent.addAndGet(p.records().size());
+            try {
+                produceLatencyListener.accept(Math.max(0, System.currentTimeMillis() - batchStart));
+            } catch (RuntimeException e) {
+                log.debug("latency listener failed: {}", e.toString());
+            }
             long lat = Math.max(0, System.currentTimeMillis() - p.recvTs());
             lastLatencyMs = lat;
             latency.record(lat, TimeUnit.MILLISECONDS);
@@ -230,6 +256,9 @@ public class KafkaUplink {
         }
         if (producer != null) producer.close(Duration.ofSeconds(3));
     }
+
+    /** 시험용: 큐 맨 앞을 꺼낸다. */
+    Pending pollQueued() { return queue.pollFirst(); }
 
     public boolean isOnline() { return lastOnline; }
     public int queueSize() { return queue.size(); }

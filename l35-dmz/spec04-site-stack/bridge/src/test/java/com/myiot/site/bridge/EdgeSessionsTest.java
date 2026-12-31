@@ -38,7 +38,8 @@ class EdgeSessionsTest {
     @Test
     void gapTriggersOneRebirthPer60Seconds() {
         sessions.onMessage(MsgType.NBIRTH, "E1", null, 0L, 3L);
-        sessions.onMessage(MsgType.DDATA, "E1", "D1", 2L, null); // 1 누락 → Rebirth
+        sessions.onMessage(MsgType.DBIRTH, "E1", "D1", 1L, null);
+        sessions.onMessage(MsgType.DDATA, "E1", "D1", 3L, null); // 2 누락 → Rebirth
         now.addAndGet(30_000);
         sessions.onMessage(MsgType.DDATA, "E1", "D1", 5L, null); // 3,4 누락 — 60초 안이라 보내지 않음
         now.addAndGet(29_999);
@@ -89,5 +90,44 @@ class EdgeSessionsTest {
         assertEquals(List.of("E1", "E1"), sent);
         connected = false;
         assertFalse(sessions.forcedRebirth("E1"), "연결이 없으면 보내지 못한다");
+    }
+
+    @Test
+    void warmCacheLetsStandbyAcceptDataWithoutRebirthAndTakesFirstSeqAsBaseline() {
+        sessions.warm(MsgType.NBIRTH, "E1", null, 7L, java.util.Map.of(1L, "_sys/cpu_pct"));
+        sessions.warm(MsgType.DBIRTH, "E1", "D1", null, null);
+        assertTrue(sessions.hasBirth("E1", "D1"));
+        assertFalse(sessions.hasBirth("E1", "D2"));
+        sessions.onMessage(MsgType.DDATA, "E1", "D1", 123L, null); // 첫 메시지 = seq 기준 (gap 아님)
+        sessions.onMessage(MsgType.DDATA, "E1", "D1", 124L, null);
+        assertEquals(0, sessions.get("E1").gapCount);
+        assertTrue(sent.isEmpty());
+        sessions.onMessage(MsgType.DDATA, "E1", "D1", 126L, null);
+        assertEquals(1, sessions.get("E1").gapCount, "기준이 잡힌 뒤에는 gap 검사");
+    }
+
+    @Test
+    void warmDoesNotOverrideLiveBirthButLeadershipLossAllowsRefresh() {
+        sessions.onMessage(MsgType.NBIRTH, "E1", null, 0L, 3L);
+        sessions.warm(MsgType.NBIRTH, "E1", null, 9L, null);
+        assertEquals(3L, sessions.get("E1").bdSeq, "MQTT로 받은 BIRTH가 우선");
+        sessions.onLeadershipLost();
+        sessions.warm(MsgType.NBIRTH, "E1", null, 9L, null);
+        assertEquals(9L, sessions.get("E1").bdSeq);
+        sessions.onMessage(MsgType.DDATA, "E1", "D1", 50L, null);
+        assertEquals(0, sessions.get("E1").gapCount, "리더를 잃은 뒤 seq 기준은 비워진다");
+    }
+
+    @Test
+    void dbirthRequiredPerDeviceAndDdeathClearsIt() {
+        sessions.onMessage(MsgType.NBIRTH, "E1", null, 0L, 3L);
+        assertTrue(sessions.hasBirth("E1", null));
+        assertFalse(sessions.hasBirth("E1", "D1"));
+        sessions.onMessage(MsgType.DBIRTH, "E1", "D1", 1L, null);
+        assertTrue(sessions.hasBirth("E1", "D1"));
+        sessions.onMessage(MsgType.DDEATH, "E1", "D1", 2L, null);
+        assertFalse(sessions.hasBirth("E1", "D1"));
+        sessions.onMessage(MsgType.NDEATH, "E1", null, null, 3L);
+        assertFalse(sessions.hasBirth("E1", null));
     }
 }

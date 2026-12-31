@@ -5,8 +5,9 @@ import { useAuth } from '../auth'
 import EdgeConfigEditor from '../components/EdgeConfigEditor.vue'
 import PageHead from '../components/PageHead.vue'
 import StatusTag from '../components/StatusTag.vue'
-import type { EdgeDetail, EdgeRow, IssuedToken } from '../types'
-import { act, confirm, copyText, downloadText, fmtTime, shortDigest, usePolling } from '../util'
+import type { EdgeDetail, EdgeRevokeResult, EdgeRow, EnrollPack, IssuedToken } from '../types'
+import { ElMessage } from 'element-plus'
+import { act, askReason, confirm, copyText, downloadText, fmtTime, shortDigest, usePolling } from '../util'
 
 const auth = useAuth()
 const edges = ref<EdgeRow[]>([])
@@ -36,9 +37,43 @@ async function submitForm() {
   }
 }
 async function remove(row: EdgeRow) {
-  if (!(await confirm(`${row.edgeNodeId} 등록을 삭제할까요? 토큰과 설정도 함께 지워집니다.`))) return
-  await act(() => api.del(path(row.edgeNodeId)), '삭제했습니다')
+  if (!(await confirm(`${row.edgeNodeId} 등록을 삭제할까요? 살아 있는 인증서는 폐기되고(브로커 접속도 끊김) 토큰과 설정도 함께 지워집니다.`))) return
+  await act(() => api.del(path(row.edgeNodeId)), '삭제했습니다 (인증서 폐기 포함)')
   refresh()
+}
+
+// 등록 꾸러미 (B14 (2)): 토큰 + 사이트 주소 + RA CA 지문을 담은 JSON 한 덩어리. 한 번만 표시
+const packDlg = reactive({ open: false, edge: '', json: '', expiresAt: null as number | null, revoked: [] as string[], reissue: false })
+function showPack(edge: string, p: EnrollPack, revoked: string[] = [], reissue = false) {
+  Object.assign(packDlg, { open: true, edge, json: JSON.stringify(p, null, 2), expiresAt: p.expiresAt, revoked, reissue })
+}
+async function issuePack(row: EdgeRow) {
+  if (['PENDING', 'EXPIRING'].includes(row.enrollState ?? '') && !(await confirm(`${row.edgeNodeId}에는 아직 쓰지 않은 토큰이 있습니다. 새 꾸러미를 발급하면 이전 토큰은 무효가 됩니다. 계속할까요?`))) return
+  const r = await act(() => api.post<EnrollPack>(path(row.edgeNodeId) + '/pack'))
+  if (r) {
+    showPack(row.edgeNodeId, r)
+    refresh()
+  }
+}
+async function reissue(row: EdgeRow) {
+  if (!(await confirm(`${row.edgeNodeId}의 현재 유효 인증서를 모두 폐기하고 새 등록 꾸러미를 발급할까요? 폐기 즉시 브로커 접속이 끊기고, 새 인증서로 등록할 때까지 재접속이 거부됩니다.`, '재발급'))) return
+  const r = await act(() => api.post<EnrollPack>(path(row.edgeNodeId) + '/reissue'))
+  if (r) {
+    showPack(row.edgeNodeId, r, [], true)
+    refresh()
+  }
+}
+async function revokeEdge(row: EdgeRow) {
+  const reason = await askReason(`${row.edgeNodeId}의 인증서를 모두 폐기합니다. 브로커 세션을 끊고 재접속을 막습니다 (등록은 남습니다).`, '엣지 폐기')
+  if (reason === null) return
+  const r = await act(() => api.post<EdgeRevokeResult>(path(row.edgeNodeId) + '/revoke', { reason }))
+  if (r) {
+    ElMessage.success(`폐기 ${r.revoked.length}건, 접속 금지 ${r.banned ? '등록' : '실패'}, 세션 종료 ${r.kicked ? '함' : '접속 없음'}`)
+    refresh()
+  }
+}
+function closePack() {
+  packDlg.json = ''
 }
 
 // 토큰 발급 (한 번만 표시)
@@ -102,8 +137,13 @@ async function exportRegistry() {
       <el-table-column label="등록 상태" width="110">
         <template #default="{ row }"><StatusTag :status="row.status" /></template>
       </el-table-column>
-      <el-table-column label="토큰" width="90">
-        <template #default="{ row }"><StatusTag :status="row.tokenStatus" /></template>
+      <el-table-column label="등록 대기" width="150">
+        <template #default="{ row }">
+          <StatusTag :status="row.enrollState ?? row.tokenStatus" />
+          <div v-if="['PENDING', 'EXPIRING'].includes(row.enrollState)" class="muted">만료 {{ fmtTime(row.tokenExpiresAt) }}</div>
+          <div v-else-if="row.enrollState === 'USED'" class="muted">사용 {{ fmtTime(row.tokenUsedAt) }}</div>
+          <el-tag v-if="row.brokerBanned" size="small" type="danger" style="margin-top: 2px">접속 금지</el-tag>
+        </template>
       </el-table-column>
       <el-table-column label="설정" width="150">
         <template #default="{ row }">
@@ -127,10 +167,13 @@ async function exportRegistry() {
       <el-table-column label="등록" width="170">
         <template #default="{ row }">{{ fmtTime(row.registeredAt) }}<div class="muted">{{ row.registeredBy }}</div></template>
       </el-table-column>
-      <el-table-column label="동작" width="330">
+      <el-table-column label="동작" width="420">
         <template #default="{ row }">
           <div class="actions">
-            <el-button size="small" :disabled="!auth.can('operator')" @click="issueToken(row)">토큰 발급</el-button>
+            <el-button size="small" type="primary" :disabled="!auth.can('operator')" @click="issuePack(row)">등록 꾸러미</el-button>
+            <el-button size="small" :disabled="!auth.can('operator')" @click="issueToken(row)">토큰만</el-button>
+            <el-button size="small" type="warning" plain :disabled="!auth.can('operator')" @click="reissue(row)">재발급</el-button>
+            <el-button size="small" type="danger" plain :disabled="!auth.can('operator')" @click="revokeEdge(row)">폐기</el-button>
             <el-button size="small" type="primary" plain @click="openConfig(row)">설정 편집</el-button>
             <el-button size="small" @click="openHist(row)">이력</el-button>
             <el-button size="small" :disabled="!auth.can('operator')" @click="openEdit(row)">수정</el-button>
@@ -172,6 +215,19 @@ async function exportRegistry() {
     </el-input>
     <div class="muted" style="margin-top: 8px">만료: {{ fmtTime(issued.expiresAt) }}</div>
     <template #footer><el-button type="primary" @click="issued.open = false">확인하고 닫기</el-button></template>
+  </el-dialog>
+
+  <el-dialog v-model="packDlg.open" :title="`${packDlg.reissue ? '재발급 — ' : ''}등록 꾸러미 — ${packDlg.edge}`" width="640px" :close-on-click-modal="false" @closed="closePack">
+    <el-alert type="warning" :closable="false" show-icon title="이 꾸러미(토큰 포함)는 지금 한 번만 표시됩니다"
+      description="엣지에서 sudo iiot-agent enroll --pack - 에 표준 입력으로 넣거나 파일로 옮긴 뒤 등록이 끝나면 지우세요. 명령 인자·환경변수로 넘기지 마세요. 1회용이며 토큰과 같은 시각에 만료됩니다." style="margin-bottom: 12px" />
+    <el-alert v-if="packDlg.reissue" type="info" :closable="false" show-icon title="이전 인증서를 폐기했습니다" description="브로커 세션을 끊고 재접속을 막았습니다. 이 꾸러미로 새 인증서가 발급되면 접속 금지가 자동으로 풀립니다." style="margin-bottom: 12px" />
+    <el-input :model-value="packDlg.json" type="textarea" :rows="12" readonly class="mono" input-style="font-family: ui-monospace, Consolas, monospace; font-size: 12px" />
+    <div class="muted" style="margin-top: 8px">만료: {{ fmtTime(packDlg.expiresAt) }}</div>
+    <template #footer>
+      <el-button @click="copyText(packDlg.json)">복사</el-button>
+      <el-button @click="downloadText(`enroll-pack-${packDlg.edge}.json`, packDlg.json)">파일로 받기</el-button>
+      <el-button type="primary" @click="packDlg.open = false">확인하고 닫기</el-button>
+    </template>
   </el-dialog>
 
   <el-dialog v-model="hist.open" :title="`토큰·설정 번들 이력 — ${hist.edge}`" width="860px">

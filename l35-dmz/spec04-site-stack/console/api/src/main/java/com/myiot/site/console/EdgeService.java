@@ -23,12 +23,19 @@ public class EdgeService {
 
     private final ConsoleProperties props;
     private final Db db;
-    private final BridgeClient bridge;
+    /** 등록 대기 화면 (B14 (6)): 남은 시간이 이보다 짧은 미사용 토큰은 "만료 임박". */
+    static final long EXPIRING_MS = 4 * 3_600_000L;
 
-    public EdgeService(ConsoleProperties props, Db db, BridgeClient bridge) {
+    private final BridgeClient bridge;
+    private final Revocation revocation;
+    private final DriverService drivers;
+
+    public EdgeService(ConsoleProperties props, Db db, BridgeClient bridge, Revocation revocation, DriverService drivers) {
         this.props = props;
         this.db = db;
         this.bridge = bridge;
+        this.revocation = revocation;
+        this.drivers = drivers;
     }
 
     public List<Map<String, Object>> list() {
@@ -106,6 +113,11 @@ public class EdgeService {
         m.put("publishedAt", e.get("publishedAt"));
         Map<String, Object> t = db.row("select used_at, revoked_at, expires_at from enroll_token where edge_node_id = ? order by id desc limit 1", id);
         m.put("tokenStatus", t == null ? "NONE" : Tokens.status((Long) t.get("usedAt"), (Long) t.get("revokedAt"), (Long) t.get("expiresAt"), now));
+        // 등록 대기 (B14 (6)): 토큰 발급 후 미사용(PENDING)·만료 임박(EXPIRING)·사용 완료(USED)
+        m.put("enrollState", t == null ? "NONE" : enrollState((Long) t.get("usedAt"), (Long) t.get("revokedAt"), (Long) t.get("expiresAt"), now));
+        m.put("tokenExpiresAt", t == null ? null : t.get("expiresAt"));
+        m.put("tokenUsedAt", t == null ? null : t.get("usedAt"));
+        m.put("brokerBanned", id != null && db.row("select 1 from edge_ban where edge_node_id = ?", id) != null);
         return m;
     }
 
@@ -139,11 +151,61 @@ public class EdgeService {
         return get(edge);
     }
 
-    public void delete(String edge) {
-        require(edge);
-        db.update("delete from edge where edge_node_id = ?", edge);
-        AuditService.detail(edge, "delete");
+    /** NONE | PENDING | EXPIRING | USED | EXPIRED | REVOKED. */
+    static String enrollState(Long usedAt, Long revokedAt, long expiresAt, long now) {
+        String s = Tokens.status(usedAt, revokedAt, expiresAt, now);
+        if (!"ACTIVE".equals(s)) return s;
+        return expiresAt - now < EXPIRING_MS ? "EXPIRING" : "PENDING";
     }
+
+    /**
+     * 엣지 삭제 (I-22): 살아 있는 인증서를 먼저 모두 폐기하고 브로커 세션 종료·접속 금지를 건 뒤 등록을 지운다.
+     * 그래서 같은 ID로 다시 등록하면 409 없이 새 인증서를 받는다. 인증서 이력(cert, cert_event)은 남는다.
+     */
+    public Map<String, Object> delete(String edge, String actor) {
+        require(edge);
+        Map<String, Object> r = revocation.revokeEdge(edge, "edge deleted", actor);
+        db.update("delete from edge where edge_node_id = ?", edge);
+        AuditService.detail(edge, "delete; revoked certs " + r.get("revoked") + " banned=" + r.get("banned") + " kicked=" + r.get("kicked"));
+        return r;
+    }
+
+    /** 엣지 단위 폐기 (iiot-site edge revoke): 인증서 전부 폐기 + 세션 종료 + 접속 금지. */
+    public Map<String, Object> revokeEdge(String edge, String reason, String actor) {
+        require(edge);
+        String why = reason == null || reason.isBlank() ? "revoked by " + actor : reason;
+        Map<String, Object> r = revocation.revokeEdge(edge, why, actor);
+        AuditService.detail(edge, "edge revoke; certs " + r.get("revoked") + " banned=" + r.get("banned") + " kicked=" + r.get("kicked") + " reason=" + why);
+        return r;
+    }
+
+    // ---- 등록 꾸러미 (B14 (2), INTERFACES §5) ----
+
+    /** 새 토큰을 발급해 꾸러미로 돌려준다. 토큰 원문은 이 응답에서 한 번만 나간다. */
+    public Map<String, Object> pack(String edge, String actor) {
+        Map<String, Object> e = require(edge);
+        String ca = EnrollPacks.caSha256(Path.of(props.est().caCert()));
+        EnrollPacks.Endpoints ep = EnrollPacks.endpoints(Path.of(props.siteFile()), props.registry().refHost(), props.est().url());
+        Map<String, Object> t = issueToken(edge, actor);
+        AuditService.detail(edge, "enroll pack issued token id=" + t.get("id") + " registry=" + ep.registry() + " ra=" + ep.ra());
+        return EnrollPacks.build(edge, (String) e.get("groupId"), ep, ca, (String) t.get("token"), (Long) t.get("expiresAt"));
+    }
+
+    /**
+     * 재발급 (B14 (4)(6)): 살아 있는 인증서를 모두 폐기(→ 세션 종료·접속 금지)한 뒤 새 꾸러미. 로컬 인증서가 없는 엣지도 409 없이 받는다.
+     * 접속 금지는 새 인증서가 발급되면 {@link Revocation#sweep()}이 푼다. 응답의 revoked는 컨트롤러가 헤더로 옮긴다.
+     */
+    public Reissue reissue(String edge, String actor) {
+        require(edge);
+        EnrollPacks.caSha256(Path.of(props.est().caCert())); // 꾸러미를 못 만들 상황이면 폐기 전에 멈춘다
+        Map<String, Object> r = revocation.revokeEdge(edge, "reissue by " + actor, actor);
+        Map<String, Object> pack = pack(edge, actor);
+        AuditService.detail(edge, "reissue; revoked certs " + r.get("revoked") + " banned=" + r.get("banned") + " kicked=" + r.get("kicked") + "; new pack issued");
+        @SuppressWarnings("unchecked") List<String> revoked = (List<String>) r.get("revoked");
+        return new Reissue(pack, revoked);
+    }
+
+    public record Reissue(Map<String, Object> pack, List<String> revoked) {}
 
     // ---- 토큰 ----
 
@@ -182,7 +244,7 @@ public class EdgeService {
     }
 
     public List<Map<String, Object>> certs(String edge, long now) {
-        List<Map<String, Object>> l = db.rows("select serial, edge_node_id, subject, not_before, not_after, issued_via, revoked_at, revoke_reason from cert "
+        List<Map<String, Object>> l = db.rows("select serial, edge_node_id, subject, not_before, not_after, issued_via, revoked_at, revoke_reason, replaced_by, replaced_at from cert "
                 + "where (?::text is null or edge_node_id = ?) order by not_before desc limit 500", edge, edge);
         for (Map<String, Object> c : l) c.put("daysLeft", Math.floorDiv((Long) c.get("notAfter") - now, DAY));
         return l;
@@ -190,13 +252,18 @@ public class EdgeService {
 
     // ---- 엣지 설정 ----
 
+    /** 검증·저장용: 미러를 읽을 수 있으면 드라이버 카탈로그까지, 못 읽으면 팩 쪽 검사 없이 (게시 때 다시 엄격히 검사한다). */
+    public EdgeConfigs.Validation validateConfig(String yaml, String edge) {
+        return EdgeConfigs.validate(yaml, edge, props.site(), drivers.catalogOrNull(), drivers.usableVersions());
+    }
+
     public Map<String, Object> config(String edge) {
         Map<String, Object> e = require(edge);
         Map<String, Object> m = new LinkedHashMap<>();
         String yaml = (String) e.get("configYaml");
         if (yaml == null) {
             yaml = EdgeConfigs.template(edge, props.site(), (String) e.get("ring"), props.mqtt().edgeUrl());
-            EdgeConfigs.Validation v = EdgeConfigs.validate(yaml, edge, props.site());
+            EdgeConfigs.Validation v = validateConfig(yaml, edge);
             m.put("yaml", yaml);
             m.put("valid", v.valid());
             m.put("errors", v.errors());
@@ -215,7 +282,7 @@ public class EdgeService {
     /** 검증 결과와 함께 저장한다. 틀린 설정도 저장은 되지만 게시할 수 없다. */
     public Map<String, Object> saveConfig(String edge, String yaml, String actor) {
         require(edge);
-        EdgeConfigs.Validation v = EdgeConfigs.validate(yaml, edge, props.site());
+        EdgeConfigs.Validation v = validateConfig(yaml, edge);
         db.update("update edge set config_yaml = ?, config_valid = ?, config_errors = ?, config_updated_at = ?, config_updated_by = ? where edge_node_id = ?",
                 yaml, v.valid(), Json.writeString(v.errors()), System.currentTimeMillis(), actor, edge);
         AuditService.detail(edge, "config saved valid=" + v.valid() + " bytes=" + (yaml == null ? 0 : yaml.length()));
@@ -227,8 +294,12 @@ public class EdgeService {
         Map<String, Object> e = require(edge);
         String yaml = (String) e.get("configYaml");
         if (yaml == null) throw new IllegalArgumentException("저장된 설정이 없습니다");
-        EdgeConfigs.Validation v = EdgeConfigs.validate(yaml, edge, props.site());
-        if (!v.valid()) throw new IllegalArgumentException("검증에 실패한 설정은 게시할 수 없습니다: " + v.errors());
+        // S4-25: 드라이버 카탈로그(미러)를 반드시 읽어서 검사한다. 미러를 못 읽으면 게시하지 않는다
+        EdgeConfigs.Validation v = EdgeConfigs.validate(yaml, edge, props.site(), drivers.catalogStrict(), drivers.usableVersions());
+        if (!v.valid()) {
+            db.update("update edge set config_valid = false, config_errors = ? where edge_node_id = ?", Json.writeString(v.errors()), edge);
+            throw new IllegalArgumentException("검증에 실패한 설정은 게시할 수 없습니다: " + v.errors());
+        }
         OciPublisher.Result r;
         try {
             OciPublisher pub = new OciPublisher(new OciPublisher.HttpTransport(props.registry().url()), props.registry().refHost());

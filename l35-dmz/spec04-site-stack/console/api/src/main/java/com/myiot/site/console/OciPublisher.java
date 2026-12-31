@@ -145,7 +145,7 @@ public class OciPublisher {
     }
 
     /** registry:2 / Harbor용 HTTP 전송과 조회. */
-    public static class HttpTransport implements Transport {
+    public static class HttpTransport implements Transport, DriverCatalog.Reader {
         private final String base;
         private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).followRedirects(HttpClient.Redirect.NORMAL).build();
 
@@ -188,17 +188,40 @@ public class OciPublisher {
         }
 
         /** 태그가 가리키는 manifest 바이트. 없으면 null. */
+        @Override
         public byte[] manifest(String repo, String reference) {
             HttpResponse<byte[]> r = send(HttpRequest.newBuilder(URI.create(base + "/v2/" + repo + "/manifests/" + reference))
                     .header("Accept", MANIFEST_TYPE + ", application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.v2+json").GET());
             return r.statusCode() == 200 ? r.body() : null;
         }
 
+        @Override
         public byte[] blob(String repo, String digest) {
             HttpResponse<byte[]> r = send(HttpRequest.newBuilder(URI.create(base + "/v2/" + repo + "/blobs/" + digest)).GET());
             return r.statusCode() == 200 ? r.body() : null;
         }
 
+        /** 저장소 목록 (GET /v2/_catalog, 페이지를 따라간다). Harbor 운영 미러는 프로젝트 권한이 있어야 다 보인다. */
+        @Override
+        public List<String> catalog() {
+            List<String> out = new ArrayList<>();
+            String next = "/v2/_catalog?n=1000";
+            for (int page = 0; next != null && page < 50; page++) {
+                HttpResponse<byte[]> r = send(HttpRequest.newBuilder(URI.create(base + next)).GET());
+                if (r.statusCode() != 200) throw new IllegalStateException("registry catalog failed: HTTP " + r.statusCode());
+                try {
+                    for (JsonNode t : Json.MAPPER.readTree(r.body()).path("repositories")) out.add(t.asText());
+                } catch (Exception e) {
+                    throw new IllegalStateException("registry catalog unreadable: " + e.getMessage());
+                }
+                // Link: </v2/_catalog?last=…&n=1000>; rel="next"
+                next = r.headers().firstValue("Link").map(l -> l.replaceAll("^<([^>]+)>.*$", "$1")).orElse(null);
+                if (next != null && next.startsWith("http")) next = URI.create(next).getRawPath() + "?" + URI.create(next).getRawQuery();
+            }
+            return out;
+        }
+
+        @Override
         public List<String> tags(String repo) {
             HttpResponse<byte[]> r = send(HttpRequest.newBuilder(URI.create(base + "/v2/" + repo + "/tags/list")).GET());
             List<String> out = new ArrayList<>();

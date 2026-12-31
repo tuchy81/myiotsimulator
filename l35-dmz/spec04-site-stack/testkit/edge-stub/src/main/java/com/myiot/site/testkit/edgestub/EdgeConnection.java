@@ -17,7 +17,9 @@ import com.hivemq.client.mqtt.mqtt5.message.publish.Mqtt5WillPublish;
 import com.myiot.contracts.Json;
 import com.myiot.contracts.MsgType;
 import com.myiot.contracts.Topics;
+import com.myiot.contracts.payload.DataAck;
 import com.myiot.contracts.payload.StatePayload;
+import com.hivemq.client.mqtt.mqtt5.datatypes.Mqtt5UserProperties;
 import com.myiot.contracts.sparkplug.SparkplugCodec;
 import java.net.URI;
 import java.util.LinkedHashMap;
@@ -32,7 +34,7 @@ import org.slf4j.LoggerFactory;
 /**
  * 엣지 1대의 MQTT 5 연결 (스펙 00 §5.1): client id edge-{E}, keepalive 30초, clean start,
  * Will = NDEATH(QoS 1, bdSeq), 재접속은 지수 백오프(1초 → 최대 60초) + 지터 ±20%.
- * 접속 시도마다 bdSeq를 새로 올려 Will을 다시 건다. STATE와 자기 NCMD만 구독한다.
+ * 접속 시도마다 bdSeq를 새로 올려 Will을 다시 건다. STATE와 자기 NCMD, 자기 data/ack(B02)를 구독한다.
  */
 public final class EdgeConnection implements EdgeCore.Transport {
     private static final Logger log = LoggerFactory.getLogger(EdgeConnection.class);
@@ -115,6 +117,7 @@ public final class EdgeConnection implements EdgeCore.Transport {
         client.subscribeWith()
                 .addSubscription().topicFilter(Topics.Sparkplug.state(Topics.Sparkplug.hostId(group))).qos(MqttQos.AT_LEAST_ONCE).applySubscription()
                 .addSubscription().topicFilter(Topics.Sparkplug.node(group, MsgType.NCMD, edgeId)).qos(MqttQos.AT_LEAST_ONCE).applySubscription()
+                .addSubscription().topicFilter(Topics.Iiot.dataAck(group, edgeId)).qos(MqttQos.AT_LEAST_ONCE).applySubscription()
                 .send()
                 .whenComplete((ack, err) -> {
                     // 전부 거부되면 err, 일부만 거부되면 reason code로 온다 (ACL 거부 = 135)
@@ -145,6 +148,11 @@ public final class EdgeConnection implements EdgeCore.Transport {
     private void onMessage(Mqtt5Publish msg) {
         long now = System.currentTimeMillis();
         try {
+            var it = Topics.Iiot.parse(msg.getTopic().toString()).orElse(null);
+            if (it != null && it.type() == MsgType.DATA_ACK) {
+                core.onDataAck(Json.read(msg.getPayloadAsBytes(), DataAck.class), now);
+                return;
+            }
             var t = Topics.Sparkplug.parse(msg.getTopic().toString()).orElse(null);
             if (t == null) return;
             if (t.type() == MsgType.STATE) {
@@ -156,6 +164,17 @@ public final class EdgeConnection implements EdgeCore.Transport {
         } catch (Exception e) {
             core.error("bad inbound message on " + msg.getTopic() + ": " + e.getMessage(), now);
         }
+    }
+
+    /** MQTT 5 User Property를 붙여 발행 (B02 DDATA의 jid·tier). */
+    @Override
+    public void publish(String topic, byte[] payload, boolean qos1, Map<String, String> userProperties) {
+        var b = Mqtt5UserProperties.builder();
+        userProperties.forEach(b::add);
+        client.publishWith().topic(topic).qos(qos1 ? MqttQos.AT_LEAST_ONCE : MqttQos.AT_MOST_ONCE).payload(payload).userProperties(b.build()).send()
+                .whenComplete((r, err) -> {
+                    if (err != null) core.error("publish failed: " + err.getMessage(), System.currentTimeMillis());
+                });
     }
 
     @Override

@@ -37,6 +37,38 @@ class TestkitTest {
         assertFalse(PolicyCheck.checkCompose(compose, true).isEmpty());
         String filled = compose.replace(PolicyCheck.ZERO_DIGEST, "ab".repeat(32));
         assertEquals(List.of(), PolicyCheck.checkCompose(filled, true));
+        // 번들 2.0.0 (B05): collectorHost 다이제스트도 CI가 채운다
+        String bundle = Files.readString(BUNDLE.resolve("bundle.yaml"));
+        assertFalse(PolicyCheck.checkBundleYaml(bundle, true).isEmpty());
+        assertEquals(List.of(), PolicyCheck.checkBundleYaml(bundle.replace(PolicyCheck.ZERO_DIGEST, "cd".repeat(32)), true));
+    }
+
+    // ---------------------------------------------------------------- B05 드라이버 서비스 (R12, S3-31)
+
+    @Test
+    void bundleHasNoStaticCollectorsAndDriverTemplatePassesR12() throws Exception {
+        String compose = Files.readString(BUNDLE.resolve("compose.yaml"));
+        assertFalse(compose.contains("collector-opcua:") || compose.contains("collector-modbus:") || compose.contains("collector-lora:"),
+                "수집 서비스는 드라이버 팩 템플릿으로만 만든다 (S3-31)");
+        // 정적 collector 서비스가 다시 들어오면 잡는다
+        String withCollector = compose.replaceFirst("(?m)^networks:", "  collector-opcua:\n    image: x\nnetworks:");
+        assertTrue(PolicyCheck.checkCompose(withCollector, false).stream().anyMatch(x -> x.startsWith("S3 collector-opcua: unknown service")));
+
+        String tmpl = Files.readString(BUNDLE.resolve(PolicyCheck.DRIVER_TEMPLATE));
+        assertEquals(List.of(), PolicyCheck.checkDriverTemplate(tmpl));
+        Map<String, String> breaks = Map.of(
+                "T4", tmpl.replace("      - /opt/iiot/current/render/connectors:/opt/iiot/current/render/connectors:ro\n",
+                        "      - /opt/iiot/current/render/connectors:/opt/iiot/current/render/connectors:ro\n      - /etc:/host-etc:ro\n"),
+                "T2 R12", tmpl.replace("    read_only: true\n", ""),
+                "T8", tmpl.replace("    oom_score_adj: 0\n", "    oom_score_adj: 0\n    cap_add: [NET_ADMIN]\n"),
+                "T0", tmpl.replace("{{.Memory}}", "{{ env \"X\" }}"),
+                "T5", tmpl.replace("networks: [edge-internal, edge-ot-{{.Name}}]", "networks: [edge-internal, edge-uplink]"));
+        breaks.forEach((rule, t) -> {
+            assertNotEquals(tmpl, t, rule + ": 변조가 적용되지 않았다");
+            List<String> v = PolicyCheck.checkDriverTemplate(t);
+            assertTrue(v.stream().anyMatch(x -> x.startsWith(rule)), rule + " not reported: " + v);
+        });
+        assertTrue(Files.readString(BUNDLE.resolve("config/driver-denylist.yaml")).contains("digests: []"));
     }
 
     @Test
@@ -163,5 +195,38 @@ class TestkitTest {
         assertEquals(1, r.idGaps());
         assertEquals(1, r.orderViolations());
         assertEquals(0, r.pending());
+    }
+
+    /** B02 형식: state 열, jid가 세그먼트를 넘어 이어지고 재기동 때 블록을 건너뛴다. */
+    static void writeB02(Path dir, String seg, long[] ids, int[] states) throws Exception {
+        try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + dir.resolve(seg + ".db")); Statement st = c.createStatement()) {
+            st.execute("CREATE TABLE msg (id INTEGER PRIMARY KEY, ts_ms INTEGER NOT NULL, device_id TEXT NOT NULL, kind INTEGER NOT NULL, "
+                    + "payload BLOB NOT NULL, state INTEGER NOT NULL DEFAULT 0)");
+            try (PreparedStatement ps = c.prepareStatement("INSERT INTO msg(id, ts_ms, device_id, kind, payload, state) VALUES (?,?,?,1,?,?)")) {
+                for (int i = 0; i < ids.length; i++) {
+                    ps.setLong(1, ids[i]);
+                    ps.setLong(2, ids[i] * 10);
+                    ps.setString(3, "PLC-03");
+                    ps.setBytes(4, data("weld/current", ids[i] * 10, 1f));
+                    ps.setInt(5, states[i]);
+                    ps.executeUpdate();
+                }
+            }
+        }
+    }
+
+    @Test
+    void inspectorUnderstandsRowStatesAndJidBlocks(@TempDir Path dir) throws Exception {
+        writeB02(dir, "seg-2026112310", new long[] {1, 2, 3}, new int[] {2, 2, 3});
+        // 재기동: 10001부터 (블록 건너뜀은 유실이 아니다)
+        writeB02(dir, "seg-2026112311", new long[] {4, 10001, 10002, 10004}, new int[] {1, 1, 0, 0});
+        JournalInspector.Report r = JournalInspector.inspect(dir, null);
+        assertEquals(1, r.idGaps(), "10002 → 10004만 빈틈");
+        assertEquals(2, r.pending());
+        assertEquals(2, r.unacked());
+        assertEquals(2, r.acked());
+        List<String> jids = JournalInspector.jidList(dir);
+        assertEquals(7, jids.size());
+        assertEquals("10001,seg-2026112311,100010,PLC-03,1", jids.get(4));
     }
 }

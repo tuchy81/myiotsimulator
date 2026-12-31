@@ -25,18 +25,22 @@ public class ApiController {
     @GetMapping("/api/overview")
     public Map<String, Object> overview() {
         Map<String, Object> m = new LinkedHashMap<>();
+        m.put("mode", ingest.enabled() ? "standalone" : "hub-services");
         m.put("bindings", bindings.size());
+        m.put("bindingSource", bindings.source());
         m.put("rawConsumed", ingest.raw.get());
         m.put("stdProduced", ingest.std.get());
         m.put("unmappedProduced", ingest.unmapped.get());
         m.put("dlqProduced", ingest.dlq.get());
         m.put("stdConsumed", consume.consumed.get());
+        m.put("stdProtobuf", consume.protobuf.get());
+        m.put("stdJson", consume.json.get());
         return m;
     }
 
-    /** C14 자리: 자산 키별 최신 StdRecord. */
+    /** C14 자리: 자산 키별 최신 StdRecord. hub-services 모드에서는 비운다 (C14 = c14-sink /api/series, C09 /api/latest). */
     @GetMapping("/api/std/latest")
-    public Object latest() { return consume.latest.values(); }
+    public Object latest() { return consume.keepsLatest() ? consume.latest.values() : List.of(); }
 
     /** C17 자리: UNS 경로 → 현재값. */
     @GetMapping("/api/uns")

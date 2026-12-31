@@ -12,3 +12,6 @@ stub:
   key: ${STUB_KAFKA_KEY:/certs/client.key}
   ca: ${STUB_KAFKA_CA:/certs/ca.crt}
   bindings: ${STUB_BINDINGS:/etc/hub-stub/bindings.yaml}
+  # v2.2: true 면 l4-it/hub-services 가 C09·C14 를 맡고 stub 은 C16·C18 자리만 돈다
+  hub-services: ${STUB_HUB_SERVICES:false}
+  c13-url: ${STUB_C13_URL:}

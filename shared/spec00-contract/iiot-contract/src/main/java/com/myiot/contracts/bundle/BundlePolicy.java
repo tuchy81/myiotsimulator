@@ -19,6 +19,42 @@ public final class BundlePolicy {
 
     private BundlePolicy() {}
 
+    /** R8: oom_score_adj 기대값 (서비스 이름 → 값). */
+    public static final Map<String, Integer> OOM_SCORE_ADJ = Map.of("cmd", -500, "localbus", -300, "uplink", -300);
+
+    /**
+     * R12 (B05, 계약 1.1): 드라이버 서비스는 공통 번들 템플릿으로만 만든다. 드라이버 디렉터리와 커넥터 설정만 읽기 전용으로 붙이고,
+     * 장치·권한·추가 네트워크를 갖지 않는다.
+     */
+    public static List<String> checkDriverService(String n, JsonNode s) {
+        List<String> v = new ArrayList<>();
+        String drv = n.startsWith("collector-") ? n.substring("collector-".length()) : "";
+        for (JsonNode vol : s.path("volumes")) {
+            String spec = vol.isTextual() ? vol.asText() : vol.path("source").asText("") + ":" + vol.path("target").asText("")
+                    + (vol.path("read_only").asBoolean(false) ? ":ro" : "");
+            String[] p = spec.split(":");
+            boolean ro = p.length >= 3 && p[2].contains("ro");
+            boolean okSrc = p[0].startsWith("/opt/iiot/drivers/" + drv + "/") || p[0].equals("/opt/iiot/current/render/connectors")
+                    || p[0].equals("./render/connectors") || p[0].endsWith("/render/connectors")
+                    || p[0].endsWith("/render/localbus/credentials/c01-" + drv);
+            if (!okSrc || !ro) v.add("R12 " + n + ": only read-only driver dir and connectors mounts allowed (" + spec + ")");
+        }
+        if (s.has("devices")) v.add("R12 " + n + ": devices forbidden for driver service");
+        if (s.has("cap_add")) v.add("R12 " + n + ": cap_add forbidden for driver service");
+        if (s.has("security_opt")) v.add("R12 " + n + ": security_opt forbidden for driver service");
+        if (!s.path("read_only").asBoolean(false)) v.add("R12 " + n + ": read_only: true required");
+        JsonNode nets = s.path("networks");
+        List<String> names = new ArrayList<>();
+        if (nets.isArray()) for (JsonNode x : nets) names.add(x.asText());
+        else if (nets.isObject()) nets.fieldNames().forEachRemaining(names::add);
+        for (String net : names)
+            if (!net.equals("edge-internal") && !net.equals("edge-ot-" + drv) && !net.equals("edge-ot"))
+                v.add("R12 " + n + ": network " + net + " not allowed");
+        String user = s.path("user").asText("");
+        if (user.equals("root") || user.equals("0") || user.startsWith("0:")) v.add("R12 " + n + ": must not run as root");
+        return v;
+    }
+
     public static List<String> check(String composeYaml) {
         List<String> v = new ArrayList<>();
         JsonNode root;
@@ -67,6 +103,8 @@ public final class BundlePolicy {
                 if (u.contains("PRIVATE_KEY") || u.contains("KEY_PEM") || u.contains("CERT_PEM") || u.contains("PASSWORD") && u.contains("KEYSTORE"))
                     v.add("R11 " + n + ": key/cert must be a file mount, not env " + k);
             }
+            if (n.startsWith("collector-") && !n.equals("collector-opcua") && !n.equals("collector-modbus") && !n.equals("collector-lora")
+                    || s.path("environment").has("COLLECTOR_DRIVER")) v.addAll(checkDriverService(n, s));
             JsonNode envVals = env.isObject() ? env : null;
             if (envVals != null) for (JsonNode val : envVals)
                 if (val.asText("").contains("-----BEGIN")) v.add("R11 " + n + ": PEM content in environment");

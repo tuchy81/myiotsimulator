@@ -1,11 +1,15 @@
-# C15 경로에서 사이트 콘솔에 저장·게시하는 엣지 설정 (스펙 00 §8.2). 대상: 스펙 01 시뮬레이터의 PLC-03.
+# C15 경로에서 사이트 콘솔에 저장·게시하는 엣지 설정 (스펙 00 §8.2, 계약 1.1). 대상: 스펙 01 시뮬레이터의 PLC-03.
+# 수집은 드라이버 팩(B05)으로 돈다. drivers 의 version 을 비우면 엣지의 ring 태그를 따른다.
+# integration/edges.sh 가 이 파일을 본으로 edgeNodeId·ring·PLC 주소만 바꿔 쌍마다 게시한다.
 apiVersion: iiot/v1
 kind: EdgeConfig
 edgeNodeId: WELD-EDGE-012
 groupId: HHI-D01-P03
 ring: ring-25
 brokerUrl: mqtts://mqtt.p03.local:8883
-profiles: [core, conn-opcua, cmd]
+profiles: [core, cmd]
+drivers:
+  - name: opcua
 journal: { retainHours: 72, replayFactor: 5, rewindSeconds: 10, commitMs: 1000 }
 devices:
   - deviceId: PLC-03

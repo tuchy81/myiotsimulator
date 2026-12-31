@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "driver.yaml (B05, 계약 1.1)",
+  "type": "object",
+  "required": [
+    "apiVersion",
+    "kind",
+    "name",
+    "version",
+    "spiVersion",
+    "mode",
+    "capabilities"
+  ],
+  "properties": {
+    "apiVersion": {
+      "const": "iiot/v1"
+    },
+    "kind": {
+      "const": "EdgeDriver"
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{1,15}$"
+    },
+    "version": {
+      "type": "string"
+    },
+    "spiVersion": {
+      "const": "1"
+    },
+    "minHostVer": {
+      "type": "string"
+    },
+    "maker": {
+      "type": "string"
+    },
+    "mode": {
+      "enum": [
+        "poll",
+        "subscribe"
+      ]
+    },
+    "capabilities": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "read",
+          "write"
+        ]
+      },
+      "minItems": 1
+    },
+    "egress": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "proto": {
+            "enum": [
+              "tcp",
+              "udp"
+            ]
+          },
+          "port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          }
+        }
+      }
+    },
+    "resources": {
+      "type": "object",
+      "properties": {
+        "cpus": {
+          "type": "string"
+        },
+        "memory": {
+          "type": "string"
+        }
+      },
+      "description": "상한 cpus 1.0, memory 1g"
+    },
+    "native": {
+      "const": false
+    },
+    "review": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "level": {
+          "enum": [
+            "read",
+            "write"
+          ]
+        }
+      }
+    }
+  }
+}

@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.myiot.contracts.Json;
 import com.myiot.contracts.SysMetrics;
 import com.myiot.contracts.payload.HostMetrics;
+import com.myiot.edge.common.CollectorApi;
 import com.myiot.edge.common.InternalApi;
 import java.util.List;
 import java.util.Map;
@@ -18,16 +19,18 @@ class HealthAgentTest {
               "clockOffsetMs": 500, "dockerVer": "27.3.1",
               "deployRev": "sha256:9f2c", "configRev": "sha256:41ab",
               "certDaysLeft": 334, "unhealthy": 0, "restarts": 2,
+              "lastLocalOp": "2026-12-31T10:00:00Z root sync OK", "deployerVer": "1.1.0", "imageVer": "golden-2026.12",
               "containers": [ { "name": "uplink", "state": "running", "health": "healthy", "restarts": 0 } ] }""";
 
     @Test
     void sysCombinesAllSources() {
         HostMetrics host = Json.read(HOST.getBytes(), HostMetrics.class);
         InternalApi.JournalStats journal = new InternalApi.JournalStats("1.0.0", "REPLAY", 4096, 71.5, 120, 3, 25.0, 2);
-        InternalApi.CollectorStats col = new InternalApi.CollectorStats("opcua", "1.0.0", 5,
-                Map.of("PLC-03", new InternalApi.DeviceStat(true, 1795400059000L, 1000)));
-        Map<String, Object> m = SysBuilder.build(host, journal, Map.of("PLC-03", true, "PLC-04", false), List.of(col),
-                new InternalApi.CmdStats("1.0.0", true, 1, 0, 1), "1.0");
+        CollectorApi.Stats col = new CollectorApi.Stats("collector-opcua", "opcua", "1.0.0", "2.0.0", false, 5,
+                List.of(new CollectorApi.Device("PLC-03", true, null, 1795400059000L, 4, 4, 4.0, 0, 1000, false)));
+        CollectorApi.Stats xgt = new CollectorApi.Stats("collector-xgt", "xgt", "1.2.0", "2.0.0", true, 0, List.of());
+        Map<String, Object> m = SysBuilder.build(host, journal, Map.of("PLC-03", true, "PLC-04", false), List.of(xgt, col),
+                new InternalApi.CmdStats("1.0.0", true, 1, 0, 1), "1.0", "{\"op\":\"sync\",\"user\":\"root\"}");
         assertEquals(12.5, m.get(SysMetrics.CPU_PCT));
         assertEquals(22.0, m.get(SysMetrics.DISK_PCT));
         assertEquals(500L, m.get(SysMetrics.CLOCK_OFFSET_MS), "시각 오차 500ms가 헬스 지표에 반영된다 (S3-17)");
@@ -45,6 +48,13 @@ class HealthAgentTest {
         assertEquals(true, m.get(SysMetrics.CMD_LOCAL_ENABLED));
         assertEquals("1.0", m.get(SysMetrics.CONTRACT_VER));
         assertEquals("1.0.0", m.get(SysMetrics.AGENT_VER));
+        assertEquals("opcua@1.0.0,xgt@1.2.0", m.get(SysMetrics.CONNECTOR_VER), "드라이버별 {name}@{version} 목록 (B05)");
+        assertEquals("{\"op\":\"sync\",\"user\":\"root\"}", m.get(SysMetrics.LAST_LOCAL_OP));
+        assertEquals("1.1.0", m.get(SysMetrics.DEPLOYER_VER));
+        assertEquals("golden-2026.12", m.get(SysMetrics.IMAGE_VER));
+        // 인자로 주지 않으면 host-metrics.json의 lastLocalOp
+        assertEquals("2026-12-31T10:00:00Z root sync OK",
+                SysBuilder.build(host, null, Map.of(), List.of(), null, "1.1").get(SysMetrics.LAST_LOCAL_OP));
     }
 
     @Test
@@ -54,6 +64,8 @@ class HealthAgentTest {
         assertFalse(m.containsKey(SysMetrics.JOURNAL_STATE));
         assertFalse(m.containsKey(SysMetrics.CMD_LOCAL_ENABLED));
         assertFalse(m.containsKey(SysMetrics.COLLECT_ERR_CNT));
+        assertFalse(m.containsKey(SysMetrics.CONNECTOR_VER));
+        assertFalse(m.containsKey(SysMetrics.LAST_LOCAL_OP));
         assertTrue(m.containsKey(SysMetrics.AGENT_VER));
     }
 

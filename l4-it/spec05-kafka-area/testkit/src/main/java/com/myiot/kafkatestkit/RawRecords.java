@@ -45,6 +45,12 @@ final class RawRecords {
         return r;
     }
 
+    /** B02 헤더 jid(행 번호 하나)·tier=live 를 붙인다 (raw-gen --jid, jid-check 시험용). */
+    static void jid(ProducerRecord<String, byte[]> r, long jid) {
+        h(r, KafkaHeaderNames.JID, String.valueOf(jid));
+        h(r, KafkaHeaderNames.TIER, "live");
+    }
+
     private static void h(ProducerRecord<String, byte[]> r, String k, String v) {
         r.headers().add(k, v.getBytes(StandardCharsets.UTF_8));
     }

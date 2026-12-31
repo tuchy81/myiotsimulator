@@ -134,15 +134,15 @@ echo "    설치부터 여기까지 $(( $(date +%s) - T0 ))초"
 testkit catalog-check --area /etc/iiot-kafka/kafka-area.yaml --overlay acls.dev.yaml | sed 's/^/    /'
 expect "검사기 종료 코드 (적용 직후)" "${PIPESTATUS[0]}" "0"
 
-step "2. S5-02 사이트 온보딩 → 토픽 7개, 계정·ACL, 접속 패키지"
+step "2. S5-02 사이트 온보딩 → 토픽 8개, 계정·ACL, 접속 패키지"
 call operator POST /api/sites '{"site":"hhi-d01"}'
 expect "잘못된 사이트 코드 거부" "$CODE" "400"
 echo "    $(echo "$BODY" | jq -r '.message')"
 call operator POST /api/sites "{\"site\":\"$SITE_A\"}"
 expect "사이트 추가" "$CODE" "200"
 echo "$BODY" | jq -r '.steps[] | "    \(.kind) \(.name): \(.status)"'
-expect "사이트 토픽" "$(echo "$BODY" | jq -r '"\(.topicsPresent)/\(.topicsExpected)"')" "7/7"
-expect "사이트 ACL (토픽 쓰기 6 + 읽기 2 + 그룹 1 + IdempotentWrite 1)" "$(echo "$BODY" | jq -r '"\(.aclsPresent)/\(.aclsExpected)"')" "10/10"
+expect "사이트 토픽" "$(echo "$BODY" | jq -r '"\(.topicsPresent)/\(.topicsExpected)"')" "8/8"
+expect "사이트 ACL (쓰기 7 + 읽기 4 + describe 4 + 그룹 2 + IdempotentWrite 1)" "$(echo "$BODY" | jq -r '"\(.aclsPresent)/\(.aclsExpected)"')" "18/18"
 expect "사이트 상태 (첫 레코드 전)" "$(echo "$BODY" | jq -r '.statusLabel')" "대기"
 call operator GET "/api/sites/$SITE_A/package"
 expect "접속 패키지" "$CODE" "200"
@@ -526,7 +526,7 @@ call admin POST /api/catalog/partitions/accept '{"topic":"iiot.registry.change",
 expect "파티션 초과 → 원본(topics.yaml)을 실제에 맞춤" "$CODE $(echo "$BODY" | jq -r '"\(.entry) \(.before)->\(.after) 남은차이=\(.remaining|length)"')" "200 iiot.registry.change 3->4 남은차이=0"
 expect "원본 파일이 실제로 바뀜" "$(grep -c 'name: iiot.registry.change, *partitions: 4,' "$CAT/topics.yaml")" "1"
 
-step "19. S5-21 사이트 폐기 (admin): 토픽 7개와 계정·ACL 삭제, 카탈로그 차이 0건"
+step "19. S5-21 사이트 폐기 (admin): 토픽 8개와 계정·ACL 삭제, 카탈로그 차이 0건"
 echo "    sites.yaml (폐기 전): $(grep -c 'code:' "$CAT/sites.yaml")개 — $(grep 'code:' "$CAT/sites.yaml" | tr -s ' ' | tr '\n' ' ')"
 call admin DELETE "/api/sites/$SITE_A" '{"reason":"smoke","approver":"kim.manager"}'
 expect "중지하지 않은 사이트 → 거부" "$CODE $(echo "$BODY" | jq -r '.code')" "409 SITE_NOT_STOPPED"
@@ -538,14 +538,14 @@ call admin DELETE "/api/sites/$SITE_B" '{"reason":"smoke: 공장 이전"}'
 expect "보존 기간(30일) 전인데 승인자 없음 → 거부" "$CODE $(echo "$BODY" | jq -r '.code')" "409 APPROVAL_REQUIRED"
 echo "    $(echo "$BODY" | jq -r '.message')"
 call admin DELETE "/api/sites/$SITE_B" '{"reason":"smoke: 공장 이전","approver":"kim.manager"}'
-expect "영향 범위 먼저 (유입 0 확인 뒤)" "$CODE $(echo "$BODY" | jq -r '"\(.code) 토픽 \(.impact.topicsPresent) 보존 \(.impact.longestRetentionDays)일 전=\(.impact.beforeRetentionEnd)"')" "409 CONFIRM_REQUIRED 토픽 7 보존 30일 전=true"
+expect "영향 범위 먼저 (유입 0 확인 뒤)" "$CODE $(echo "$BODY" | jq -r '"\(.code) 토픽 \(.impact.topicsPresent) 보존 \(.impact.longestRetentionDays)일 전=\(.impact.beforeRetentionEnd)"')" "409 CONFIRM_REQUIRED 토픽 8 보존 30일 전=true"
 echo "    레코드 $(echo "$BODY" | jq -c '.impact.records')"
 TOKEN=$(echo "$BODY" | jq -r '.confirmToken')
 call admin DELETE "/api/sites/$SITE_B" "{\"reason\":\"smoke: 공장 이전\",\"approver\":\"kim.manager\",\"confirmToken\":\"$TOKEN\"}"
-expect "S5-21 사이트 폐기" "$CODE $(echo "$BODY" | jq -r '"\(.deletedTopics | length) \(.followUp.kind)"')" "200 7 PKI_REVOKE"
+expect "S5-21 사이트 폐기" "$CODE $(echo "$BODY" | jq -r '"\(.deletedTopics | length) \(.followUp.kind)"')" "200 8 PKI_REVOKE"
 echo "    후속 조치: $(echo "$BODY" | jq -r '.followUp.note')"
 call viewer GET /api/topics
-expect "S5-21 사이트 토픽 7개 삭제" "$(echo "$BODY" | jq -r --arg s "$SITE_B" '[.[] | select(.name | endswith($s))] | length')" "0"
+expect "S5-21 사이트 토픽 8개 삭제" "$(echo "$BODY" | jq -r --arg s "$SITE_B" '[.[] | select(.name | endswith($s))] | length')" "0"
 call admin GET /api/acls
 expect "S5-21 bridge 계정·ACL 삭제, ACL 차이 0건" "$(echo "$BODY" | jq -r --arg p "bridge-$SITE_B" '"\([.principals[] | select(.name==$p)] | length) \(.driftCount)"')" "0 0"
 call admin GET /api/catalog/diff

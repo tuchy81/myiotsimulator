@@ -18,6 +18,10 @@ testkit:
     site: ${STUB_SITE:HHI-D01-P03}
     initial-state: ${STUB_STATE_INITIAL:online}
     auto-rebirth: ${STUB_AUTO_REBIRTH:false}
+    # B02: DDATA의 jid를 모아 data/ack 발행 (false = N-1 브리지 흉내)
+    data-ack: ${STUB_DATA_ACK:true}
+    # data/ack의 backfill.maxKBps (음수 = 항목 없음, 0 = allowed=false)
+    backfill-kbps: ${STUB_BACKFILL_KBPS:256}
     cmd-key: ${STUB_CMD_KEY:/pki/cmd-sign/cmd-sign-2026q4.key}
   fake-plc:
     port: ${FAKE_PLC_PORT:504}

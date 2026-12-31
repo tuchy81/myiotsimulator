@@ -18,14 +18,14 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 
 # 개발 빌드: --dev 허용
 FROM src AS build
-ARG VERSION=1.0.0
+ARG VERSION=1.1.0
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/myiot/iiot-agent/internal/version.Version=${VERSION}" \
       -o /bin-out/ ./cmd/iiot-agent ./cmd/bundlectl ./testkit/mock-est
 
 # 운영 빌드: -tags prod (--dev 실행 거부, 스펙 02 §9)
 FROM src AS build-prod
-ARG VERSION=1.0.0
+ARG VERSION=1.1.0
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 go build -trimpath -tags prod -ldflags "-s -w -X github.com/myiot/iiot-agent/internal/version.Version=${VERSION}" \
       -o /bin-out/ ./cmd/iiot-agent
@@ -55,7 +55,7 @@ ENTRYPOINT ["/usr/local/bin/edge-host-entrypoint.sh"]
 # deb 패키지 (운영 빌드 바이너리 + systemd 유닛)
 FROM alpine:3.20 AS deb
 RUN apk add --no-cache dpkg
-ARG VERSION=1.0.0
+ARG VERSION=1.1.0
 WORKDIR /work
 COPY --from=build-prod /bin-out/iiot-agent pkg/usr/bin/iiot-agent
 COPY l2-edge/host/spec02-deploy-agent/packaging/iiot-agent.service pkg/lib/systemd/system/iiot-agent.service

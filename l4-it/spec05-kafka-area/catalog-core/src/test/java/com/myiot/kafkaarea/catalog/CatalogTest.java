@@ -38,15 +38,20 @@ class CatalogTest {
     @Test
     void catalogMatchesSpecTable() throws Exception {
         TopicCatalog c = topics();
-        assertEquals("1.0", c.contractVer());
+        assertEquals("1.1", c.contractVer());
         assertEquals(8, c.shared().size());
-        assertEquals(7, c.perSite().size());
+        assertEquals(8, c.perSite().size(), "v1.1: 사이트별 8개 (B03 리더 선출 토픽)");
         List<TopicSpec> site = c.siteTopics(SITE, (short) 3);
         assertEquals(Set.of(KafkaTopics.raw(SITE), KafkaTopics.birth(SITE), KafkaTopics.std(SITE), KafkaTopics.unmapped(SITE),
-                KafkaTopics.dlq(SITE), KafkaTopics.cmdRequest(SITE), KafkaTopics.shadowDesired(SITE)),
+                KafkaTopics.dlq(SITE), KafkaTopics.cmdRequest(SITE), KafkaTopics.shadowDesired(SITE), KafkaTopics.bridgeLeader(SITE)),
                 site.stream().map(TopicSpec::name).collect(Collectors.toSet()));
         Map<String, TopicSpec> m = c.expand(List.of(SITE), (short) 3).stream().collect(Collectors.toMap(TopicSpec::name, s -> s));
-        assertEquals(15, m.size());
+        assertEquals(16, m.size());
+        // B03: 리더 선출 토픽 = 파티션 1, 보존 1시간, delete (INTERFACES-v2.2 §4)
+        TopicSpec leader = m.get(KafkaTopics.bridgeLeader(SITE));
+        assertEquals(1, leader.partitions());
+        assertEquals("delete", leader.configs().get("cleanup.policy"));
+        assertEquals(String.valueOf(3_600_000L), leader.configs().get("retention.ms"));
         assertEquals(12, m.get(KafkaTopics.raw(SITE)).partitions());
         assertEquals(String.valueOf(7L * 86_400_000), m.get(KafkaTopics.raw(SITE)).configs().get("retention.ms"));
         assertEquals("compact", m.get(KafkaTopics.birth(SITE)).configs().get("cleanup.policy"));
@@ -135,7 +140,14 @@ class CatalogTest {
         for (String rd : t.read()) assertTrue(r.contains(new AclRule(p, "TOPIC", rd, "LITERAL", "READ", "ALLOW", "*")), rd);
         assertTrue(r.contains(new AclRule(p, "GROUP", p, "LITERAL", "READ", "ALLOW", "*")), "컨슈머 그룹 bridge-{site}");
         assertTrue(r.contains(new AclRule(p, "CLUSTER", "kafka-cluster", "LITERAL", "IDEMPOTENT_WRITE", "ALLOW", "*")), "idempotence");
-        assertEquals(6 + 2 + 1 + 1, r.size());
+        // B03: 리더 선출 토픽 Read·Write·Describe, 그룹 bridge-{site}-leader Read
+        String leader = KafkaTopics.bridgeLeader(SITE);
+        for (String op : List.of("READ", "WRITE", "DESCRIBE")) assertTrue(r.contains(new AclRule(p, "TOPIC", leader, "LITERAL", op, "ALLOW", "*")), op);
+        assertTrue(r.contains(new AclRule(p, "GROUP", p + "-leader", "LITERAL", "READ", "ALLOW", "*")), "컨슈머 그룹 bridge-{site}-leader");
+        // B03 스탠바이: iiot.device.birth.{site} Read·Describe
+        for (String op : List.of("READ", "WRITE", "DESCRIBE")) assertTrue(r.contains(new AclRule(p, "TOPIC", KafkaTopics.birth(SITE), "LITERAL", op, "ALLOW", "*")), "birth " + op);
+        // 쓰기 6+1, 읽기 2+2, describe 2×2 (DESCRIBE·DESCRIBE_CONFIGS), 그룹 2, IdempotentWrite 1
+        assertEquals(7 + 4 + 4 + 2 + 1, r.size());
         // 다른 사이트의 토픽에는 닿지 않는다 (S5-04)
         assertTrue(r.stream().noneMatch(x -> x.coversTopic(KafkaTopics.raw("HHI-D01-P04"))));
         assertTrue(r.stream().noneMatch(x -> x.operation().equals("WRITE") && x.coversTopic(KafkaTopics.cmdRequest(SITE))));
@@ -242,11 +254,15 @@ class CatalogTest {
         assertEquals("kafka-d01.hhi.local:9093", p.bootstrapServers());
         assertEquals("bridge-HHI-D01-P03", p.principal());
         assertEquals("mtls", p.auth());
-        assertEquals("1.0", p.contractVer());
+        assertEquals("1.1", p.contractVer());
         assertTrue(p.caCert().startsWith("-----BEGIN CERTIFICATE-----"));
         assertEquals(List.of("iiot.raw.HHI-D01-P03", "iiot.device.birth.HHI-D01-P03", "iiot.device.lifecycle",
-                "iiot.device.health", "iiot.cmd.result", "iiot.device.shadow.reported"), p.topics().write());
-        assertEquals(List.of("iiot.cmd.request.HHI-D01-P03", "iiot.device.shadow.desired.HHI-D01-P03"), p.topics().read());
+                "iiot.device.health", "iiot.cmd.result", "iiot.device.shadow.reported", "iiot.bridge.leader.HHI-D01-P03"), p.topics().write());
+        assertEquals(List.of("iiot.cmd.request.HHI-D01-P03", "iiot.device.shadow.desired.HHI-D01-P03", "iiot.bridge.leader.HHI-D01-P03",
+                "iiot.device.birth.HHI-D01-P03"), p.topics().read());
+        // 계약 목록은 모두 들어 있다 (브리지·사이트 콘솔의 패키지 검사는 포함 여부만 본다)
+        assertTrue(p.topics().write().containsAll(ConnectionPackage.bridgeTopics(SITE).write()));
+        assertTrue(p.topics().read().containsAll(ConnectionPackage.bridgeTopics(SITE).read()));
         // JSON 필드 이름은 스펙 00 §6.5 그대로
         var json = Json.MAPPER.readTree(Json.write(p));
         for (String f : List.of("site", "bootstrapServers", "principal", "auth", "topics", "caCert", "contractVer")) assertTrue(json.has(f), f);
@@ -446,6 +462,34 @@ class CatalogTest {
         // 줄일 수는 없다
         assertThrows(IllegalArgumentException.class, () -> TopicCatalogEditor.setPartitions(yaml, "iiot.cmd.result", 3));
         assertThrows(IllegalArgumentException.class, () -> TopicCatalogEditor.setPartitions(yaml, "no.such.topic", 3));
+    }
+
+    // ---------- v2.2: 허브 서비스 주체 (B09, INTERFACES-v2.2 §6) ----------
+
+    @Test
+    void hubServicePrincipalsMatchB09() throws Exception {
+        Set<AclRule> all = acls().render(List.of(SITE));
+        // c09-ingest: unmapped 재처리를 위해 iiot.unmapped.* 도 읽는다
+        assertTrue(all.contains(new AclRule("c09-ingest", "TOPIC", "iiot.unmapped.", "PREFIXED", "READ", "ALLOW", "*")));
+        assertTrue(all.contains(new AclRule("c09-ingest", "TOPIC", "iiot.registry.change", "LITERAL", "READ", "ALLOW", "*")));
+        assertTrue(all.contains(new AclRule("c11-registry", "TOPIC", "iiot.device.shadow.reported", "LITERAL", "READ", "ALLOW", "*")));
+        assertTrue(all.contains(new AclRule("c11-registry", "TOPIC", "iiot.device.shadow.desired.", "PREFIXED", "WRITE", "ALLOW", "*")));
+        assertTrue(all.contains(new AclRule("c11-registry", "GROUP", "c11-", "PREFIXED", "READ", "ALLOW", "*")));
+        assertTrue(all.contains(new AclRule("c12-state", "TOPIC", "iiot.device.lifecycle", "LITERAL", "READ", "ALLOW", "*")));
+        assertTrue(all.contains(new AclRule("c12-state", "TOPIC", "iiot.device.health", "LITERAL", "READ", "ALLOW", "*")));
+        assertTrue(all.contains(new AclRule("c12-state", "TOPIC", "iiot.device.state", "LITERAL", "WRITE", "ALLOW", "*")));
+        assertTrue(all.contains(new AclRule("c12-state", "TOPIC", "iiot.device.state", "LITERAL", "READ", "ALLOW", "*")));
+        assertTrue(all.contains(new AclRule("c13-registry", "TOPIC", "iiot.registry.change", "LITERAL", "WRITE", "ALLOW", "*")));
+        assertTrue(all.contains(new AclRule("c14-sink", "TOPIC", "iiot.std.", "PREFIXED", "READ", "ALLOW", "*")));
+        assertTrue(all.contains(new AclRule("c14-sink", "GROUP", "c14-", "PREFIXED", "READ", "ALLOW", "*")));
+        // 레지스트리 변경 이벤트를 쓰는 주체는 c13-registry 하나다
+        assertEquals(Set.of("c13-registry"), all.stream().filter(r -> r.operation().equals("WRITE") && r.coversTopic(KafkaTopics.REGISTRY_CHANGE))
+                .map(AclRule::principal).collect(Collectors.toSet()));
+        // iiot.std 를 쓰는 주체는 c09-ingest 하나, c14-sink 는 쓰기 권한이 없다
+        assertEquals(Set.of("c09-ingest"), all.stream().filter(r -> r.operation().equals("WRITE") && r.coversTopic(KafkaTopics.std(SITE)))
+                .map(AclRule::principal).collect(Collectors.toSet()));
+        assertTrue(all.stream().noneMatch(r -> r.principal().equals("c14-sink") && r.operation().contains("WRITE")));
+        assertEquals(List.of(), CatalogRules.productionViolations(acls()));
     }
 
     @Test

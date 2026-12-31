@@ -1,0 +1,24 @@
+// iiot.std.{site} 레코드 (구현 사양서 B09, 계약 1.1). key = asset_id.
+// 1차 stub은 같은 필드를 JSON(payload.StdRecord)으로 썼다. 허브 C09는 이 Protobuf로 쓰고, 헤더 contentType으로 구분한다.
+syntax = "proto3";
+
+package hd.iiot.std.v1;
+
+option java_package = "com.myiot.contracts.std";
+option java_outer_classname = "StdRecordProto";
+option java_multiple_files = true;
+
+message StdRecord {
+  string asset_id      = 1;
+  string metric_id     = 2;
+  int64  ts_ms         = 3;
+  oneof value { double d = 4; int64 i = 5; bool b = 6; string s = 7; }
+  string quality       = 8;   // GOOD | UNCERTAIN | BAD
+  string unit          = 9;
+  bool   is_historical = 10;
+  string site          = 11;
+  string edge_node_id  = 12;
+  string device_id     = 13;
+  string source_metric = 14;
+  string contract_ver  = 15;
+}

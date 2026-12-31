@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -28,6 +29,7 @@ type Container struct {
 	Restarts  int
 	StartedAt time.Time
 	Mounts    []string // bind mount 원본 경로
+	Image     string   // 이미지 참조 (ui 서비스 상세)
 }
 
 type Docker interface {
@@ -79,11 +81,20 @@ func (c *CLI) run(ctx context.Context, timeout time.Duration, args ...string) ([
 	return out.Bytes(), nil
 }
 
-func composeArgs(p Project, rest ...string) []string {
+// DriversFile 은 C15 가 만드는 드라이버 서비스 파일이다 (INTERFACES §1.3). 있으면 compose.yaml 위에 겹친다.
+const DriversFile = "render/compose.drivers.yaml"
+
+// ComposeArgs: docker compose --env-file render/.env -f compose.yaml [-f render/compose.drivers.yaml] …
+func ComposeArgs(p Project, rest ...string) []string {
 	a := []string{"compose", "-p", ProjectName, "--project-directory", p.Dir,
-		"-f", filepath.Join(p.Dir, "compose.yaml"), "--env-file", filepath.Join(p.Dir, "render", ".env")}
+		"--env-file", filepath.Join(p.Dir, "render", ".env"), "-f", filepath.Join(p.Dir, "compose.yaml")}
+	if _, err := os.Stat(filepath.Join(p.Dir, DriversFile)); err == nil {
+		a = append(a, "-f", filepath.Join(p.Dir, DriversFile))
+	}
 	return append(a, rest...)
 }
+
+func composeArgs(p Project, rest ...string) []string { return ComposeArgs(p, rest...) }
 
 func (c *CLI) ComposePull(ctx context.Context, p Project) error {
 	_, err := c.run(ctx, 20*time.Minute, composeArgs(p, "pull", "--quiet")...)
@@ -130,7 +141,10 @@ type inspect struct {
 		StartedAt string
 		Health    *struct{ Status string }
 	}
-	Config struct{ Labels map[string]string }
+	Config struct {
+		Labels map[string]string
+		Image  string
+	}
 	Mounts []struct{ Type, Source string }
 }
 
@@ -154,7 +168,7 @@ func (c *CLI) Containers(ctx context.Context) ([]Container, error) {
 	var out []Container
 	for _, i := range ins {
 		ct := Container{ID: i.ID, Name: strings.TrimPrefix(i.Name, "/"), Service: i.Config.Labels["com.docker.compose.service"],
-			State: i.State.Status, Health: "none", Restarts: i.RestartCount}
+			State: i.State.Status, Health: "none", Restarts: i.RestartCount, Image: i.Config.Image}
 		if i.State.Health != nil && i.State.Health.Status != "" {
 			ct.Health = i.State.Health.Status
 		}

@@ -60,4 +60,44 @@ class HubStubTest {
         out = ingest.handle("iiot.raw.HHI-D01-P03", key, new byte[] {(byte) 0xff, 1, 2}, headers("DDATA"));
         assertEquals("iiot.dlq.HHI-D01-P03", out.get(0).topic());
     }
+
+    /** v2.2: 허브 C09 의 Protobuf StdRecord(헤더 contentType)와 1차 JSON 을 둘 다 읽는다 (INTERFACES-v2.2 §6). */
+    @Test
+    void consumeReadsProtobufByHeaderAndLegacyJson() {
+        Bindings b = new Bindings(YAML);
+        ConsumeStub consume = new ConsumeStub(null, b, false);
+        byte[] pb = com.myiot.contracts.std.StdRecord.newBuilder().setAssetId("AST-000731").setMetricId("WELD_CURRENT").setTsMs(3000)
+                .setD(250.5).setQuality("GOOD").setUnit("A").build().toByteArray();
+        StdRecord r = consume.decode(pb, "application/x-protobuf;type=hd.iiot.std.v1.StdRecord");
+        assertEquals(250.5, ((Number) r.value()).doubleValue());
+        assertEquals(Quality.GOOD, r.quality());
+        consume.apply(r);
+        assertEquals(250.5, ((Number) consume.uns.get("hhi/p03/robot-07/current").get("value")).doubleValue());
+        byte[] js = Json.write(new StdRecord("AST-000731", "WELD_CURRENT", 4000, 251.0, Quality.GOOD, "A", false, "S", "E", "D", "m", "1.0"));
+        assertEquals(4000, consume.decode(js, null).tsMs());
+        assertEquals(1, consume.protobuf.get());
+        assertEquals(1, consume.json.get());
+        assertThrows(IllegalArgumentException.class, () -> consume.decode(new byte[] {1, 2, 3}, "application/x-protobuf"));
+        // 과거(is_historical) 값은 현재값을 갱신하지 않는다
+        consume.apply(new StdRecord("AST-000731", "WELD_CURRENT", 5000, 1.0, Quality.GOOD, "A", true, "S", "E", "D", "m", "1.1"));
+        assertEquals(250.5, ((Number) consume.uns.get("hhi/p03/robot-07/current").get("value")).doubleValue());
+        assertFalse(consume.keepsLatest(), "hub-services 모드는 C14 자리를 내보이지 않는다");
+        assertFalse(new IngestStub(null, b, false).enabled(), "hub-services 모드는 stub C09 를 돌리지 않는다");
+    }
+
+    @Test
+    void bindingsFromC13Export() {
+        byte[] json = ("[{\"id\":1,\"site\":\"HHI-D01-P03\",\"edgeNodeId\":\"WELD-EDGE-012\",\"deviceId\":\"PLC-03\",\"sourceMetric\":\"weld/current\","
+                + "\"assetId\":\"AST-000731\",\"metricId\":\"WELD_CURRENT\",\"unit\":\"A\",\"validFrom\":0,\"validTo\":null,"
+                + "\"unsPath\":\"a/b/c/d/e/current\",\"aasIdShort\":\"WeldingCurrent\"},"
+                + "{\"site\":\"HHI-D01-P03\",\"edgeNodeId\":\"WELD-EDGE-012\",\"deviceId\":\"PLC-03\",\"sourceMetric\":\"weld/old\","
+                + "\"assetId\":\"AST-000731\",\"metricId\":\"OLD\",\"validTo\":10}]").getBytes(StandardCharsets.UTF_8);
+        List<Bindings.Binding> l = Bindings.fromC13(json, 100);
+        assertEquals(1, l.size(), "닫힌 바인딩은 뺀다");
+        assertEquals("a/b/c/d/e/current", l.get(0).unsPath());
+        Bindings b = new Bindings(YAML);
+        b.replace(l, "c13");
+        assertEquals("c13", b.source());
+        assertEquals("WeldingCurrent", b.byAsset("AST-000731", "WELD_CURRENT").aasIdShort());
+    }
 }

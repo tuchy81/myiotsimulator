@@ -1,0 +1,16 @@
+# B05 공식 드라이버 팩 (스펙 03 §5.2 OPC UA). 기존 collector 내장 드라이버를 옮긴 것이다.
+apiVersion: iiot/v1
+kind: EdgeDriver
+name: opcua
+version: 1.0.0
+spiVersion: "1"
+minHostVer: 2.0.0
+maker: 플랫폼 개발·운영 조직
+mode: subscribe
+capabilities: [read, write]
+egress:
+  - { proto: tcp, port: 4840 }
+  - { proto: tcp, port: 4842 }
+resources: { cpus: "1.0", memory: 1g }
+native: false
+review: { id: DRV-2027-0001, level: write }

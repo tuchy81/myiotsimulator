@@ -64,7 +64,8 @@ public class EstController {
     @ExceptionHandler(EstException.class)
     ResponseEntity<Map<String, Object>> est(EstException e) {
         ResponseEntity.BodyBuilder b = ResponseEntity.status(e.status).header(HttpHeaders.CONTENT_TYPE, "application/json");
-        if (e.status == 503) b.header(HttpHeaders.RETRY_AFTER, "300"); // 5분 뒤 재시도 (스펙 00 §7)
+        if (e.status == 503) b.header(HttpHeaders.RETRY_AFTER, String.valueOf(e.retryAfterSec > 0 ? e.retryAfterSec : 300)); // 5분 뒤 재시도 (스펙 00 §7)
+        if (e.status == 429) b.header(HttpHeaders.RETRY_AFTER, String.valueOf(Math.max(1, e.retryAfterSec))); // 갱신 횟수 제한 (B14 (9))
         return b.body(Map.of("status", e.status, "message", String.valueOf(e.getMessage())));
     }
 

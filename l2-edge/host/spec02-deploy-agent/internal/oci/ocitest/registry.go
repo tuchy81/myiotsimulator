@@ -46,6 +46,10 @@ func (r *Registry) handle(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "down", http.StatusServiceUnavailable)
 		return
 	}
+	if req.URL.Path == "/v2/" {
+		w.WriteHeader(http.StatusOK) // API 버전 확인 (preflight)
+		return
+	}
 	m := pathRe.FindStringSubmatch(req.URL.Path)
 	if m == nil {
 		http.NotFound(w, req)

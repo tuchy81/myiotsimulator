@@ -18,7 +18,7 @@ public final class KafkaTopics {
 
     /** 사이트별 토픽의 접두어 (끝에 {site}가 붙는다). */
     public static final List<String> PER_SITE_PREFIXES = List.of("iiot.raw.", "iiot.device.birth.", "iiot.std.",
-            "iiot.unmapped.", "iiot.dlq.", "iiot.cmd.request.", "iiot.device.shadow.desired.");
+            "iiot.unmapped.", "iiot.dlq.", "iiot.cmd.request.", "iiot.device.shadow.desired.", "iiot.bridge.leader.");
 
     private KafkaTopics() {}
 
@@ -29,6 +29,8 @@ public final class KafkaTopics {
     public static String dlq(String site) { return "iiot.dlq." + IdRules.requireNodeId(site, "site"); }
     public static String cmdRequest(String site) { return "iiot.cmd.request." + IdRules.requireNodeId(site, "site"); }
     public static String shadowDesired(String site) { return "iiot.device.shadow.desired." + IdRules.requireNodeId(site, "site"); }
+    /** B03: Compose 브리지 이중화의 리더 선출용 토픽 (파티션 1). */
+    public static String bridgeLeader(String site) { return "iiot.bridge.leader." + IdRules.requireNodeId(site, "site"); }
 
     /** raw·birth 토픽의 key: {@code edgeNodeId[/deviceId]}. */
     public static String deviceKey(String edgeNodeId, String deviceId) {

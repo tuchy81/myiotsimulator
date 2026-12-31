@@ -29,6 +29,7 @@ stub:
   rewind-seconds: ${STUB_REWIND_SECONDS:10}
   replay-factor: ${STUB_REPLAY_FACTOR:5}
   buffer-max-samples: ${STUB_BUFFER_MAX_SAMPLES:36000}
+  jid: ${STUB_JID:true}        # B02: DDATA에 MQTT 5 User Property jid·tier를 붙이고 data/ack를 받는다. false = N-1(계약 1.0) 엣지
 
 management:
   endpoints:

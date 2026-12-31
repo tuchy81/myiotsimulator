@@ -15,6 +15,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,6 +28,8 @@ const wellKnown = "/.well-known/est/"
 type Error struct {
 	Status int
 	Reason string
+	// RetryAfter 는 429·503 응답의 Retry-After 값(초)이다. 없으면 0 (B14 (9)).
+	RetryAfter int
 }
 
 func (e *Error) Error() string { return fmt.Sprintf("EST HTTP %d %s", e.Status, e.Reason) }
@@ -79,7 +82,8 @@ func (c *Client) do(ctx context.Context, hc *http.Client, method, op string, hdr
 		if len(reason) > 200 {
 			reason = reason[:200]
 		}
-		return nil, &Error{Status: resp.StatusCode, Reason: reason}
+		ra, _ := strconv.Atoi(strings.TrimSpace(resp.Header.Get("Retry-After")))
+		return nil, &Error{Status: resp.StatusCode, Reason: reason, RetryAfter: ra}
 	}
 	return b, nil
 }
@@ -191,6 +195,12 @@ func (c *Client) SimpleEnroll(ctx context.Context, csrDER []byte, pub crypto.Pub
 
 // SimpleReenroll 은 현재 인증서의 mTLS 로 갱신을 요청한다.
 func (c *Client) SimpleReenroll(ctx context.Context, csrDER []byte, current *x509.Certificate, key crypto.Signer) (*x509.Certificate, error) {
+	return c.SimpleReenrollKey(ctx, csrDER, current, key, key.Public())
+}
+
+// SimpleReenrollKey 는 현재 키(tlsKey)의 mTLS 로 새 키(newPub)의 CSR 을 보낸다 (renew --rekey).
+func (c *Client) SimpleReenrollKey(ctx context.Context, csrDER []byte, current *x509.Certificate, tlsKey crypto.Signer, newPub crypto.PublicKey) (*x509.Certificate, error) {
+	key := tlsKey
 	tc := &tls.Certificate{Certificate: [][]byte{current.Raw}, PrivateKey: key, Leaf: current}
 	b, err := c.do(ctx, c.httpClient(tc), http.MethodPost, "simplereenroll", csrHeaders(), []byte(base64.StdEncoding.EncodeToString(csrDER)))
 	if err != nil {
@@ -200,7 +210,7 @@ func (c *Client) SimpleReenroll(ctx context.Context, csrDER []byte, current *x50
 	if err != nil {
 		return nil, err
 	}
-	return leaf(certs, key.Public())
+	return leaf(certs, newPub)
 }
 
 // URN 은 SAN URI 값이다 (스펙 00 §7).

@@ -105,6 +105,15 @@ def main():
         sys.exit(f"site.yaml: site 형식이 틀립니다: {site}")
     if v.get("bridge.hostId", f"bridge-{site}") != f"bridge-{site}":
         sys.exit(f"site.yaml: bridge.hostId는 bridge-{site} 이어야 합니다 (스펙 00 §2)")
+    # B03 브리지 이중화: instances 1(single) | 2(bridge + bridge-b, Kafka 컨슈머 그룹 리더 선출)
+    instances = v.get("bridge.instances", "1")
+    if instances not in ("1", "2"):
+        sys.exit("site.yaml: bridge.instances는 1 또는 2")
+    ha_mode = v.get("bridge.haMode", "kafka" if instances == "2" else "single")
+    if ha_mode not in ("single", "kafka"):
+        sys.exit("site.yaml: bridge.haMode는 single 또는 kafka (k8s Lease는 Helm 설치 범위)")
+    if instances == "2" and ha_mode != "kafka":
+        sys.exit("site.yaml: bridge.instances: 2 는 bridge.haMode: kafka 가 필요합니다 (이중 액티브 방지)")
     mode = v.get("ra.mode", "pki")
     if mode not in ("pki", "dev"):
         sys.exit("site.yaml: ra.mode는 pki 또는 dev")
@@ -131,6 +140,8 @@ def main():
         "PKI_URL": v.get("ra.pkiUrl", "https://pki.hd.local/api"),
         "TOKEN_TTL_HOURS": v.get("ra.tokenTtlHours", "24"),
         "KAFKA_OFFLINE_AFTER_MS": v.get("bridge.kafkaOfflineAfterMs", "5000"),
+        "BRIDGE_INSTANCES": instances,
+        "BRIDGE_HA_MODE": ha_mode,
         "REGISTRY_UPSTREAM": v.get("registry.upstream", "harbor.hd.local"),
         "EXT_ENABLED": v.get("ext.enabled", "false"),
     }

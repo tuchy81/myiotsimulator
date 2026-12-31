@@ -1,0 +1,20 @@
+server:
+  port: 8080
+spring:
+  application:
+    name: c12-state
+management:
+  endpoints.web.exposure.include: health,prometheus
+  metrics.tags:
+    component: c12-state
+    instance: ${HOSTNAME:local}
+hub:
+  kafka:
+    bootstrap: ${HUB_KAFKA_BOOTSTRAP:kafka-d01.hhi.local:9093}
+    auth: ${HUB_KAFKA_AUTH:mtls}
+    cert: ${HUB_KAFKA_CERT:/certs/client.crt}
+    key: ${HUB_KAFKA_KEY:/certs/client.key}
+    ca: ${HUB_KAFKA_CA:/certs/ca.crt}
+  auth:
+    users: ${HUB_USERS:admin:admin:admin,operator:operator:operator,viewer:viewer:viewer}
+    open-read: ${HUB_OPEN_READ:true}

@@ -31,7 +31,7 @@ if [[ "$(docker inspect -f '{{(index .NetworkSettings.Networks "edge-ot").IPAddr
 fi
 
 step "3/6 공통 배포 번들 게시 (스펙 03 CI → 레지스트리, ring-25)"
-( cd "$ROOT/l2-edge/containers/spec03-edge-runtime" && REGISTRY=localhost:5000 RING=ring-25 bundle/ci/build-bundle.sh push assemble check publish ) 2>&1 | tail -4
+( cd "$ROOT/l2-edge/containers/spec03-edge-runtime" && REGISTRY=localhost:5000 RING=ring-25 bundle/ci/build-bundle.sh build push drivers assemble check publish ) 2>&1 | tail -4
 
 step "4/6 사이트 콘솔: 엣지 설정 저장·게시, 등록 토큰 발급"
 jar="$RUN/site.jar"; api=http://localhost:3001/api

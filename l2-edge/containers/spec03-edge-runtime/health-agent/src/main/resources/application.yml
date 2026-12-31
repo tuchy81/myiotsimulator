@@ -20,5 +20,11 @@ health:
   interval-sec: ${HEALTH_INTERVAL_SEC:60}
   uplink-url: ${HEALTH_UPLINK_URL:http://uplink:8080}
   cmd-url: ${HEALTH_CMD_URL:http://cmd:8080}
-  collector-urls: ${HEALTH_COLLECTOR_URLS:http://collector-opcua:8080,http://collector-modbus:8080,http://collector-lora:8080}
+  # 수집기: 커넥터 파일의 connector 값마다 collector-{connector} (B05, INTERFACES §2). HEALTH_COLLECTOR_URLS는 더할 주소(쉼표)
+  config-dir: ${HEALTH_CONFIG_DIR:/opt/iiot/current/render/connectors}
+  collector-url-template: ${HEALTH_COLLECTOR_URL_TEMPLATE:http://collector-%s:8080}
+  collector-urls: ${HEALTH_COLLECTOR_URLS:}
+  # 상태 파일 (B14 (8), 계약 EdgeStatus): 5초마다 임시 파일 → rename
+  status-file: ${HEALTH_STATUS_FILE:/run/iiot/status/edge-status.json}
+  status-interval-sec: ${HEALTH_STATUS_INTERVAL_SEC:5}
   contract-ver: ${IIOT_CONTRACT_VER:1.0}

@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+# P4 v2.2 e2e: iiot-site edge 명령만으로 등록 → 게시(S4-25) → 꾸러미 → EST 등록 → 갱신 제한 → 폐기·재발급·삭제 (S4-24)
+# 잠금 안에서 실행: flock /tmp/iiot-docker.lock bash l35-dmz/spec04-site-stack/testkit/edge-v22/e2e.sh
+# 필요: 이미지 iiot/site-console-api:p4e2e, iiot/est-proxy:p4e2e (java.Dockerfile --target runtime -t …), iiot/mosquitto:dev, openssl, curl, python3
+# 격리 프로젝트 iiot-p4e2e, 호스트 포트 13081(콘솔 API)·18443(C20)·15000(레지스트리)·28083(EMQX API). 끝나면 down -v
+set -u
+HERE="$(cd "$(dirname "$0")" && pwd)"
+REPO="$(cd "$HERE/../../../.." && pwd)"
+export S="${E2E_WORK:-$(mktemp -d)}"
+export INSTALL=$REPO/l35-dmz/spec04-site-stack/install
+DC=(docker compose -f "$HERE/compose.yaml")
+export IIOT_SITE_CLI_DIR="$S/cli"
+CLI=(python3 "$INSTALL/lib/edge_cli.py" --console http://localhost:13081)
+E=WELD-EDGE-031
+PASS=0; FAIL=0
+ok() { echo "PASS $*"; PASS=$((PASS+1)); }
+bad() { echo "FAIL $*"; FAIL=$((FAIL+1)); }
+chk() { local d="$1"; shift; if "$@"; then ok "$d"; else bad "$d"; fi; }
+psql() { "${DC[@]}" exec -T postgres psql -U site -d site_console -tAc "$1"; }
+api_get() { python3 - "$1" "$S/cli/session.cookies" <<'PY'
+import http.cookiejar, sys, urllib.request
+j = http.cookiejar.MozillaCookieJar(sys.argv[2]); j.load(ignore_discard=True)
+print(urllib.request.build_opener(urllib.request.HTTPCookieProcessor(j)).open("http://localhost:13081" + sys.argv[1]).read().decode())
+PY
+}
+emqx_api() { curl -s -u site-console:dev-emqx-secret "http://localhost:28083/api/v5$1"; }
+cleanup() { "${DC[@]}" down -v >/dev/null 2>&1; }
+trap cleanup EXIT
+
+rm -rf "$S/pki" "$S/render" "$S/cli" "$S/w"; mkdir -p "$S/pki" "$S/render" "$S/w"
+docker build -q -t iiot/dev-pki:p4e2e "$REPO/shared/dev-pki" >/dev/null
+docker run --rm -e OWNER="$(id -u):$(id -g)" -e SITE=HHI-D01-P03 -e EDGES=WELD-EDGE-012 -v "$S/pki:/pki/out" iiot/dev-pki:p4e2e >/dev/null
+cp "$INSTALL/site.yaml" "$S/site.yaml"; chmod a+rw "$S/site.yaml"
+python3 "$INSTALL/lib/render.py" "$S/site.yaml" "$INSTALL/templates" "$S/render" IIOT_INSTALL_PROFILE=dev >/dev/null || { echo "render 실패"; exit 1; }
+echo "site-console:dev-emqx-secret:administrator" > "$S/render/api_keys"
+chmod -R a+rX "$S/pki" "$S/render"
+t0=$(date +%s)
+"${DC[@]}" up -d --wait >/dev/null 2>&1 || { echo "기동 실패"; "${DC[@]}" ps; "${DC[@]}" logs --tail=60 console-api est-proxy; exit 1; }
+echo "기동 $(( $(date +%s) - t0 ))초"
+
+mqtt() { # $1 = 인증서 디렉터리 (c.crt, k.pem) → 0이면 접속·발행 성공
+  docker run --rm --network iiot-p4e2e_default -v "$1:/c:ro" -v "$S/pki/ca.crt:/ca.crt:ro" --entrypoint mosquitto_pub iiot/mosquitto:dev \
+    -h mqtt.p03.local -p 8883 --cafile /ca.crt --cert /c/c.crt --key /c/k.pem -i "edge-$E" -V mqttv5 \
+    -t "spBv1.0/HHI-D01-P03/NDATA/$E" -m x -q 1 >"$S/w/mqtt.out" 2>&1
+}
+newkey() { mkdir -p "$1"; openssl ecparam -name prime256v1 -genkey -noout 2>/dev/null | openssl pkcs8 -topk8 -nocrypt -out "$1/k.pem"; chmod 644 "$1/k.pem"
+  openssl req -new -key "$1/k.pem" -subj "/CN=$E" -outform DER 2>/dev/null | base64 -w0 > "$1/csr.b64"; }
+enroll() { # $1 dir, $2 token → HTTP 코드
+  curl -s -o "$1/resp.b64" -w '%{http_code}' --cacert "$S/pki/ca.crt" -H "Authorization: Bearer $2" -H 'Content-Type: application/pkcs10' \
+    --data-binary @"$1/csr.b64" https://localhost:18443/.well-known/est/simpleenroll
+}
+reenroll() { # $1 old dir, $2 new dir → HTTP 코드 (헤더는 $2/h)
+  curl -s -D "$2/h" -o "$2/resp.b64" -w '%{http_code}' --cacert "$S/pki/ca.crt" --cert "$1/c.crt" --key "$1/k.pem" -H 'Content-Type: application/pkcs10' \
+    --data-binary @"$2/csr.b64" https://localhost:18443/.well-known/est/simplereenroll
+}
+tocert() { base64 -d "$1/resp.b64" | openssl pkcs7 -inform DER -print_certs 2>/dev/null | sed -n '/BEGIN/,/END/p' > "$1/c.crt"; }
+
+# ---- 등록·설정 (operator) ----
+IIOT_SITE_USER=operator IIOT_SITE_PASSWORD=operator "${CLI[@]}" login >/dev/null
+chk "edge add" "${CLI[@]}" add $E --ring ring-25 --org 용접
+cat > "$S/w/cfg-xgt.yaml" <<YAML
+apiVersion: iiot/v1
+kind: EdgeConfig
+edgeNodeId: $E
+groupId: HHI-D01-P03
+ring: ring-25
+brokerUrl: mqtts://mqtt.p03.local:8883
+profiles: [core]
+drivers: [{ name: xgt }]
+devices:
+  - deviceId: PLC-07
+    connector: xgt
+    endpoint: 10.20.3.17:2004
+    tags:
+      - { tag: weld/current, addr: "%DW100", type: Float, engUnit: A }
+YAML
+sed 's/drivers: \[{ name: xgt }\]/drivers: [{ name: opcua }]/' "$S/w/cfg-xgt.yaml" > "$S/w/cfg-nodriver.yaml"
+"${CLI[@]}" config put $E -f "$S/w/cfg-nodriver.yaml" >/dev/null
+out=$("${CLI[@]}" publish $E 2>&1); rc=$?
+chk "S4-25 drivers에 없는 connector → 게시 거부 (rc=$rc)" bash -c "[ $rc = 1 ] && grep -q 'not in drivers' <<<'$out'"
+"${CLI[@]}" config put $E -f "$S/w/cfg-xgt.yaml" >"$S/w/put.out"; rc=$?
+out=$("${CLI[@]}" publish $E 2>&1); rc2=$?
+chk "S4-25 미러에 없는 드라이버 xgt → 저장은 되나 검증 오류, 게시 거부 (put rc=$rc, publish rc=$rc2)" bash -c "[ $rc = 1 ] && [ $rc2 = 1 ] && grep -q 'not in driver catalog' <<<'$out'"
+# 번들 키(cosign)로 서명한 팩은 카탈로그에서 서명 없음
+python3 "$HERE/push_driver.py" http://localhost:15000 xgt 1.0.0 "$S/pki/cosign/cosign.key" >/dev/null
+out=$("${CLI[@]}" publish $E 2>&1); rc=$?
+chk "번들 키 서명 팩만 있으면 여전히 게시 거부 (rc=$rc)" bash -c "[ $rc = 1 ]"
+python3 "$HERE/push_driver.py" http://localhost:15000 xgt 1.1.0 "$S/pki/driver-sign/driver-sign-2027.key" ring-25 >/dev/null
+drv=$(api_get "/api/drivers?refresh=true")
+chk "D11 카탈로그: xgt 1.1.0 서명 검증(driver-sign-2027), 1.0.0 무서명(번들 키), ring-25→1.1.0, 쓰는 엣지 1" python3 -c "
+import json,sys; d=json.loads(sys.argv[1]); x=[r for r in d['drivers'] if r['name']=='xgt'][0]; v={a['version']:a for a in x['versions']}
+assert v['1.1.0']['signed'] and v['1.1.0']['signedBy']=='driver-sign-2027' and not v['1.0.0']['signed'], v
+assert x['rings']=={'ring-25':'1.1.0'} and x['latest']=='1.1.0' and x['edgeCount']==1, x" "$drv"
+chk "edge validate (카탈로그 통과)" "${CLI[@]}" validate $E
+chk "edge publish" "${CLI[@]}" publish $E
+
+# ---- 등록 꾸러미 → EST ----
+chk "edge pack -o" "${CLI[@]}" pack $E -o "$S/w/pack.json"
+CASHA=$(openssl x509 -in "$S/pki/ca.crt" -outform DER | sha256sum | cut -d' ' -f1)
+chk "꾸러미 내용: registry·ra(site.yaml edgeEndpoints), raCaSha256=개발 CA DER SHA-256, 권한 600" python3 -c "
+import json,os,stat,sys; p=json.load(open('$S/w/pack.json'))
+assert p['v']==1 and p['edgeNodeId']=='$E' and p['groupId']=='HHI-D01-P03', p
+assert p['registry']=='harbor.p03.local:5000' and p['ra']=='https://est.p03.local:8443', p
+assert p['raCaSha256']=='$CASHA' and 'hosts' not in p and len(p['token'])>20, p
+assert stat.S_IMODE(os.stat('$S/w/pack.json').st_mode)==0o600"
+chk "edge list: 등록 대기 PENDING" bash -c "\"\${@}\" list | grep $E | grep -q PENDING" _ "${CLI[@]}"
+TOKEN=$(python3 -c "import json;print(json.load(open('$S/w/pack.json'))['token'])")
+newkey "$S/w/c1"; code=$(enroll "$S/w/c1" "$TOKEN"); tocert "$S/w/c1"
+chk "꾸러미 토큰으로 simpleenroll 200 ($code)" [ "$code" = 200 ]
+FP=$(openssl pkey -in "$S/w/c1/k.pem" -pubout -outform DER 2>/dev/null | sha256sum | cut -d' ' -f1)
+row=$(psql "select token_id is not null, key_fp, remote_addr from cert_event where edge_node_id='$E' and action='enroll' and result='OK'")
+chk "cert_event 토큰 사용 기록: 토큰 ID·CSR 공개키 지문·출발지 IP ($row)" bash -c "[[ '$row' == t\|$FP\|* ]] && [ -n \"\$(cut -d'|' -f3 <<<'$row')\" ]"
+chk "edge list: USED" bash -c "\"\${@}\" list | grep $E | grep -q USED" _ "${CLI[@]}"
+chk "새 인증서로 8883 접속" mqtt "$S/w/c1"
+
+# ---- 갱신 제한 (1시간 3회) ----
+prev=c1; codes=""
+for i in 2 3 4; do newkey "$S/w/c$i"; c=$(reenroll "$S/w/$prev" "$S/w/c$i"); tocert "$S/w/c$i"; codes="$codes $c"; prev=c$i; done
+newkey "$S/w/c5"; c=$(reenroll "$S/w/c4" "$S/w/c5")
+ra=$(grep -i '^retry-after:' "$S/w/c5/h" | tr -dc '0-9')
+chk "simplereenroll 3회 200 ($codes), 4번째 429 + Retry-After ($c, ${ra}s)" bash -c "[ '$codes' = ' 200 200 200' ] && [ $c = 429 ] && [ ${ra:-0} -gt 3500 ]"
+n=$(psql "select count(*) from cert where edge_node_id='$E' and replaced_by is not null")
+m=$(psql "select count(*) from cert_event where edge_node_id='$E' and action='replace' and replaced_serial is not null")
+chk "갱신으로 대체된 인증서 표시 cert.replaced_by=3, cert_event replace=3 ($n, $m)" bash -c "[ $n = 3 ] && [ $m = 3 ]"
+
+# ---- 폐기 → 브로커 반영 ----
+chk "edge revoke" "${CLI[@]}" revoke $E --reason e2e
+bans=$(emqx_api "/banned" | python3 -c "import json,sys; print(sorted(f\"{b['as']}={b['who']}\" for b in json.load(sys.stdin)['data']))")
+chk "EMQX banned: clientid edge-$E, username $E ($bans)" bash -c "grep -q 'clientid=edge-$E' <<<\"$bans\" && grep -q 'username=$E' <<<\"$bans\""
+mqtt "$S/w/c4"; rc=$?
+chk "폐기 뒤 재접속 거부 (rc=$rc: $(tr '\n' ' ' < "$S/w/mqtt.out" | cut -c1-80))" [ $rc != 0 ]
+v=$(psql "select count(*) from cert where edge_node_id='$E' and revoked_at is null")
+chk "살아 있는 인증서 0 ($v)" [ "$v" = 0 ]
+
+# ---- 재발급 → 409 없이 등록 → 접속 금지 자동 해제 ----
+chk "edge reissue -o" "${CLI[@]}" reissue $E -o "$S/w/pack2.json"
+TOKEN2=$(python3 -c "import json;print(json.load(open('$S/w/pack2.json'))['token'])")
+newkey "$S/w/r1"; code=$(enroll "$S/w/r1" "$TOKEN2"); tocert "$S/w/r1"
+chk "재발급 꾸러미로 simpleenroll 200, 409 아님 ($code)" [ "$code" = 200 ]
+for i in $(seq 1 20); do [ "$(emqx_api "/banned" | python3 -c "import json,sys; print(len(json.load(sys.stdin)['data']))")" = 0 ] && break; sleep 1; done
+chk "새 인증서 발급 뒤 ${i}초 안에 접속 금지 해제" [ "$(psql "select count(*) from edge_ban")" = 0 ]
+chk "재발급 인증서로 8883 접속" mqtt "$S/w/r1"
+
+# ---- 삭제 (admin) ----
+"${CLI[@]}" remove $E --yes >/dev/null 2>&1; rc=$?
+chk "operator의 remove는 거부 (rc=$rc)" [ $rc = 3 ]
+IIOT_SITE_USER=admin IIOT_SITE_PASSWORD=admin "${CLI[@]}" login >/dev/null
+chk "admin edge remove" "${CLI[@]}" remove $E --yes
+v=$(psql "select count(*) from cert where edge_node_id='$E' and revoked_at is null")
+chk "삭제가 인증서 폐기 (살아 있는 인증서 $v)" [ "$v" = 0 ]
+mqtt "$S/w/r1"; rc=$?
+chk "삭제 뒤 재접속 거부 (rc=$rc)" [ $rc != 0 ]
+a=$(psql "select string_agg(distinct action, ',') from audit where target='$E' or action like '%$E%'")
+chk "감사 기록 (pack·reissue·revoke·publish·DELETE)" bash -c "for k in /pack /reissue /revoke /config/publish DELETE; do grep -q \"\$k\" <<<'$a' || exit 1; done"
+echo "결과: PASS $PASS / FAIL $FAIL (기동부터 $(( $(date +%s) - t0 ))초)"

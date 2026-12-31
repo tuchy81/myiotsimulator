@@ -1,10 +1,11 @@
-// Package policy 는 공통 배포 번들 compose.yaml 정책 검사 R1–R11 (스펙 00 §8.1) 이다.
+// Package policy 는 공통 배포 번들 compose.yaml 정책 검사 R1–R12 (스펙 00 §8.1, 아키텍처 §11.4) 이다.
 // 계약 라이브러리의 com.myiot.contracts.bundle.BundlePolicy (Java) 와 같은 규칙, 같은 위반 문자열을 쓴다.
 package policy
 
 import (
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -144,6 +145,16 @@ func Check(composeYAML []byte) []string {
 				v = append(v, "R11 "+n+": key/cert must be a file mount, not env "+k)
 			}
 		}
+		builtin := n == "collector-opcua" || n == "collector-modbus" || n == "collector-lora"
+		hasDriverEnv := has(envMap, "COLLECTOR_DRIVER")
+		for _, e := range asList(s["environment"]) {
+			if strings.HasPrefix(asText(e), "COLLECTOR_DRIVER=") {
+				hasDriverEnv = true
+			}
+		}
+		if strings.HasPrefix(n, "collector-") && !builtin || hasDriverEnv {
+			v = append(v, CheckDriverService(n, s)...)
+		}
 		for _, k := range keys {
 			if envMap != nil && strings.Contains(asText(envMap[k]), "-----BEGIN") {
 				v = append(v, "R11 "+n+": PEM content in environment")
@@ -151,6 +162,122 @@ func Check(composeYAML []byte) []string {
 		}
 	}
 	return v
+}
+
+// CheckDriverService 는 R12 다 (B05, BundlePolicy.checkDriverService 와 같은 규칙·문구).
+// 드라이버 서비스는 공통 번들 템플릿으로만 만든다. 드라이버 디렉터리·커넥터 설정·자기 로컬 버스 비밀번호만 읽기 전용으로 붙이고,
+// 장치·권한·추가 네트워크를 갖지 않는다.
+func CheckDriverService(n string, s map[string]interface{}) []string {
+	var v []string
+	drv := strings.TrimPrefix(n, "collector-")
+	if !strings.HasPrefix(n, "collector-") {
+		drv = ""
+	}
+	for _, vol := range asList(s["volumes"]) {
+		var spec string
+		if str, ok := vol.(string); ok {
+			spec = str
+		} else {
+			m := asMap(vol)
+			spec = asText(m["source"]) + ":" + asText(m["target"])
+			if asBool(m["read_only"]) {
+				spec += ":ro"
+			}
+		}
+		p := strings.Split(spec, ":")
+		ro := len(p) >= 3 && strings.Contains(p[2], "ro")
+		okSrc := strings.HasPrefix(p[0], "/opt/iiot/drivers/"+drv+"/") || p[0] == "/opt/iiot/current/render/connectors" ||
+			p[0] == "./render/connectors" || strings.HasSuffix(p[0], "/render/connectors") ||
+			strings.HasSuffix(p[0], "/render/localbus/credentials/c01-"+drv)
+		if !okSrc || !ro {
+			v = append(v, "R12 "+n+": only read-only driver dir and connectors mounts allowed ("+spec+")")
+		}
+	}
+	if has(s, "devices") {
+		v = append(v, "R12 "+n+": devices forbidden for driver service")
+	}
+	if has(s, "cap_add") {
+		v = append(v, "R12 "+n+": cap_add forbidden for driver service")
+	}
+	if has(s, "security_opt") {
+		v = append(v, "R12 "+n+": security_opt forbidden for driver service")
+	}
+	if !asBool(s["read_only"]) {
+		v = append(v, "R12 "+n+": read_only: true required")
+	}
+	var names []string
+	if l := asList(s["networks"]); l != nil {
+		for _, x := range l {
+			names = append(names, asText(x))
+		}
+	} else if m := asMap(s["networks"]); m != nil {
+		names = append(names, sortedKeys(m)...)
+	}
+	for _, net := range names {
+		if net != "edge-internal" && net != "edge-ot-"+drv && net != "edge-ot" {
+			v = append(v, "R12 "+n+": network "+net+" not allowed")
+		}
+	}
+	user := asText(s["user"])
+	if user == "root" || user == "0" || strings.HasPrefix(user, "0:") {
+		v = append(v, "R12 "+n+": must not run as root")
+	}
+	return v
+}
+
+func sortedKeys(m map[string]interface{}) []string {
+	var out []string
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// Merge 는 compose 파일 여러 개를 `docker compose -f a -f b` 처럼 위에서 아래로 합친다 (최상위 services·networks·volumes 만).
+// 같은 서비스 이름이 두 파일에 있으면 오류다: 드라이버 서비스가 번들 서비스를 덮어쓰지 못하게 한다 (R12).
+func Merge(files ...[]byte) ([]byte, error) {
+	var out *yaml.Node
+	for i, f := range files {
+		var doc yaml.Node
+		if err := yaml.Unmarshal(f, &doc); err != nil {
+			return nil, fmt.Errorf("compose file %d: %v", i+1, err)
+		}
+		if len(doc.Content) == 0 {
+			continue
+		}
+		root := doc.Content[0]
+		if root.Kind != yaml.MappingNode {
+			return nil, fmt.Errorf("compose file %d: not a mapping", i+1)
+		}
+		if out == nil {
+			out = root
+			continue
+		}
+		for j := 0; j+1 < len(root.Content); j += 2 {
+			key, val := root.Content[j], root.Content[j+1]
+			dst := mappingChild(out, key.Value)
+			if dst == nil || dst.Kind != yaml.MappingNode || val.Kind != yaml.MappingNode {
+				if dst == nil {
+					out.Content = append(out.Content, key, val)
+				}
+				continue
+			}
+			for k := 0; k+1 < len(val.Content); k += 2 {
+				if mappingChild(dst, val.Content[k].Value) != nil {
+					if key.Value == "services" {
+						return nil, fmt.Errorf("service %s is defined twice", val.Content[k].Value)
+					}
+					continue
+				}
+				dst.Content = append(dst.Content, val.Content[k], val.Content[k+1])
+			}
+		}
+	}
+	if out == nil {
+		return []byte("services: {}\n"), nil
+	}
+	return yaml.Marshal(out)
 }
 
 func mappingChild(n *yaml.Node, key string) *yaml.Node {

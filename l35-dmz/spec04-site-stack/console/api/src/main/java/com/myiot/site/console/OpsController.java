@@ -39,9 +39,12 @@ public class OpsController {
     private final Components components;
     private final DriftService drift;
     private final BrokerOpsService ops;
+    private final Revocation revocation;
 
     public OpsController(ConsoleProperties props, Db db, EmqxClient emqx, BridgeClient bridge, BrokerService broker, MonitorMqtt monitor,
-                         AlertService alerts, AuditService audit, EdgeService edges, Components components, DriftService drift, BrokerOpsService ops) {
+                         AlertService alerts, AuditService audit, EdgeService edges, Components components, DriftService drift, BrokerOpsService ops,
+                         Revocation revocation) {
+        this.revocation = revocation;
         this.props = props;
         this.db = db;
         this.emqx = emqx;
@@ -185,7 +188,7 @@ public class OpsController {
         long now = System.currentTimeMillis();
         List<Map<String, Object>> all = edges.certs(null, now);
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("events", db.rows("select id, ts, edge_node_id, action, result, http_status, reason, serial, not_after, remote_addr from cert_event order by id desc limit 500"));
+        m.put("events", db.rows("select id, ts, edge_node_id, action, result, http_status, reason, serial, not_after, remote_addr, token_id, key_fp, replaced_serial from cert_event order by id desc limit 500"));
         m.put("certs", all);
         m.put("expiring", all.stream().filter(c -> c.get("revokedAt") == null && (Long) c.get("daysLeft") < 30 && (Long) c.get("notAfter") > now).toList());
         return m;
@@ -202,16 +205,12 @@ public class OpsController {
         String reason = body == null || body.reason() == null ? "" : body.reason();
         long now = System.currentTimeMillis();
         String edge = (String) c.get("edgeNodeId");
-        if (db.update("update cert set revoked_at = ?, revoke_reason = ? where serial = ? and revoked_at is null", now, reason, serial) == 1) {
-            db.update("insert into cert_event(ts, edge_node_id, action, result, http_status, reason, serial, not_after) values (?,?,'revoke','OK',null,?,?,?)",
-                    now, edge, "revoked by " + auth.getName() + ": " + reason, serial, c.get("notAfter"));
-            try {
-                emqx.delete("/clients/{id}", "edge-" + edge);
-            } catch (RuntimeException ignored) {
-                // 접속 중이 아니면 끊을 것이 없다
-            }
+        Map<String, Object> broker = null;
+        if (revocation.revokeSerial(serial, reason, auth.getName())) {
+            // 폐기 반영 (개발 대체, B14 (6)): 세션 강제 종료 + EMQX banned (clientid edge-{E}, username {E}). 새 인증서가 발급되면 풀린다
+            broker = revocation.ban(edge, reason, auth.getName());
         }
-        AuditService.detail(edge, "certificate revoked serial=" + serial + " reason=" + reason);
+        AuditService.detail(edge, "certificate revoked serial=" + serial + " reason=" + reason + (broker == null ? "" : " broker=" + broker));
         Map<String, Object> out = db.row("select serial, edge_node_id, subject, not_before, not_after, issued_via, revoked_at, revoke_reason from cert where serial = ?", serial);
         out.put("daysLeft", Math.floorDiv((Long) out.get("notAfter") - now, EdgeService.DAY));
         return out;

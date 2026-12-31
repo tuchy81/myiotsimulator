@@ -33,6 +33,23 @@ public interface Registry {
     void markEnrolled(String edgeNodeId);
 
     /** 요청마다 남긴다: 엣지 ID, 결과, 사유, 일련번호, 만료일 (스펙 04 §6 기록). */
-    void recordEvent(long ts, String edgeNodeId, String action, String result, int httpStatus, String reason,
-                     String serial, Long notAfter, String remoteAddr);
+    default void recordEvent(long ts, String edgeNodeId, String action, String result, int httpStatus, String reason,
+                             String serial, Long notAfter, String remoteAddr) {
+        recordEvent(new Event(ts, edgeNodeId, action, result, httpStatus, reason, serial, notAfter, remoteAddr, null, null, null));
+    }
+
+    /**
+     * cert_event 한 줄 (v2.2, B14 (6)): 토큰을 쓴 요청이면 tokenId와 CSR 공개키 지문(keyFp = SubjectPublicKeyInfo DER의 SHA-256 hex),
+     * 갱신으로 대체된 인증서면 replacedSerial(action=replace).
+     */
+    record Event(long ts, String edgeNodeId, String action, String result, int httpStatus, String reason, String serial, Long notAfter,
+                 String remoteAddr, Long tokenId, String keyFp, String replacedSerial) {}
+
+    void recordEvent(Event e);
+
+    /** 갱신으로 대체된 인증서를 표시한다 (폐기와 다르다. 폐기 반영(B04)이 되면 폐기 목록 대상). */
+    void markReplaced(String oldSerial, String newSerial, long ts);
+
+    /** since 이후 그 엣지의 action(예: reenroll) 성공 시각들 (갱신 횟수 제한용). */
+    java.util.List<Long> successTimes(String edgeNodeId, String action, long since);
 }

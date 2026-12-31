@@ -15,6 +15,7 @@ import (
 	"github.com/myiot/iiot-agent/internal/config"
 	"github.com/myiot/iiot-agent/internal/dockerx"
 	"github.com/myiot/iiot-agent/internal/state"
+	"github.com/myiot/iiot-agent/internal/version"
 )
 
 // HostMetrics 는 /run/iiot/host-metrics.json 이다 (스펙 00 §9, 계약 라이브러리 payload.HostMetrics 와 같은 모양).
@@ -31,6 +32,10 @@ type HostMetrics struct {
 	Unhealthy     int                `json:"unhealthy"`
 	Restarts      int                `json:"restarts"`
 	Containers    []ContainerMetrics `json:"containers"`
+	// 계약 1.1 (INTERFACES §2, SysMetrics): C05 가 _sys/last_local_op, _sys/deployer_ver, _sys/image_ver 로 올린다.
+	LastLocalOp string `json:"lastLocalOp,omitempty"`
+	DeployerVer string `json:"deployerVer"`
+	ImageVer    string `json:"imageVer,omitempty"`
 }
 
 type DiskMetrics struct {
@@ -146,7 +151,8 @@ func (a *Agent) Metrics(ctx context.Context, st *state.State, cs []dockerx.Conta
 	m := HostMetrics{Ts: a.Now().UnixMilli(), CPUPct: a.cpuPct(), MemPct: memPct(),
 		Disk:          DiskMetrics{RootPct: diskPct(a.P.Root), BufferPct: diskPct(a.P.BufferDir())},
 		ClockOffsetMs: clockOffsetMs(ctx), DockerVer: a.Docker.Version(ctx),
-		DeployRev: st.DeployRev, ConfigRev: st.ConfigRev, Containers: []ContainerMetrics{}}
+		DeployRev: st.DeployRev, ConfigRev: st.ConfigRev, Containers: []ContainerMetrics{},
+		LastLocalOp: a.LastLocalOp(), DeployerVer: version.Version, ImageVer: a.imageVer()}
 	if cert, err := a.LoadCert(); err == nil {
 		m.CertDaysLeft = a.certDaysLeft(cert)
 	}
@@ -159,6 +165,15 @@ func (a *Agent) Metrics(ctx context.Context, st *state.State, cs []dockerx.Conta
 		m.Containers = append(m.Containers, ContainerMetrics{Name: c.Service, State: c.State, Health: c.Health, Restarts: r})
 	}
 	return m
+}
+
+// imageVer 는 골든 이미지 버전 파일 /etc/iiot/image-release 의 첫 줄이다 (B14 (1)).
+func (a *Agent) imageVer() string {
+	b, err := os.ReadFile(a.P.ImageRelease())
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(strings.SplitN(string(b), "\n", 2)[0])
 }
 
 func (a *Agent) writeMetrics(m HostMetrics) error {

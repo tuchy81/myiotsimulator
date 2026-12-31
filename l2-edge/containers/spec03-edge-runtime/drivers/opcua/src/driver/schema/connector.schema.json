@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:iiot:edge-driver:opcua:connector",
+  "title": "opcua 드라이버 장치 설정 (edge-config devices[] 원소)",
+  "type": "object",
+  "required": ["deviceId", "connector", "endpoint", "tags"],
+  "properties": {
+    "connector": { "const": "opcua" },
+    "endpoint": { "type": "string", "pattern": "^opc\\.tcp://" },
+    "security": { "enum": ["none", "None"] },
+    "scanIntervalMs": { "type": "integer", "minimum": 100 },
+    "tags": {
+      "type": "array", "minItems": 1,
+      "items": { "type": "object", "required": ["tag", "nodeId", "type"],
+                 "properties": { "nodeId": { "type": "string" } } }
+    },
+    "command": {
+      "type": "object",
+      "properties": { "base": { "type": "string", "description": "명령 영역 베이스 노드 (예: ns=3;s=\"DB20\".\"Cmd\")" } }
+    }
+  }
+}

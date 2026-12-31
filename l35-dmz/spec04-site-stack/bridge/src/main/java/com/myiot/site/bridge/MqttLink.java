@@ -39,6 +39,7 @@ public class MqttLink {
     private final BridgeEvents events;
     private final ExecutorService inbound = Executors.newSingleThreadExecutor(r -> new Thread(r, "mqtt-in"));
     private volatile Mqtt5AsyncClient client;
+    private volatile Consumer<Mqtt5Publish> handler;
     private volatile boolean connected;
     private volatile long stateTs;
     private volatile Boolean lastStateOnline;
@@ -58,8 +59,18 @@ public class MqttLink {
         FunctionCounter.builder("iiot.bridge.state.offline.seconds", this, MqttLink::offlineSeconds).register(meters);
     }
 
-    /** handler는 단일 스레드에서 수신 순서대로 호출된다(엣지별 순서 보존). handler가 publish.acknowledge()를 책임진다. */
-    public void start(Consumer<Mqtt5Publish> handler) throws Exception {
+    /**
+     * handler를 등록한다. 연결은 activate()가 만든다(리더일 때만, B03).
+     * handler는 단일 스레드에서 수신 순서대로 호출된다(엣지별 순서 보존). handler가 publish.acknowledge()를 책임진다.
+     */
+    public void start(Consumer<Mqtt5Publish> handler) {
+        this.handler = handler;
+    }
+
+    /** 액티브가 되었을 때: 새 클라이언트로 접속(Will 포함)·구독·STATE online. Client ID는 두 인스턴스가 같다(bridge-{site}). */
+    public synchronized void activate() throws Exception {
+        if (client != null) return;
+        if (handler == null) throw new IllegalStateException("MqttLink.start(handler) first");
         MqttClientSslConfig ssl = MqttClientSslConfig.builder()
                 .keyManagerFactory(TlsMaterial.keyManagerFactory(Path.of(props.cert()), Path.of(props.key())))
                 .trustManagerFactory(TlsMaterial.trustManagerFactory(Path.of(props.ca())))
@@ -67,15 +78,19 @@ public class MqttLink {
                 .build();
         var uri = props.mqttUri();
         stateTs = System.currentTimeMillis();
-        client = MqttClient.builder()
+        Mqtt5AsyncClient[] self = new Mqtt5AsyncClient[1];
+        self[0] = MqttClient.builder()
                 .useMqttVersion5()
                 .identifier(props.hostId())
                 .serverHost(uri.getHost())
                 .serverPort(uri.getPort() > 0 ? uri.getPort() : 8884)
                 .sslConfig(ssl)
                 .automaticReconnect().initialDelay(1, TimeUnit.SECONDS).maxDelay(30, TimeUnit.SECONDS).applyAutomaticReconnect()
-                .addConnectedListener(ctx -> inbound.execute(this::onConnected))
+                .addConnectedListener(ctx -> inbound.execute(() -> {
+                    if (client == self[0]) onConnected();
+                }))
                 .addDisconnectedListener(ctx -> {
+                    if (client != self[0]) return; // 비활성화된 이전 클라이언트
                     boolean was = connected;
                     connected = false;
                     markOnline(false);
@@ -85,10 +100,34 @@ public class MqttLink {
                     if (ctx instanceof Mqtt5ClientDisconnectedContext c5) c5.getReconnector().connect(connectMessage(stateTs));
                 })
                 .buildAsync();
+        client = self[0];
         client.publishes(MqttGlobalPublishFilter.ALL, handler, inbound, true);
         client.connect(connectMessage(stateTs)).whenComplete((ack, err) -> {
             if (err != null) log.warn("initial MQTT connect failed ({}), auto-reconnect continues", err.toString());
         });
+    }
+
+    /**
+     * 리더를 잃었을 때: 즉시 연결을 끊는다(이중 액티브 방지, B03). 정상 DISCONNECT라 Will(offline)은 나가지 않고
+     * retained STATE는 그대로 둔다 — 새 액티브가 더 새로운 timestamp로 online을 발행한다. 세션(cleanStart=false)은 브로커에 남아
+     * 같은 Client ID로 붙는 새 액티브가 큐를 이어받는다.
+     */
+    public void deactivate(String reason) {
+        Mqtt5AsyncClient c;
+        synchronized (this) {
+            c = client;
+            client = null;
+            boolean was = connected;
+            connected = false;
+            markOnline(false);
+            if (c == null) return;
+            if (was) events.emit("MQTT_DISCONNECTED", null, "leadership lost — disconnecting (" + reason + ")");
+        }
+        try {
+            c.disconnect().get(3, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            log.debug("disconnect on leadership loss: {}", e.toString());
+        }
     }
 
     private Mqtt5Connect connectMessage(long ts) {
@@ -129,8 +168,9 @@ public class MqttLink {
     public CompletableFuture<Mqtt5PublishResult> publishState(boolean online, String reason) {
         wantOnline = online;
         stateReason = online ? null : reason;
-        if (client == null || !connected) return CompletableFuture.failedFuture(new IllegalStateException("MQTT not connected"));
-        return client.publishWith()
+        Mqtt5AsyncClient c = client;
+        if (c == null || !connected) return CompletableFuture.failedFuture(new IllegalStateException("MQTT not connected"));
+        return c.publishWith()
                 .topic(Topics.Sparkplug.state(props.hostId()))
                 .qos(MqttQos.AT_LEAST_ONCE)
                 .retain(true)
@@ -158,15 +198,21 @@ public class MqttLink {
     }
 
     public CompletableFuture<Mqtt5PublishResult> publish(String topic, byte[] payload, MqttQos qos, boolean retain) {
-        if (client == null || !connected) return CompletableFuture.failedFuture(new IllegalStateException("MQTT not connected"));
-        return client.publishWith().topic(topic).qos(qos).retain(retain).payload(payload).send();
+        Mqtt5AsyncClient c = client;
+        if (c == null || !connected) return CompletableFuture.failedFuture(new IllegalStateException("MQTT not connected"));
+        return c.publishWith().topic(topic).qos(qos).retain(retain).payload(payload).send();
     }
 
     public void shutdown() {
-        if (client == null) return;
+        Mqtt5AsyncClient c = client;
+        if (c == null) {
+            inbound.shutdown();
+            return;
+        }
         try {
             if (connected) publishState(false, "shutdown").get(3, TimeUnit.SECONDS);
-            client.disconnect().get(3, TimeUnit.SECONDS);
+            client = null;
+            c.disconnect().get(3, TimeUnit.SECONDS);
         } catch (Exception e) {
             log.warn("graceful MQTT shutdown incomplete: {}", e.toString());
         }

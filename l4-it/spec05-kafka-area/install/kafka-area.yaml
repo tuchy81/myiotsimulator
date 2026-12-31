@@ -17,7 +17,7 @@ schemaRegistry:
   upstream: https://schema.hd.local   # 그룹 원본 (개발 환경에서는 연결하지 않는다)
 console:
   oidcIssuer: https://sso.hd.local/realms/iiot   # 개발 환경에서는 설정 파일 사용자로 대신한다
-contractVer: "1.0"
+contractVer: "1.1"
 
 # ---- 아래는 Compose 설치 전용 확장 (스펙 발췌에 없는 값) ----
 dev:

@@ -7,6 +7,8 @@ import com.hivemq.client.mqtt.mqtt5.Mqtt5AsyncClient;
 import com.myiot.contracts.Json;
 import com.myiot.contracts.MsgType;
 import com.myiot.contracts.Topics;
+import com.myiot.contracts.payload.DataAck;
+import com.myiot.contracts.payload.JidRanges;
 import com.myiot.contracts.payload.StatePayload;
 import com.myiot.contracts.sparkplug.SparkplugCodec;
 import com.myiot.contracts.tls.TlsMaterial;
@@ -23,6 +25,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import org.eclipse.tahu.protobuf.SparkplugBProto.Payload;
 import org.slf4j.Logger;
@@ -35,6 +39,8 @@ import org.springframework.stereotype.Component;
  * 사이트 스텁 (스펙 00 §11, 스펙 03 §11.2): 브리지(C07) 자리에서 STATE를 내고 NCMD Rebirth를 보내며, 엣지가 올린 것을 받아 센다.
  * 브로커는 따로 띄운 Mosquitto(mTLS 8883)이고 여기는 bridge-{G} 인증서로 붙는다. STATE는 REST로 수동 전환한다.
  * seq 누락을 감지하고(선택) 자동으로 Rebirth를 요청할 수 있다. 개발 환경 전용이다.
+ * B02: DDATA의 User Property jid를 모아 1초마다(또는 1,000건마다) data/ack(QoS 1)를 보낸다 (브리지 흉내).
+ * POST /data-ack?on=false로 멈추면 ack 차단(F16) 또는 N-1 브리지(ack 없음)를 흉내 낸다.
  */
 @Component
 @ConditionalOnProperty(name = "testkit.mode", havingValue = "site-stub", matchIfMissing = true)
@@ -54,6 +60,12 @@ public class SiteStub {
         public long lastNbirthTs;
         public long rebirthsSent;
         public long dataBeforeBirth;
+        public long ddataWithJid;
+        public long ddataBackfill;
+        public long dataAcksSent;
+        public long jidsAcked;
+        final List<long[]> pendingJids = new ArrayList<>();
+        long pendingCount;
         public final Map<String, Boolean> devices = new TreeMap<>();
         public final Map<String, Object> sys = new TreeMap<>();
         final Map<Long, String> aliasNames = new HashMap<>();
@@ -67,6 +79,15 @@ public class SiteStub {
     @Value("${testkit.stub.site}") String site;
     @Value("${testkit.stub.initial-state}") String initialState;
     @Value("${testkit.stub.auto-rebirth}") boolean autoRebirth;
+    @Value("${testkit.stub.data-ack:true}") volatile boolean dataAck;
+    /** data/ack의 backfill.maxKBps. 음수면 backfill 항목을 빼고 보낸다 (엣지는 ×5 규칙을 쓴다). 0이면 allowed=false. */
+    @Value("${testkit.stub.backfill-kbps:256}") volatile int backfillKbps;
+
+    private final ScheduledExecutorService ackExec = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "stub-data-ack");
+        t.setDaemon(true);
+        return t;
+    });
 
     private Mqtt5AsyncClient client;
     private volatile boolean online;
@@ -101,8 +122,17 @@ public class SiteStub {
                 .willPublish().topic(Topics.Sparkplug.state(hostId)).qos(MqttQos.AT_LEAST_ONCE).retain(true)
                 .payload(Json.write(new StatePayload(false, System.currentTimeMillis()))).applyWillPublish()
                 .buildAsync();
-        client.publishes(MqttGlobalPublishFilter.ALL, p -> onMessage(p.getTopic().toString(), p.getPayloadAsBytes()));
+        client.publishes(MqttGlobalPublishFilter.ALL, p -> {
+            String jid = null;
+            String tier = null;
+            for (var up : p.getUserProperties().asList()) {
+                if (up.getName().toString().equals("jid")) jid = up.getValue().toString();
+                else if (up.getName().toString().equals("tier")) tier = up.getValue().toString();
+            }
+            onMessage(p.getTopic().toString(), p.getPayloadAsBytes(), jid, tier);
+        });
         client.connectWith().cleanStart(true).keepAlive(30).send();
+        ackExec.scheduleWithFixedDelay(this::flushDataAcks, 1, 1, TimeUnit.SECONDS);
     }
 
     public boolean connected() {
@@ -145,6 +175,34 @@ public class SiteStub {
         autoRebirth = on;
     }
 
+    /** data/ack 켜기·끄기와 허가 속도 (B02 시험). */
+    public synchronized Map<String, Object> setDataAck(boolean on, Integer kbps) {
+        dataAck = on;
+        if (kbps != null) backfillKbps = kbps;
+        if (!on) edges.values().forEach(e -> {
+            e.pendingJids.clear();
+            e.pendingCount = 0;
+        });
+        log.info("data/ack {} (backfill maxKBps {})", on ? "on" : "off", backfillKbps);
+        return Map.of("dataAck", dataAck, "backfillKbps", backfillKbps);
+    }
+
+    /** 모아 둔 jid를 엣지마다 data/ack로 보낸다 (브리지는 Kafka 송신 콜백 성공 뒤에 한다). */
+    synchronized void flushDataAcks() {
+        if (!connected || !dataAck) return;
+        edges.forEach((edge, st) -> {
+            if (st.pendingJids.isEmpty()) return;
+            List<long[]> ranges = JidRanges.merge(st.pendingJids);
+            st.pendingJids.clear();
+            st.pendingCount = 0;
+            DataAck.Backfill bf = backfillKbps < 0 ? null : new DataAck.Backfill(backfillKbps > 0, Math.max(0, backfillKbps));
+            client.publishWith().topic(Topics.Iiot.dataAck(site, edge)).qos(MqttQos.AT_LEAST_ONCE)
+                    .payload(Json.write(new DataAck(DataAck.VERSION, edge, ranges, System.currentTimeMillis(), bf))).send();
+            st.dataAcksSent++;
+            st.jidsAcked += JidRanges.count(ranges);
+        });
+    }
+
     public synchronized void reset() {
         edges.clear();
         recent.clear();
@@ -156,6 +214,10 @@ public class SiteStub {
     // ---------------------------------------------------------------- 수신
 
     synchronized void onMessage(String topic, byte[] payload) {
+        onMessage(topic, payload, null, null);
+    }
+
+    synchronized void onMessage(String topic, byte[] payload, String jid, String tier) {
         var iiot = Topics.Iiot.parse(topic);
         if (iiot.isPresent()) {
             String text = new String(payload, StandardCharsets.UTF_8);
@@ -224,7 +286,23 @@ public class SiteStub {
                 } else if (sp.type() == MsgType.DDEATH) {
                     st.devices.put(sp.deviceId(), false);
                 } else if (sp.type() == MsgType.DDATA) {
-                    if (!Boolean.TRUE.equals(st.devices.get(sp.deviceId()))) st.dataBeforeBirth++;
+                    boolean birthed = Boolean.TRUE.equals(st.devices.get(sp.deviceId()));
+                    if (!birthed) st.dataBeforeBirth++;
+                    if ("backfill".equals(tier)) st.ddataBackfill++;
+                    if (jid != null && !jid.isBlank()) {
+                        st.ddataWithJid++;
+                        // 브리지처럼 BIRTH를 받은 장치의 DDATA만 확인한다 (B02 P4: BIRTH 미수신이면 ack하지 않음)
+                        if (dataAck && birthed) {
+                            try {
+                                List<long[]> r = JidRanges.parse(jid);
+                                st.pendingJids.addAll(r);
+                                st.pendingCount += JidRanges.count(r);
+                                if (st.pendingCount >= 1000) ackExec.execute(this::flushDataAcks);
+                            } catch (RuntimeException e) {
+                                st.counts.merge("BAD_JID", 1L, Long::sum);
+                            }
+                        }
+                    }
                     for (Payload.Metric m : p.getMetricsList()) {
                         String name = m.hasName() && !m.getName().isEmpty() ? m.getName() : st.aliasNames.getOrDefault(m.getAlias(), "alias:" + m.getAlias());
                         if (m.getIsHistorical()) {
@@ -265,6 +343,8 @@ public class SiteStub {
         m.put("connected", connected);
         m.put("stateOnline", online);
         m.put("autoRebirth", autoRebirth);
+        m.put("dataAck", dataAck);
+        m.put("backfillKbps", backfillKbps);
         m.put("publishedWhileOffline", publishedWhileOffline);
         m.put("acks", acks.size());
         m.put("distinctPoints", received.size());
@@ -294,6 +374,7 @@ public class SiteStub {
 
     @PreDestroy
     void stop() {
+        ackExec.shutdownNow();
         try {
             // 정상 종료에는 Will이 나가지 않으므로 offline을 직접 낸다
             online = false;

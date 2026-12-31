@@ -2,6 +2,9 @@
 # 개발 모드 연기 시험 (가짜 PLC 또는 스펙 01 시뮬레이터 + 사이트 스텁). 올리기 → 확인 → down -v 까지 한 번에 한다.
 #   flock /tmp/iiot-docker.lock dev/smoke.sh                      (이미지는 미리 빌드해 둔다: bundle/ci/build-bundle.sh build)
 #   SMOKE_TARGET=sim flock /tmp/iiot-docker.lock dev/smoke.sh     (스펙 01 시뮬레이터, OPC UA)
+#   SMOKE_WRITE_VIA=driver flock /tmp/iiot-docker.lock dev/smoke.sh   (가짜 PLC + 쓰기 대행: 명령을 modbus 드라이버 팩이 쓴다, S3-25)
+# 같은 PC에 다른 iiot-edge 스택이 있으면 COMPOSE_PROJECT_NAME=iiot-edge-v22 처럼 다른 프로젝트 이름으로 돌린다 (그 프로젝트만 down -v).
+# 수집은 collector-host + 드라이버 팩(out/drivers/{name}/pack)이다 (B05). 팩은 bundle/ci/build-bundle.sh build가 만든다.
 # 확인하는 것: STATE online 전 발행 없음 → BIRTH·DATA / STATE offline → HOLD·저널 적재 / online → REPLAY(is_historical)
 #             명령 수락(RECEIVED→EXECUTED→VERIFIED)과 거부 / 저널 검사기 유실 0 / 헬스·섀도
 set -uo pipefail
@@ -14,6 +17,9 @@ if [ "$SMOKE_TARGET" = "sim" ]; then
 else
   export DEV_ENV_FILE="${DEV_ENV_FILE:-dev/.env.example}"
   COLLECTOR=collector-modbus
+  if [ "${SMOKE_WRITE_VIA:-}" = "driver" ]; then
+    export DEV_RENDER_DIR=../dev/render-fakeplc-proxy DEV_ALLOW_WRITE=true
+  fi
 fi
 export DEV_STATE_INITIAL=offline
 DC="dev/up.sh"
@@ -137,7 +143,7 @@ say "5. 저널 검사기: 유실·중복·순서"
 curl -fs -X POST $STUB/state/offline >/dev/null
 sleep 3
 curl -fs $STUB/received > /tmp/iiot-smoke-received.txt
-docker run --rm -v iiot-edge_uplink-journal:/var/lib/iiot/buffer -v /tmp/iiot-smoke-received.txt:/received.txt:ro \
+docker run --rm -v "${COMPOSE_PROJECT_NAME:-iiot-edge}_uplink-journal":/var/lib/iiot/buffer -v /tmp/iiot-smoke-received.txt:/received.txt:ro \
   iiot/edge-testkit:dev journal-inspect --dir /var/lib/iiot/buffer --received /received.txt > /tmp/iiot-smoke-inspect.txt 2>&1
 rc=$?
 tail -8 /tmp/iiot-smoke-inspect.txt
@@ -217,12 +223,30 @@ check "_sys/cmd_local_enabled 보고" "$(curl -fs $STUB/stats | j "'_sys/cmd_loc
 check "_sys/plc_conn/PLC-03 = true" "$(curl -fs $STUB/stats | j "d['edges']['WELD-EDGE-012']['sys'].get('_sys/plc_conn/PLC-03')==True")"
 curl -fs $STUB/shadow; echo
 check "shadow/reported: 수집 주기 적용, trustKeys 거부" "$(curl -fs $STUB/shadow | j "(lambda r: r['applied']['scanIntervalMs']=={'PLC-03':500} and r['rejected'][0]['key']=='trustKeys')(json.loads(d['WELD-EDGE-012']))")"
-check "커넥터 수집 주기 500ms" "$($DC exec -T $COLLECTOR curl -fs localhost:8080/internal/stats | j "d['devices']['PLC-03']['scanIntervalMs']==500")"
+check "커넥터 수집 주기 500ms" "$($DC exec -T $COLLECTOR curl -fs localhost:8080/internal/stats | j "[x for x in d['devices'] if x['deviceId']=='PLC-03'][0]['scanIntervalMs']==500")"
 
 say "9. NCMD Rebirth (S3-07)"
 nb="$(cnt NBIRTH)"
 curl -fs -X POST $STUB/rebirth/WELD-EDGE-012 >/dev/null; sleep 3
 check "NBIRTH 재발행 ($nb → $(cnt NBIRTH))" "$( [ "$(cnt NBIRTH)" -gt "$nb" ] && echo true || echo false)"
+
+say "9b. 드라이버 팩·상태 파일 (B05, B14 (8))"
+$DC exec -T $COLLECTOR curl -fs localhost:8080/internal/stats; echo
+check "수집 호스트가 드라이버 팩을 올림 (driverVer 1.0.0, hostVer 2.0.0)" "$($DC exec -T $COLLECTOR curl -fs localhost:8080/internal/stats | j "d['driverVer']=='1.0.0' and d['hostVer']=='2.0.0'")"
+check "장치별 tags·tagsGood·ratePerSec" "$($DC exec -T $COLLECTOR curl -fs localhost:8080/internal/stats | j "(lambda x: x['tags']==4 and x['tagsGood']>=1 and x['ratePerSec']>0)([x for x in d['devices'] if x['deviceId']=='PLC-03'][0])")"
+st="$($DC exec -T health cat /run/iiot/status/edge-status.json)"
+echo "$st" | head -c 600; echo
+check "edge-status.json: 5초 안 ts, 수집기·업링크·명령" "$(echo "$st" | python3 -c "import sys,json,time; d=json.load(sys.stdin); print(time.time()*1000-d['ts']<15000 and d['edgeNodeId']=='WELD-EDGE-012' and d['collectors'][0]['devices'][0]['deviceId']=='PLC-03' and d['uplink']['journalState']=='LIVE' and d['cmd'] is not None)")"
+check "_sys/connector_ver = {name}@{version}" "$(curl -fs $STUB/stats | j "'@1.0.0' in str(d['edges']['WELD-EDGE-012']['sys'].get('_sys/connector_ver'))")"
+if [ "${SMOKE_WRITE_VIA:-}" = "driver" ]; then
+  check "쓰기 대행 장치 (writeProxy)" "$($DC exec -T $COLLECTOR curl -fs localhost:8080/internal/stats | j "d['allowWrite'] and d['devices'][0]['writeProxy']")"
+  $DC logs --tail 40 $COLLECTOR 2>&1 | grep -E "write |HB_EDGE|alive" | tail -6
+  say "9c. C04 강제 종료 → 3초 안에 HB_EDGE 정지 (S3-27)"
+  $DC kill cmd >/dev/null 2>&1
+  sleep 5
+  check "HB_EDGE 정지 로그" "$($DC logs --tail 50 $COLLECTOR 2>&1 | grep -q 'HB_EDGE stopped' && echo true || echo false)"
+  $DC start cmd >/dev/null 2>&1
+fi
 
 say "10. 지표·로그"
 curl -fs $UP/actuator/prometheus | grep -E '^iiot_uplink_(journal_state|published_total|replayed_total|buffer_dropped_total)' | head -12

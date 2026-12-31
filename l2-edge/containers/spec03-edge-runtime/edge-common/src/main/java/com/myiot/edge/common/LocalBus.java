@@ -106,6 +106,14 @@ public final class LocalBus implements AutoCloseable {
                 });
     }
 
+    /** QoS 0 발행 (B05 local/v1/cmd/alive처럼 잃어도 되는 주기 신호). 실패는 조용히 버린다. */
+    public CompletableFuture<?> publishQos0(String topic, byte[] payload) {
+        return client.publishWith().topic(topic).qos(MqttQos.AT_MOST_ONCE).payload(payload).send()
+                .whenComplete((r, e) -> {
+                    if (e != null) log.debug("local publish {} failed: {}", topic, e.toString());
+                });
+    }
+
     public boolean isConnected() {
         return client.getState().isConnected();
     }

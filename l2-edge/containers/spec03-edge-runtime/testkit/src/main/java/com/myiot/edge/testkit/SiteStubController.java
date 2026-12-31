@@ -37,6 +37,12 @@ public class SiteStubController {
         return Map.of("sent", "NCMD Rebirth", "edge", edge);
     }
 
+    /** B02: data/ack 켜기·끄기(F16 차단, N-1 흉내)와 backfill.maxKBps (음수 = 항목 없음, 0 = 허가 안 함). */
+    @PostMapping("/data-ack")
+    public Map<String, Object> dataAck(@RequestParam boolean on, @RequestParam(required = false) Integer backfillKbps) {
+        return stub.setDataAck(on, backfillKbps);
+    }
+
     @PostMapping("/auto-rebirth")
     public Map<String, Object> autoRebirth(@RequestParam boolean on) {
         stub.setAutoRebirth(on);

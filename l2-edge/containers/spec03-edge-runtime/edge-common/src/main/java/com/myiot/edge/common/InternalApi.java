@@ -23,7 +23,18 @@ public final class InternalApi {
     /** C04 → C05. */
     public record CmdStats(String version, boolean localEnabled, long received, long rejected, long verified) {}
 
-    /** C03 → C05 (스펙 03 §7.3). */
+    /**
+     * C03 → C05 (스펙 03 §7.3). B02 필드(INTERFACES §3, 업링크의 UplinkStats)는 nullable: 이전 업링크(1.0)는 내지 않는다.
+     */
     public record JournalStats(String version, String journalState, long bufferBytes, double bufferRemainH,
-                               long bufferOldestAgeS, long bufferDroppedTotal, double replayRate, long collectErrCnt) {}
+                               long bufferOldestAgeS, long bufferDroppedTotal, double replayRate, long collectErrCnt,
+                               String uplinkMode, Integer samplingDivisor, Long journalUnacked, Long journalUnsent,
+                               Long journalCompleteUntilTs, Long journalResent, Long ackRttP95Ms, Long localbusDropped) {
+        /** B02 이전 형식. */
+        public JournalStats(String version, String journalState, long bufferBytes, double bufferRemainH,
+                            long bufferOldestAgeS, long bufferDroppedTotal, double replayRate, long collectErrCnt) {
+            this(version, journalState, bufferBytes, bufferRemainH, bufferOldestAgeS, bufferDroppedTotal, replayRate, collectErrCnt,
+                    null, null, null, null, null, null, null, null);
+        }
+    }
 }

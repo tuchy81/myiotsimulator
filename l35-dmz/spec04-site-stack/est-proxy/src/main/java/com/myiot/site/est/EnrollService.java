@@ -40,15 +40,19 @@ public class EnrollService {
     public X509Certificate enroll(String bearer, byte[] csrBody, String remote) {
         long now = clock.getAsLong();
         String edge = null;
+        Long tokenId = null;
+        String keyFp = null;
         try {
             if (bearer == null || bearer.isBlank()) throw new EstException(401, "token missing");
             Registry.Token t = registry.findToken(tokenHash(bearer.trim()));
             if (t == null) throw new EstException(401, "token unknown");
             edge = t.edgeNodeId();
+            tokenId = t.id();
             if (t.revokedAt() != null) throw new EstException(401, "token revoked");
             if (t.usedAt() != null) throw new EstException(401, "token already used");
             if (t.expiresAt() <= now) throw new EstException(401, "token expired");
             Csr csr = Csr.parse(csrBody);
+            keyFp = keyFingerprint(csr);
             Registry.Edge e = registry.findEdge(edge);
             if (e == null || !e.enabled()) throw new EstException(403, "edge not registered or disabled");
             checkIdentity(csr, e);
@@ -61,11 +65,12 @@ public class EnrollService {
                 registry.releaseToken(t.id()); // PKI 불통으로 토큰을 태우지 않는다
                 throw ex;
             }
-            saved(cert, edge, "enroll", now, remote);
+            // 토큰 사용 기록 (B14 (6)): 시각·출발지 IP·토큰 ID·CSR 공개키 지문
+            saved(cert, edge, "enroll", now, remote, tokenId, keyFp, null);
             registry.markEnrolled(edge);
             return cert;
         } catch (EstException ex) {
-            record(now, edge, "enroll", ex, remote);
+            record(now, edge, "enroll", ex, remote, tokenId, keyFp);
             throw ex;
         }
     }
@@ -87,11 +92,20 @@ public class EnrollService {
             if (e == null || !e.enabled()) throw new EstException(403, "edge not registered or disabled");
             Csr csr = Csr.parse(csrBody);
             checkIdentity(csr, e);
+            // 갱신 횟수 제한 (B14 (9)): 최근 1시간 성공 3회면 429 + Retry-After. 기존 인증서는 그대로 유효
+            long retry = RenewRateLimit.retryAfterSeconds(registry.successTimes(edge, "reenroll", now - RenewRateLimit.WINDOW_MS), now);
+            if (retry > 0) throw new EstException(429, "simplereenroll limit " + RenewRateLimit.LIMIT + " per hour exceeded", retry);
             X509Certificate cert = issuer.issue(csr, e.edgeNodeId(), e.groupId());
-            saved(cert, edge, "reenroll", now, remote);
+            String oldSerial = serialOf(client);
+            saved(cert, edge, "reenroll", now, remote, null, keyFingerprint(csr), null);
+            // 대체된 인증서 표시 (B14 (9) "이전 인증서"): cert.replaced_by + cert_event(action=replace)
+            String newSerial = serialOf(cert);
+            registry.markReplaced(oldSerial, newSerial, now);
+            registry.recordEvent(new Registry.Event(now, edge, "replace", "OK", 200, "replaced by " + newSerial, newSerial, client.getNotAfter().getTime(),
+                    remote, null, null, oldSerial));
             return cert;
         } catch (EstException ex) {
-            record(now, edge, "reenroll", ex, remote);
+            record(now, edge, "reenroll", ex, remote, null, null);
             throw ex;
         }
     }
@@ -108,15 +122,26 @@ public class EnrollService {
         if (!csr.isP256()) throw new EstException(400, "key must be ECDSA P-256 (스펙 00 §7)");
     }
 
-    private void saved(X509Certificate cert, String edge, String action, long now, String remote) {
-        String serial = serialOf(cert);
-        registry.saveCert(serial, edge, cert.getSubjectX500Principal().getName(), cert.getNotBefore().getTime(), cert.getNotAfter().getTime(), action);
-        registry.recordEvent(now, edge, action, "OK", 200, null, serial, cert.getNotAfter().getTime(), remote);
+    /** CSR 공개키(SubjectPublicKeyInfo DER)의 SHA-256 hex. */
+    public static String keyFingerprint(Csr csr) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(csr.publicKey().getEncoded()));
+        } catch (Exception e) {
+            return null;
+        }
     }
 
-    private void record(long now, String edge, String action, EstException ex, String remote) {
+    private void saved(X509Certificate cert, String edge, String action, long now, String remote, Long tokenId, String keyFp, String replaced) {
+        String serial = serialOf(cert);
+        registry.saveCert(serial, edge, cert.getSubjectX500Principal().getName(), cert.getNotBefore().getTime(), cert.getNotAfter().getTime(), action);
+        registry.recordEvent(new Registry.Event(now, edge, action, "OK", 200, tokenId == null ? null : "token id=" + tokenId + " used",
+                serial, cert.getNotAfter().getTime(), remote, tokenId, keyFp, replaced));
+    }
+
+    private void record(long now, String edge, String action, EstException ex, String remote, Long tokenId, String keyFp) {
         try {
-            registry.recordEvent(now, edge, action, ex.status == 503 ? "ERROR" : "DENIED", ex.status, ex.getMessage(), null, null, remote);
+            registry.recordEvent(new Registry.Event(now, edge, action, ex.status == 503 ? "ERROR" : "DENIED", ex.status, ex.getMessage(), null, null, remote,
+                    tokenId, keyFp, null));
         } catch (RuntimeException ignored) {
             // 기록 실패가 응답 코드를 바꾸지 않게 한다
         }

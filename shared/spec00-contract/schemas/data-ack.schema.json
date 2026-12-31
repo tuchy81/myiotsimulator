@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "iiot/v1/{G}/{E}/data/ack (B02, 계약 1.1)",
+  "type": "object",
+  "required": [
+    "v",
+    "edgeNodeId",
+    "ranges",
+    "bridgeTs"
+  ],
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "edgeNodeId": {
+      "type": "string"
+    },
+    "ranges": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "integer"
+        },
+        "minItems": 2,
+        "maxItems": 2
+      }
+    },
+    "bridgeTs": {
+      "type": "integer"
+    },
+    "backfill": {
+      "type": "object",
+      "properties": {
+        "allowed": {
+          "type": "boolean"
+        },
+        "maxKBps": {
+          "type": "integer"
+        }
+      }
+    }
+  }
+}

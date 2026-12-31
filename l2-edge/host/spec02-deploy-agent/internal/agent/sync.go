@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"crypto/ecdsa"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -24,55 +25,187 @@ import (
 	"github.com/myiot/iiot-agent/internal/version"
 )
 
-// BundleMeta 는 bundle.yaml 이다 (CONVENTIONS §8).
+// BundleMeta 는 bundle.yaml 이다 (CONVENTIONS §8, 번들 2.0 은 INTERFACES §1.2).
 type BundleMeta struct {
-	APIVersion  string   `yaml:"apiVersion"`
-	Kind        string   `yaml:"kind"`
-	Version     string   `yaml:"version"`
-	ContractVer string   `yaml:"contractVer"`
-	MinAgentVer string   `yaml:"minAgentVer"`
-	Services    []string `yaml:"services"`
+	APIVersion     string         `yaml:"apiVersion"`
+	Kind           string         `yaml:"kind"`
+	Version        string         `yaml:"version"`
+	ContractVer    string         `yaml:"contractVer"`
+	MinAgentVer    string         `yaml:"minAgentVer"`
+	Services       []string       `yaml:"services"`
+	CollectorHost  *CollectorHost `yaml:"collectorHost"`
+	DriverTemplate string         `yaml:"driverTemplate"`
 }
 
-// Sync 는 스펙 02 §6.2 의 동기화 1회다.
+// CollectorHost 는 공통 번들이 고정한 수집 호스트 이미지다 (B05).
+type CollectorHost struct {
+	Image   string `yaml:"image"`
+	Version string `yaml:"version"`
+}
+
+// 동기화 진행 단계 (B14 (9) 진행 표시).
+const (
+	StepConfig  = "설정 수신"
+	StepSign    = "서명"
+	StepBundle  = "번들"
+	StepDrivers = "드라이버"
+	StepPolicy  = "정책"
+	StepRender  = "렌더링"
+	StepPull    = "이미지 받기"
+	StepUp      = "기동"
+	StepGate    = "헬스 게이트"
+)
+
+// SyncSteps 는 진행 단계 순서다.
+var SyncSteps = []string{StepConfig, StepSign, StepBundle, StepDrivers, StepPolicy, StepRender, StepPull, StepUp, StepGate}
+
+// SyncOpts 는 동기화 1회의 선택이다 (B14 (9)).
+type SyncOpts struct {
+	Trigger     string        // auto | manual
+	Check       bool          // 받아서 검증만 하고 바뀔 것을 보여 준다. 적용하지 않는다
+	RetryFailed bool          // 실패·거부로 기록된 조합도 다시 시도
+	MinGap      time.Duration // >0 이면 잠금을 잡은 뒤 마지막 동기화가 이 시간 안에 끝났으면 건너뛴다 (데몬)
+}
+
+// SyncResult 는 동기화 결과다.
+type SyncResult struct {
+	Skipped bool
+	Changed bool
+	Change  Change
+}
+
+// Change 는 현재 조합과 새 조합의 차이다 (변경 요약).
+type Change struct {
+	From, To        state.Pair
+	BundleFrom      string   `json:"bundleFrom,omitempty"`
+	BundleTo        string   `json:"bundleTo,omitempty"`
+	ProfilesAdded   []string `json:"profilesAdded,omitempty"`
+	ProfilesRemoved []string `json:"profilesRemoved,omitempty"`
+	DriversAdded    []string `json:"driversAdded,omitempty"`
+	DriversRemoved  []string `json:"driversRemoved,omitempty"`
+	DriversUpdated  []string `json:"driversUpdated,omitempty"`
+	Devices         []string `json:"devices,omitempty"`
+	Recreate        []string `json:"recreate,omitempty"`
+}
+
+func (c Change) Empty() bool { return c.From == c.To }
+
+// Text 는 사람이 읽는 변경 요약이다.
+func (c Change) Text() string {
+	if c.Empty() {
+		return "변경 없음\n"
+	}
+	var b strings.Builder
+	f := func(k string, v []string) {
+		if len(v) > 0 {
+			fmt.Fprintf(&b, "  %-14s %s\n", k, strings.Join(v, ", "))
+		}
+	}
+	if c.From.DeployRev != c.To.DeployRev {
+		fmt.Fprintf(&b, "  %-14s %s → %s\n", "공통 번들", label(c.BundleFrom, c.From.DeployRev), label(c.BundleTo, c.To.DeployRev))
+	}
+	if c.From.ConfigRev != c.To.ConfigRev {
+		fmt.Fprintf(&b, "  %-14s %s → %s\n", "엣지 설정", short12(c.From.ConfigRev), short12(c.To.ConfigRev))
+	}
+	f("프로파일 추가", c.ProfilesAdded)
+	f("프로파일 제거", c.ProfilesRemoved)
+	f("드라이버 추가", c.DriversAdded)
+	f("드라이버 제거", c.DriversRemoved)
+	f("드라이버 갱신", c.DriversUpdated)
+	f("바뀐 장치", c.Devices)
+	f("다시 만들 서비스", c.Recreate)
+	return b.String()
+}
+
+func label(ver, digest string) string {
+	if digest == "" {
+		return "(없음)"
+	}
+	if ver != "" {
+		return ver + " (" + short12(digest) + ")"
+	}
+	return short12(digest)
+}
+
+// short12 는 "sha256:" 뒤 7자 (ui 표기).
+func short12(d string) string {
+	d = strings.TrimPrefix(d, "sha256:")
+	if len(d) > 7 {
+		return d[:7]
+	}
+	if d == "" {
+		return "-"
+	}
+	return d
+}
+
+// Sync 는 스펙 02 §6.2 의 동기화 1회다 (데몬·enroll 이 부른다).
 func (a *Agent) Sync(ctx context.Context) error {
+	_, err := a.SyncWith(ctx, SyncOpts{Trigger: "auto"})
+	return err
+}
+
+func cloneState(st *state.State) *state.State {
+	b, _ := json.Marshal(st)
+	var c state.State
+	json.Unmarshal(b, &c)
+	return &c
+}
+
+// SyncWith 는 선택을 받아 동기화한다. Check 면 상태를 바꾸지 않는다.
+func (a *Agent) SyncWith(ctx context.Context, o SyncOpts) (*SyncResult, error) {
+	res := &SyncResult{}
+	if o.Trigger == "" {
+		o.Trigger = "auto"
+	}
 	cfg, err := a.loadConfig()
 	if err != nil {
-		return exitErr(ExitBundle, "등록되지 않았다 (enroll 먼저): %v", err)
+		return res, exitErr(ExitBundle, "등록되지 않았다 (enroll 먼저): %v", err)
 	}
 	cert, err := a.LoadCert()
 	if err != nil {
-		return exitErr(ExitBundle, "엣지 인증서가 없다 (enroll 먼저)")
+		return res, exitErr(ExitBundle, "엣지 인증서가 없다 (enroll 먼저)")
 	}
 	unlock, err := a.lock(true)
 	if err != nil {
-		return exitErr(ExitBundle, "lock: %v", err)
+		return res, err
 	}
 	defer unlock()
 	st, err := a.loadState()
 	if err != nil {
-		return exitErr(ExitBundle, "%v", err)
+		return res, exitErr(ExitBundle, "%v", err)
+	}
+	if o.MinGap > 0 && st.LastSyncEndTs > 0 && a.Now().Sub(time.UnixMilli(st.LastSyncEndTs)) < o.MinGap {
+		// 기다리는 동안 수동 동기화가 끝났다: 다음 자동 동기화는 그 시점 + 간격 (B14 (9))
+		res.Skipped = true
+		return res, nil
+	}
+	reg, err := a.registry(cfg)
+	if err != nil {
+		return res, exitErr(ExitBundle, "%v", err)
+	}
+	if o.Check {
+		return a.syncCheck(ctx, cfg, cert.Subject.CommonName, st, reg, o)
 	}
 	defer a.saveState(st)
+	began := a.Now()
 
 	a.recoverInterrupted(st)
 	if st.State == state.Unenrolled {
 		st.State = state.Enrolled
 	}
-	reg, err := a.registry(cfg)
-	if err != nil {
-		return exitErr(ExitBundle, "%v", err)
-	}
 	st.LastSyncTs = a.Now().UnixMilli()
-	cand, fetchErr := a.resolve(ctx, cfg, cert.Subject.CommonName, st, reg)
+	cand, fetchErr := a.resolve(ctx, cfg, cert.Subject.CommonName, st, reg, o, false)
 	if fetchErr != nil {
 		st.LastSyncError = fetchErr.Error()
 		a.logf("동기화: %v", fetchErr)
 	} else {
 		st.LastSyncError = ""
 	}
+	res.Change = a.diff(st.Pair, cand)
 
 	var applyErr error
+	result := "no_change"
 	switch {
 	case cand.Empty():
 		// 적용할 것이 아직 없다 (첫 등록에서 번들을 받지 못함)
@@ -80,10 +213,22 @@ func (a *Agent) Sync(ctx context.Context) error {
 			a.finish(st, state.Enrolled)
 		}
 	case cand == st.Pair || oci.IsUnreachable(fetchErr):
-		// 둘 다 그대로이거나 레지스트리에 닿지 않는다: 현재 릴리스로 어긋남만 바로잡는다 (§6.2-3, 4)
+		// 그대로이거나 레지스트리에 닿지 않는다: 현재 릴리스로 어긋남만 바로잡는다 (§6.2-3, 4)
+		res.Change = a.diff(st.Pair, st.Pair)
 		applyErr = a.reconcile(ctx, cfg, st)
 	default:
+		res.Changed = true
+		if t := res.Change.Text(); t != "" {
+			a.logf("변경 요약:\n%s", strings.TrimRight(t, "\n"))
+		}
 		applyErr = a.apply(ctx, cfg, st, cand)
+		result = "ok"
+		if applyErr != nil {
+			result = "failed"
+			if st.LastApply != nil && st.LastApply.Result != "ok" {
+				result = st.LastApply.Result
+			}
+		}
 	}
 	if st.InvalidConfig != "" && (st.State == state.Running || st.State == state.Degraded || st.State == state.Syncing) {
 		a.finish(st, state.ConfigInvalid)
@@ -94,13 +239,180 @@ func (a *Agent) Sync(ctx context.Context) error {
 	if st.State == state.Syncing { // 안전망: SYNCING 으로 끝나지 않는다
 		st.Recover()
 	}
+	if fetchErr != nil && result == "no_change" {
+		result = "failed"
+	}
+	summary := ""
+	if err := firstErr(applyErr, fetchErr); err != nil {
+		summary = err.Error()
+	} else if res.Changed {
+		summary = strings.TrimSpace(strings.ReplaceAll(res.Change.Text(), "\n", "; "))
+	}
+	if len(summary) > 300 {
+		summary = summary[:300]
+	}
+	st.LastSyncEndTs = a.Now().UnixMilli()
+	st.AddSync(state.SyncRecord{Ts: began.UnixMilli(), EndTs: st.LastSyncEndTs, Trigger: o.Trigger, Result: result, Summary: summary, Pair: st.Pair})
 	if applyErr != nil {
-		return applyErr
+		return res, applyErr
 	}
 	if fetchErr != nil {
-		return &ExitError{Code: ExitBundle, Err: fetchErr}
+		return res, &ExitError{Code: ExitBundle, Err: fetchErr}
+	}
+	return res, nil
+}
+
+func firstErr(errs ...error) error {
+	for _, e := range errs {
+		if e != nil {
+			return e
+		}
 	}
 	return nil
+}
+
+// syncCheck 는 sync --check 다: 받아서 검증하고 바뀔 것만 알려 준다. 상태·컨테이너는 바꾸지 않는다 (S2-32).
+// 검증을 통과한 아티팩트는 디스크(releases, drivers)에 풀어 두지만 current 링크와 컨테이너는 건드리지 않는다.
+func (a *Agent) syncCheck(ctx context.Context, cfg *config.Agent, certCN string, st *state.State, reg *oci.Client, o SyncOpts) (*SyncResult, error) {
+	res := &SyncResult{}
+	cp := cloneState(st)
+	cp.Recover()
+	cand, err := a.resolve(ctx, cfg, certCN, cp, reg, o, true)
+	if !cand.Empty() && cand != st.Pair && !oci.IsUnreachable(err) {
+		res.Changed = true
+		res.Change = a.diff(st.Pair, cand)
+	} else {
+		res.Change = a.diff(st.Pair, st.Pair)
+	}
+	if err != nil {
+		return res, &ExitError{Code: ExitBundle, Err: err}
+	}
+	return res, nil
+}
+
+// diff 는 변경 요약을 만든다. 디스크에 있는 엣지 설정·번들·드라이버 팩으로 계산한다.
+func (a *Agent) diff(from, to state.Pair) Change {
+	c := Change{From: from, To: to}
+	if from == to || to.Empty() {
+		c.To = from
+		return c
+	}
+	if m, err := a.bundleMeta(from.DeployRev); err == nil {
+		c.BundleFrom = m.Version
+	}
+	if m, err := a.bundleMeta(to.DeployRev); err == nil {
+		c.BundleTo = m.Version
+	}
+	var ecFrom, ecTo *edgeconfig.EdgeConfig
+	if from.ConfigRev != "" {
+		ecFrom, _ = a.loadEdgeConfig(from.ConfigRev)
+	}
+	ecTo, _ = a.loadEdgeConfig(to.ConfigRev)
+	recreate := map[string]bool{}
+	if ecTo != nil {
+		var oldP []string
+		if ecFrom != nil {
+			oldP = ecFrom.Profiles
+		}
+		c.ProfilesAdded, c.ProfilesRemoved = setDiff(oldP, ecTo.Profiles)
+		for _, d := range deviceDiff(ecFrom, ecTo) {
+			c.Devices = append(c.Devices, d.id)
+			for _, cn := range d.connectors {
+				recreate[driverService(cn)] = true
+			}
+		}
+	}
+	fm, tm := from.Drivers.Map(), to.Drivers.Map()
+	for n, d := range tm {
+		od, ok := fm[n]
+		switch {
+		case !ok:
+			c.DriversAdded = append(c.DriversAdded, n+"@"+a.driverVersion(n, d))
+			recreate[driverService(n)] = true
+		case od != d:
+			c.DriversUpdated = append(c.DriversUpdated, n+" "+a.driverVersion(n, od)+"→"+a.driverVersion(n, d))
+			recreate[driverService(n)] = true
+		}
+	}
+	for n := range fm {
+		if _, ok := tm[n]; !ok {
+			c.DriversRemoved = append(c.DriversRemoved, n)
+		}
+	}
+	if from.DeployRev != to.DeployRev {
+		recreate = map[string]bool{"(번들의 바뀐 서비스 전부)": true}
+	}
+	for _, p := range c.ProfilesAdded {
+		if strings.HasPrefix(p, "conn-") {
+			recreate[driverService(p[5:])] = true
+		}
+	}
+	for s := range recreate {
+		c.Recreate = append(c.Recreate, s)
+	}
+	sort.Strings(c.DriversAdded)
+	sort.Strings(c.DriversRemoved)
+	sort.Strings(c.DriversUpdated)
+	sort.Strings(c.Recreate)
+	return c
+}
+
+func driverService(name string) string { return "collector-" + name }
+
+func setDiff(old, new []string) (added, removed []string) {
+	o, n := map[string]bool{}, map[string]bool{}
+	for _, x := range old {
+		o[x] = true
+	}
+	for _, x := range new {
+		n[x] = true
+		if !o[x] {
+			added = append(added, x)
+		}
+	}
+	for _, x := range old {
+		if !n[x] {
+			removed = append(removed, x)
+		}
+	}
+	return
+}
+
+type devChange struct {
+	id         string
+	connectors []string
+}
+
+func deviceDiff(from, to *edgeconfig.EdgeConfig) []devChange {
+	enc := func(c *edgeconfig.EdgeConfig) map[string][2]string {
+		out := map[string][2]string{}
+		if c == nil {
+			return out
+		}
+		files, _ := render.Connectors(c)
+		for _, d := range c.Devices {
+			out[d.DeviceID] = [2]string{d.Connector, string(files[d.DeviceID+".yaml"])}
+		}
+		return out
+	}
+	o, n := enc(from), enc(to)
+	var out []devChange
+	for id, v := range n {
+		if ov, ok := o[id]; !ok || ov[1] != v[1] {
+			dc := devChange{id: id, connectors: []string{v[0]}}
+			if ok && ov[0] != v[0] {
+				dc.connectors = append(dc.connectors, ov[0])
+			}
+			out = append(out, dc)
+		}
+	}
+	for id, v := range o {
+		if _, ok := n[id]; !ok {
+			out = append(out, devChange{id: id, connectors: []string{v[0]}})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].id < out[j].id })
+	return out
 }
 
 // finish 는 전이 표를 지키며 목표 상태로 간다 (필요하면 SYNCING 을 거친다).
@@ -153,14 +465,19 @@ func (e *configInvalidError) Error() string { return "edge config invalid: " + e
 
 // resolve 는 레지스트리를 보고 적용할 조합을 정한다. 새 것을 받으면 서명·검증을 끝내고 디스크에 둔다.
 // 오류가 있어도 돌려주는 조합은 항상 적용해도 되는 것이다 (검증에 실패한 쪽은 현재 값을 유지).
-func (a *Agent) resolve(ctx context.Context, cfg *config.Agent, certCN string, st *state.State, reg *oci.Client) (state.Pair, error) {
+// dry 면 상태 파일에 쓰지 않는다 (sync --check).
+func (a *Agent) resolve(ctx context.Context, cfg *config.Agent, certCN string, st *state.State, reg *oci.Client, o SyncOpts, dry bool) (state.Pair, error) {
 	cand := st.Pair
 	var cfgErr, bundleErr error
 	pubs, err := oci.LoadPublicKeys(a.P.CosignPub())
 	if err != nil {
+		a.progress(StepSign, "fail", "cosign.pub")
 		return cand, fmt.Errorf("cosign 공개키를 읽을 수 없다: %v", err)
 	}
 	markSyncing := func() {
+		if dry {
+			return
+		}
 		if st.State != state.Syncing {
 			a.finish(st, state.Syncing)
 			a.saveState(st)
@@ -168,19 +485,24 @@ func (a *Agent) resolve(ctx context.Context, cfg *config.Agent, certCN string, s
 	}
 
 	// 1. 엣지 설정 번들
+	a.progress(StepConfig, "start", "")
 	cfgRepo := oci.ConfigRepo(cfg.EdgeNodeID)
 	cfgDigest, err := reg.Resolve(ctx, oci.Ref{Registry: cfg.Registry, Repo: cfgRepo, Tag: oci.ConfigTag})
 	switch {
 	case oci.IsUnreachable(err):
+		a.progress(StepConfig, "fail", "레지스트리에 닿지 않음")
 		return cand, err
 	case err != nil:
 		cfgErr = fmt.Errorf("edge config %s: %v", cfgRepo, err)
 	case cfgDigest == st.ConfigRev:
 		st.InvalidConfig, st.InvalidConfigReason = "", ""
-	case cfgDigest == st.InvalidConfig:
+		a.progress(StepConfig, "ok", "변경 없음 "+short12(cfgDigest))
+		a.progress(StepSign, "ok", "")
+	case cfgDigest == st.InvalidConfig && !o.RetryFailed:
 		cfgErr = &configInvalidError{st.InvalidConfigReason}
 	default:
 		markSyncing()
+		a.progress(StepConfig, "ok", "새 설정 "+short12(cfgDigest))
 		err := a.fetchConfig(ctx, reg, cfg, certCN, cfgRepo, cfgDigest, pubs)
 		if oci.IsUnreachable(err) {
 			return cand, err
@@ -190,10 +512,15 @@ func (a *Agent) resolve(ctx context.Context, cfg *config.Agent, certCN string, s
 			st.InvalidConfig, st.InvalidConfigReason = cfgDigest, err.Error()
 			cfgErr = &configInvalidError{err.Error()}
 			a.logf("엣지 설정 %s 거부: %v", short(cfgDigest), err)
+			a.progress(StepSign, "fail", err.Error())
 		} else {
 			st.InvalidConfig, st.InvalidConfigReason = "", ""
 			cand.ConfigRev = cfgDigest
+			a.progress(StepSign, "ok", "엣지 설정 서명·검증 통과")
 		}
+	}
+	if cfgErr != nil && cand.ConfigRev == st.ConfigRev {
+		a.progress(StepConfig, "fail", cfgErr.Error())
 	}
 	if cand.ConfigRev == "" {
 		if cfgErr == nil {
@@ -210,13 +537,15 @@ func (a *Agent) resolve(ctx context.Context, cfg *config.Agent, certCN string, s
 	bDigest, err := reg.Resolve(ctx, oci.Ref{Registry: cfg.Registry, Repo: oci.BundleRepo, Tag: ec.Ring})
 	switch {
 	case oci.IsUnreachable(err):
+		a.progress(StepBundle, "fail", "레지스트리에 닿지 않음")
 		return st.Pair, err
 	case err != nil:
 		bundleErr = fmt.Errorf("bundle %s:%s: %v", oci.BundleRepo, ec.Ring, err)
 	case bDigest == st.DeployRev:
-	case st.Rejected[bDigest] != "":
+		a.progress(StepBundle, "ok", "변경 없음 "+short12(bDigest))
+	case st.Rejected[bDigest] != "" && !o.RetryFailed:
 		bundleErr = fmt.Errorf("bundle %s rejected: %s", short(bDigest), st.Rejected[bDigest])
-	case st.IsFailed(state.Pair{DeployRev: bDigest, ConfigRev: cand.ConfigRev}):
+	case st.IsFailed(state.Pair{DeployRev: bDigest, ConfigRev: cand.ConfigRev}) && !o.RetryFailed:
 		// 같은 다이제스트는 다시 시도하지 않는다 (스펙 02 §6.3-6)
 		bundleErr = fmt.Errorf("bundle %s failed the health gate before; not retried", short(bDigest))
 	default:
@@ -226,23 +555,64 @@ func (a *Agent) resolve(ctx context.Context, cfg *config.Agent, certCN string, s
 			return st.Pair, err
 		}
 		if err != nil {
-			st.Reject(bDigest, err.Error())
+			if !dry || !paths.ValidDigest(bDigest) {
+				st.Reject(bDigest, err.Error())
+			}
 			bundleErr = fmt.Errorf("bundle %s rejected: %v", short(bDigest), err)
 			a.logf("번들 %s 거부: %v", short(bDigest), err)
 		} else {
 			cand.DeployRev = bDigest
+			a.progress(StepBundle, "ok", "새 번들 "+short12(bDigest))
 		}
 	}
-	if cand != st.Pair && !cand.Empty() && st.IsFailed(cand) {
+	if bundleErr != nil {
+		a.progress(StepBundle, "fail", bundleErr.Error())
+	}
+	if cand.DeployRev == "" {
+		return cand, firstErr(bundleErr, cfgErr)
+	}
+
+	// 3. 드라이버 팩 (B05 (5) 1–4)
+	drivers, drvWarn, drvErr := a.resolveDrivers(ctx, reg, cfg, st, ec, cand.DeployRev, o, dry, markSyncing)
+	if oci.IsUnreachable(drvErr) {
+		return st.Pair, drvErr
+	}
+	if drvErr != nil {
+		a.progress(StepDrivers, "fail", drvErr.Error())
+		a.logf("드라이버: %v", drvErr)
+		return st.Pair, drvErr
+	}
+	cand.Drivers = drivers
+	if drvWarn != nil {
+		a.progress(StepDrivers, "fail", drvWarn.Error())
+	} else {
+		a.progress(StepDrivers, "ok", strings.Join(drivers.Names(), ", "))
+	}
+
+	// 4. 합친 compose 에 R1–R12 (B05 (5) 6)
+	if err := a.checkMergedPolicy(cand, ec); err != nil {
+		a.progress(StepPolicy, "fail", err.Error())
+		return st.Pair, err
+	}
+	a.progress(StepPolicy, "ok", "R1–R12")
+
+	if cand != st.Pair && !cand.Empty() && st.IsFailed(cand) && !o.RetryFailed {
 		if bundleErr == nil {
 			bundleErr = fmt.Errorf("release %s with config %s failed before; not retried", short(cand.DeployRev), short(cand.ConfigRev))
 		}
 		return st.Pair, bundleErr
 	}
-	if bundleErr != nil {
-		return cand, bundleErr
+	if o.RetryFailed && cand != st.Pair {
+		// 다시 시도한다: 실패 기록에서 지운다
+		var keep []string
+		for _, k := range st.Failed {
+			if k != cand.Key() {
+				keep = append(keep, k)
+			}
+		}
+		st.Failed = keep
 	}
-	return cand, cfgErr
+	return cand, firstErr(bundleErr, drvWarn, cfgErr)
 }
 
 // fetchConfig: 서명 검증 → 받기 → 스키마 검증 → edgeNodeId = 인증서 CN 확인 → 저장.
@@ -278,7 +648,7 @@ func (a *Agent) loadEdgeConfig(digest string) (*edgeconfig.EdgeConfig, error) {
 	return edgeconfig.Parse(b)
 }
 
-// fetchBundle: 서명 검증 → 받기 → (메모리에서) 정책 R1–R11, minAgentVer 확인 → /opt/iiot/releases/{digest} 에 푼다.
+// fetchBundle: 서명 검증 → 받기 → (메모리에서) 정책 R1–R12, minAgentVer 확인 → /opt/iiot/releases/{digest} 에 푼다.
 // 서명이나 정책에 실패한 번들은 디스크에 풀지 않는다 (스펙 02 §7).
 func (a *Agent) fetchBundle(ctx context.Context, reg *oci.Client, cfg *config.Agent, digest string, pubs []*ecdsa.PublicKey) error {
 	if !paths.ValidDigest(digest) {
@@ -287,6 +657,7 @@ func (a *Agent) fetchBundle(ctx context.Context, reg *oci.Client, cfg *config.Ag
 	if err := oci.Verify(ctx, reg, cfg.Registry, oci.BundleRepo, digest, pubs); err != nil {
 		return err
 	}
+	a.progress(StepSign, "ok", "공통 번들 서명 통과")
 	tgz, err := oci.FetchArtifact(ctx, reg, cfg.Registry, oci.BundleRepo, digest, oci.ArtifactBundle, oci.MediaBundleLayer, oci.MaxBundleBytes)
 	if err != nil {
 		return err
@@ -313,6 +684,14 @@ func (a *Agent) fetchBundle(ctx context.Context, reg *oci.Client, cfg *config.Ag
 	if !ok {
 		return fmt.Errorf("bundle requires agent >= %s (this is %s)", meta.MinAgentVer, version.Version)
 	}
+	if meta.DriverTemplate != "" {
+		if oci.FindFile(files, filepath.Clean(meta.DriverTemplate)) == nil {
+			return fmt.Errorf("bundle.yaml driverTemplate %s not found in bundle", meta.DriverTemplate)
+		}
+		if meta.CollectorHost == nil || meta.CollectorHost.Image == "" || meta.CollectorHost.Version == "" {
+			return errors.New("bundle.yaml collectorHost.image and version are required with driverTemplate")
+		}
+	}
 	dir := a.P.ReleaseDir(digest)
 	tmp := dir + ".tmp"
 	os.RemoveAll(tmp)
@@ -338,59 +717,105 @@ func parseBundleMeta(b []byte) (*BundleMeta, error) {
 	return &m, nil
 }
 
-// renderRelease 는 릴리스 디렉터리에 render/ 를 만들고 신뢰 키를 맞춘다 (스펙 02 §6.4).
-func (a *Agent) renderRelease(ctx context.Context, cfg *config.Agent, p state.Pair) (connChanged bool, err error) {
-	dir := a.P.ReleaseDir(p.DeployRev)
-	meta, err := func() (*BundleMeta, error) {
-		b, err := os.ReadFile(filepath.Join(dir, "bundle.yaml"))
-		if err != nil {
-			return nil, err
-		}
-		return parseBundleMeta(b)
-	}()
+func (a *Agent) bundleMeta(digest string) (*BundleMeta, error) {
+	if digest == "" {
+		return nil, errors.New("no bundle")
+	}
+	b, err := os.ReadFile(filepath.Join(a.P.ReleaseDir(digest), "bundle.yaml"))
 	if err != nil {
-		return false, err
+		return nil, err
+	}
+	return parseBundleMeta(b)
+}
+
+// renderResult 는 렌더링으로 바뀐 것이다. 재시작할 서비스를 고르는 데 쓴다.
+type renderResult struct {
+	Changes         []render.DeviceChange
+	LocalbusChanged bool
+	UplinkChanged   bool
+}
+
+// renderRelease 는 릴리스 디렉터리에 render/ 를 만들고 신뢰 키를 맞춘다 (스펙 02 §6.4, 드라이버는 INTERFACES §1.3).
+func (a *Agent) renderRelease(ctx context.Context, cfg *config.Agent, p state.Pair) (renderResult, error) {
+	var rr renderResult
+	dir := a.P.ReleaseDir(p.DeployRev)
+	meta, err := a.bundleMeta(p.DeployRev)
+	if err != nil {
+		return rr, err
 	}
 	ec, err := a.loadEdgeConfig(p.ConfigRev)
 	if err != nil {
-		return false, err
+		return rr, err
 	}
-	connChanged, err = render.Render(dir, render.Input{Registry: cfg.Registry, ContractVer: meta.ContractVer, Config: ec})
+	rr.Changes, err = render.RenderDetail(dir, render.Input{Registry: cfg.Registry, ContractVer: meta.ContractVer, Config: ec})
 	if err != nil {
-		return connChanged, err
+		return rr, err
+	}
+	if rr.UplinkChanged, err = render.Uplink(dir, ec); err != nil {
+		return rr, err
+	}
+	rr.LocalbusChanged, err = a.renderDrivers(dir, meta, ec, p.Drivers)
+	if err != nil {
+		return rr, err
 	}
 	if err := render.SyncTrust(filepath.Join(dir, "trust"), a.P.TrustDir()); err != nil {
-		return connChanged, err
+		return rr, err
 	}
 	// 레지스트리 고정: 치환을 끝낸 이미지가 모두 agent.yaml 의 레지스트리를 가리켜야 한다 (스펙 02 §7)
 	images, err := a.Docker.ComposeImages(ctx, dockerx.Project{Dir: dir})
 	if err != nil {
-		return connChanged, fmt.Errorf("compose config: %v", err)
+		return rr, fmt.Errorf("compose config: %v", err)
 	}
 	for _, img := range images {
 		if !strings.HasPrefix(img, cfg.Registry+"/") {
-			return connChanged, &pinError{img}
+			return rr, &pinError{img}
 		}
 	}
-	return connChanged, nil
+	return rr, nil
 }
 
 type pinError struct{ image string }
 
 func (e *pinError) Error() string { return "image " + e.image + " is not from the configured registry" }
 
+// restartTargets 는 compose 가 다시 만들지 않았을 때 재시작할 서비스다:
+// 커넥터 파일이 바뀐 장치의 수집 서비스, command 가 걸린 장치면 cmd, 로컬 버스 ACL·비밀번호가 바뀌면 localbus.
+func restartTargets(rr renderResult) map[string]bool {
+	t := map[string]bool{}
+	for _, c := range rr.Changes {
+		if c.OldConnector != "" {
+			t[driverService(c.OldConnector)] = true
+		}
+		if c.NewConnector != "" {
+			t[driverService(c.NewConnector)] = true
+		}
+		if c.Command {
+			t["cmd"] = true
+		}
+	}
+	if rr.LocalbusChanged {
+		t["localbus"] = true // INTERFACES §1.3: --force-recreate 가 아니라 restart localbus
+	}
+	if rr.UplinkChanged {
+		t[UplinkService] = true // render/uplink.yaml (태그 그룹·subscribeCmd) 를 다시 읽게 한다
+	}
+	return t
+}
+
 // reconcile 은 현재 릴리스로 `up -d --wait --remove-orphans` 만 다시 실행한다.
 func (a *Agent) reconcile(ctx context.Context, cfg *config.Agent, st *state.State) error {
 	if st.Pair.Empty() {
 		return nil
 	}
-	if _, err := a.renderRelease(ctx, cfg, st.Pair); err != nil {
+	rr, err := a.renderRelease(ctx, cfg, st.Pair)
+	if err != nil {
 		a.logf("렌더링 실패 (현재 릴리스): %v", err)
 	}
 	if err := a.pointCurrent(st.DeployRev); err != nil {
 		return exitErr(ExitApply, "current link: %v", err)
 	}
 	start := a.Now()
+	a.ensureStatusDir()
 	if err := a.Docker.ComposeUp(ctx, a.project(), cfg.HealthGateSeconds); err != nil {
 		a.logf("현재 릴리스 재적용 실패: %v", err)
 		if st.State == state.Running {
@@ -399,23 +824,24 @@ func (a *Agent) reconcile(ctx context.Context, cfg *config.Agent, st *state.Stat
 		st.DegradedReasons = []string{"compose up failed for current release"}
 		return exitErr(ExitApply, "현재 릴리스를 올리지 못했다: %v", err)
 	}
-	if err := a.settle(ctx, cfg, start, false); err != nil {
+	if err := a.settle(ctx, cfg, start, false, restartTargets(rr)); err != nil {
 		a.logf("정리 실패: %v", err)
 	}
 	return nil
 }
 
 // apply 는 스펙 02 §6.3 이다. 실패하면 직전 조합으로 되돌린다.
+// 드라이버만 헬스 게이트를 통과하지 못하면 그 드라이버만 직전 다이제스트로 되돌린다 (B05 (5) 7, S3-22).
 //
 // current 링크는 `up` 직전에 새 릴리스로 바꾼다. 번들 compose 가 /opt/iiot/current/... 를 마운트하므로
-// 컨테이너를 만들 때 링크가 이미 새 릴리스를 가리켜야 하기 때문이다. 적용 결과(deployRev, configRev)는
+// 컨테이너를 만들 때 링크가 이미 새 릴리스를 가리켜야 하기 때문이다. 적용 결과(deployRev, configRev, drivers)는
 // 성공한 뒤에만 state.json 에 적고, 실패하면 링크를 직전 릴리스로 되돌린다.
 func (a *Agent) apply(ctx context.Context, cfg *config.Agent, st *state.State, cand state.Pair) error {
 	old := st.Pair
 	a.finish(st, state.Syncing)
 	st.Pending = &cand
 	a.saveState(st)
-	a.logf("적용 시작: deployRev=%s configRev=%s", short(cand.DeployRev), short(cand.ConfigRev))
+	a.logf("적용 시작: deployRev=%s configRev=%s drivers=%s", short(cand.DeployRev), short(cand.ConfigRev), cand.Drivers)
 
 	fail := func(markFailed bool, code int, cause error) error {
 		a.logf("적용 실패: %v", cause)
@@ -452,30 +878,60 @@ func (a *Agent) apply(ctx context.Context, cfg *config.Agent, st *state.State, c
 		return exitErr(code, "적용 실패, 직전 릴리스로 되돌렸다: %v", cause)
 	}
 
-	connChanged, err := a.renderRelease(ctx, cfg, cand)
+	rr, err := a.renderRelease(ctx, cfg, cand)
 	if err != nil {
+		a.progress(StepRender, "fail", err.Error())
 		var pe *pinError
 		if errors.As(err, &pe) {
 			st.Reject(cand.DeployRev, err.Error())
 		}
 		return fail(false, ExitBundle, err)
 	}
+	a.progress(StepRender, "ok", "")
 	if err := a.pointCurrent(cand.DeployRev); err != nil {
 		return fail(false, ExitBundle, err)
 	}
 	start := a.Now()
 	if err := a.Docker.ComposePull(ctx, a.project()); err != nil {
+		a.progress(StepPull, "fail", err.Error())
 		return fail(false, ExitBundle, fmt.Errorf("compose pull: %v", err))
 	}
+	a.progress(StepPull, "ok", "")
+	a.progress(StepUp, "start", "")
+	a.ensureStatusDir()
 	if err := a.Docker.ComposeUp(ctx, a.project(), cfg.HealthGateSeconds); err != nil {
+		a.progress(StepUp, "fail", err.Error())
+		if p, names, perr := a.driverRollback(ctx, cfg, st, old, cand, start); p != nil {
+			return a.finishPartial(cfg, st, old, *p, names, err)
+		} else if perr != nil {
+			a.logf("드라이버 단위 되돌리기 실패: %v", perr)
+		}
 		return fail(true, ExitApply, fmt.Errorf("health gate: %v", err))
 	}
-	if err := a.settle(ctx, cfg, start, connChanged || cand.DeployRev != old.DeployRev); err != nil {
+	a.progress(StepUp, "ok", "")
+	if err := a.settle(ctx, cfg, start, cand.DeployRev != old.DeployRev, restartTargets(rr)); err != nil {
+		a.progress(StepGate, "fail", err.Error())
 		return fail(true, ExitApply, fmt.Errorf("health gate: %v", err))
 	}
+	a.progress(StepGate, "ok", "")
+	a.commit(cfg, st, old, cand, &state.ApplyResult{Ts: a.Now().UnixMilli(), Pair: cand, Result: "ok"})
+	a.logf("적용 완료: deployRev=%s configRev=%s", short(cand.DeployRev), short(cand.ConfigRev))
+	return nil
+}
 
+// commit 은 적용 성공을 기록한다.
+func (a *Agent) commit(cfg *config.Agent, st *state.State, old, cand state.Pair, res *state.ApplyResult) {
 	if !old.Empty() && old != cand {
-		st.Previous = &old
+		p := old
+		st.Previous = &p
+	}
+	for n, d := range old.Drivers.Map() {
+		if cand.Drivers.Get(n) != d {
+			if st.PrevDrivers == nil {
+				st.PrevDrivers = map[string]string{}
+			}
+			st.PrevDrivers[n] = d
+		}
 	}
 	st.Pair = cand
 	if ec, err := a.loadEdgeConfig(cand.ConfigRev); err == nil {
@@ -483,17 +939,24 @@ func (a *Agent) apply(ctx context.Context, cfg *config.Agent, st *state.State, c
 	}
 	st.Pending = nil
 	st.DegradedReasons = nil
-	st.LastApply = &state.ApplyResult{Ts: a.Now().UnixMilli(), Pair: cand, Result: "ok"}
+	st.LastApply = res
 	a.finish(st, state.Running)
 	a.saveState(st)
 	a.prune(cfg, st)
-	a.logf("적용 완료: deployRev=%s configRev=%s", short(cand.DeployRev), short(cand.ConfigRev))
-	return nil
+}
+
+// finishPartial 은 드라이버만 되돌린 적용을 기록한다. 나머지는 새 조합으로 돈다. 종료 코드 21.
+func (a *Agent) finishPartial(cfg *config.Agent, st *state.State, old, applied state.Pair, names []string, cause error) error {
+	msg := fmt.Sprintf("드라이버 %s 가 헬스 게이트를 통과하지 못해 직전 버전으로 되돌렸다", strings.Join(names, ", "))
+	a.logf("%s: %v", msg, cause)
+	a.progress(StepGate, "fail", msg)
+	a.commit(cfg, st, old, applied, &state.ApplyResult{Ts: a.Now().UnixMilli(), Pair: applied, Result: "partial", Message: msg})
+	return exitErr(ExitApply, "%s (%v)", msg, cause)
 }
 
 // activate 는 이미 디스크에 있는 조합을 올린다 (롤백 경로). pull 은 하지 않는다.
 func (a *Agent) activate(ctx context.Context, cfg *config.Agent, p state.Pair, restartAll bool) error {
-	connChanged, err := a.renderRelease(ctx, cfg, p)
+	rr, err := a.renderRelease(ctx, cfg, p)
 	if err != nil {
 		return err
 	}
@@ -501,19 +964,21 @@ func (a *Agent) activate(ctx context.Context, cfg *config.Agent, p state.Pair, r
 		return err
 	}
 	start := a.Now()
+	a.ensureStatusDir()
 	if err := a.Docker.ComposeUp(ctx, a.project(), cfg.HealthGateSeconds); err != nil {
 		return err
 	}
-	_, _ = connChanged, restartAll
-	return a.settle(ctx, cfg, start, true)
+	_ = restartAll
+	return a.settle(ctx, cfg, start, true, restartTargets(rr))
 }
 
 // settle 은 `up` 뒤의 마무리다.
 //  1. 꺼진 프로파일의 서비스 컨테이너를 지운다 (--remove-orphans 는 compose 에 정의된 서비스를 지우지 않는다).
-//  2. 릴리스나 커넥터 설정이 바뀌었는데 compose 가 다시 만들지 않은 컨테이너 가운데 /opt/iiot 아래를
-//     마운트한 것을 재시작한다 (bind mount 는 시작 시점의 링크 대상을 잡고 있다).
+//  2. compose 가 다시 만들지 않은 컨테이너 가운데 재시작할 것을 재시작한다:
+//     릴리스가 바뀌었으면(restartAll) /opt/iiot 아래를 마운트한 것 전부 (bind mount 는 시작 시점의 링크 대상을 잡고 있다),
+//     아니면 targets (설정이 바뀐 수집 서비스, cmd, localbus) 만.
 //  3. 재시작했으면 헬스 게이트 시간 안에 모두 healthy 인지 다시 본다.
-func (a *Agent) settle(ctx context.Context, cfg *config.Agent, start time.Time, mountsChanged bool) error {
+func (a *Agent) settle(ctx context.Context, cfg *config.Agent, start time.Time, restartAll bool, targets map[string]bool) error {
 	active, err := a.Docker.ComposeServices(ctx, a.project())
 	if err != nil {
 		return err
@@ -535,7 +1000,7 @@ func (a *Agent) settle(ctx context.Context, cfg *config.Agent, start time.Time, 
 			}
 			continue
 		}
-		if mountsChanged && c.StartedAt.Before(start) && a.mountsOpt(c) {
+		if c.StartedAt.Before(start) && (restartAll && a.mountsOpt(c) || targets[c.Service]) {
 			a.logf("설정이 바뀐 서비스 %s 를 재시작한다", c.Service)
 			if err := a.Docker.Restart(ctx, c.ID); err != nil {
 				return err
@@ -580,7 +1045,7 @@ func (a *Agent) mountsOpt(c dockerx.Container) bool {
 	return false
 }
 
-// prune 은 오래된 릴리스와 엣지 설정을 지운다. 현재·직전 것은 남긴다 (최근 keepReleases 개).
+// prune 은 오래된 릴리스와 엣지 설정, 드라이버 팩을 지운다. 현재·직전 것은 남긴다 (릴리스는 최근 keepReleases 개, 드라이버는 2개).
 func (a *Agent) prune(cfg *config.Agent, st *state.State) {
 	keepR := map[string]bool{st.DeployRev: true}
 	keepC := map[string]bool{st.ConfigRev: true}
@@ -590,6 +1055,7 @@ func (a *Agent) prune(cfg *config.Agent, st *state.State) {
 	}
 	pruneDir(a.P.ReleasesDir(), keepR, cfg.KeepReleases)
 	pruneDir(a.P.EdgeConfigsDir(), keepC, cfg.KeepReleases)
+	a.pruneDrivers(st)
 }
 
 func pruneDir(dir string, keep map[string]bool, n int) {
@@ -635,7 +1101,7 @@ func (a *Agent) Rollback(ctx context.Context) error {
 	}
 	unlock, err := a.lock(true)
 	if err != nil {
-		return exitErr(ExitRollback, "lock: %v", err)
+		return err
 	}
 	defer unlock()
 	st, err := a.loadState()
@@ -650,6 +1116,11 @@ func (a *Agent) Rollback(ctx context.Context) error {
 	prev, cur := *st.Previous, st.Pair
 	if _, err := os.Stat(a.P.ReleaseDir(prev.DeployRev)); err != nil {
 		return exitErr(ExitRollback, "직전 릴리스 %s 가 디스크에 없다", short(prev.DeployRev))
+	}
+	for n, d := range prev.Drivers.Map() {
+		if _, err := os.Stat(filepath.Join(a.P.DriverDir(n, d), "driver.yaml")); err != nil {
+			return exitErr(ExitRollback, "직전 조합의 드라이버 %s 가 디스크에 없다", n)
+		}
 	}
 	a.finish(st, state.Syncing)
 	st.Pending = &prev

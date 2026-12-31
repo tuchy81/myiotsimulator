@@ -30,6 +30,7 @@ import (
 	"github.com/myiot/iiot-agent/internal/oci/ocitest"
 	"github.com/myiot/iiot-agent/internal/paths"
 	"github.com/myiot/iiot-agent/internal/state"
+	"github.com/myiot/iiot-agent/internal/version"
 )
 
 const edge = "WELD-EDGE-012"
@@ -39,12 +40,15 @@ const imgDigest = "@sha256:0123456789abcdef0123456789abcdef0123456789abcdef01234
 
 type fakeDocker struct {
 	root       string
-	failMarker string // compose.yaml 에 이 문자열이 있으면 up 이 실패한다 (헬스 게이트 미통과)
+	failMarker string // compose 파일에 이 문자열이 있으면 up 이 실패한다 (헬스 게이트 미통과). 드라이버 서비스면 그 서비스만 unhealthy
 	ups        []string
 	pulls      int
 	restarted  []string
 	removed    []string
+	recreated  []string // 설정이 바뀌어 다시 만든 서비스
 	cs         []dockerx.Container
+	svcHash    map[string]string
+	composeVer string
 }
 
 type composeFile struct {
@@ -54,6 +58,7 @@ type composeFile struct {
 	} `yaml:"services"`
 }
 
+// load 는 compose.yaml 과 (있으면) render/compose.drivers.yaml 을 읽는다. raw 는 서비스별 원문.
 func (f *fakeDocker) load(p dockerx.Project) (composeFile, string, map[string]string, error) {
 	var cf composeFile
 	b, err := os.ReadFile(filepath.Join(p.Dir, "compose.yaml"))
@@ -62,6 +67,20 @@ func (f *fakeDocker) load(p dockerx.Project) (composeFile, string, map[string]st
 	}
 	if err := yaml.Unmarshal(b, &cf); err != nil {
 		return cf, "", nil, err
+	}
+	raw := string(b)
+	if db, err := os.ReadFile(filepath.Join(p.Dir, "render", "compose.drivers.yaml")); err == nil {
+		var df composeFile
+		if err := yaml.Unmarshal(db, &df); err != nil {
+			return cf, "", nil, err
+		}
+		for n, s := range df.Services {
+			if cf.Services == nil {
+				cf.Services = df.Services
+				break
+			}
+			cf.Services[n] = s
+		}
 	}
 	env := map[string]string{}
 	eb, err := os.ReadFile(filepath.Join(p.Dir, "render", ".env"))
@@ -73,7 +92,26 @@ func (f *fakeDocker) load(p dockerx.Project) (composeFile, string, map[string]st
 			env[kv[0]] = kv[1]
 		}
 	}
-	return cf, string(b), env, nil
+	return cf, raw, env, nil
+}
+
+// serviceText 는 서비스 하나의 정의 원문이다 (바뀌면 compose 가 다시 만든다).
+func serviceText(dir, svc string) string {
+	for _, f := range []string{"compose.yaml", "render/compose.drivers.yaml"} {
+		b, err := os.ReadFile(filepath.Join(dir, f))
+		if err != nil {
+			continue
+		}
+		var m struct {
+			Services map[string]interface{} `yaml:"services"`
+		}
+		yaml.Unmarshal(b, &m)
+		if s, ok := m.Services[svc]; ok {
+			out, _ := yaml.Marshal(s)
+			return string(out)
+		}
+	}
+	return ""
 }
 
 func (f *fakeDocker) active(cf composeFile, env map[string]string) []string {
@@ -99,19 +137,52 @@ func (f *fakeDocker) ComposeUp(ctx context.Context, p dockerx.Project, wait int)
 	if err != nil {
 		return err
 	}
+	if f.svcHash == nil {
+		f.svcHash = map[string]string{}
+	}
 	target, _ := os.Readlink(p.Dir)
 	f.ups = append(f.ups, filepath.Base(target))
 	if f.failMarker != "" && strings.Contains(raw, f.failMarker) {
 		return fmt.Errorf("container uplink is unhealthy")
 	}
-	have := map[string]bool{}
-	for _, c := range f.cs {
-		have[c.Service] = true
+	active := f.active(cf, env)
+	isActive := map[string]bool{}
+	for _, s := range active {
+		isActive[s] = true
 	}
-	for _, s := range f.active(cf, env) {
-		if !have[s] {
-			f.cs = append(f.cs, dockerx.Container{ID: "id-" + s, Name: "iiot-edge-" + s + "-1", Service: s, State: "running", Health: "healthy", StartedAt: time.Now()})
+	// --remove-orphans: 어느 파일에도 없는 서비스는 지운다
+	var keep []dockerx.Container
+	for _, c := range f.cs {
+		if _, ok := cf.Services[c.Service]; ok {
+			keep = append(keep, c)
 		}
+	}
+	f.cs = keep
+	failed := ""
+	for _, s := range active {
+		txt := serviceText(p.Dir, s)
+		bad := f.failMarker != "" && strings.Contains(txt, f.failMarker)
+		idx := -1
+		for i, c := range f.cs {
+			if c.Service == s {
+				idx = i
+			}
+		}
+		health := "healthy"
+		if bad {
+			health, failed = "unhealthy", s
+		}
+		switch {
+		case idx < 0:
+			f.cs = append(f.cs, dockerx.Container{ID: "id-" + s, Name: "iiot-edge-" + s + "-1", Service: s, State: "running", Health: health, StartedAt: time.Now()})
+		case f.svcHash[s] != "" && f.svcHash[s] != txt:
+			f.recreated = append(f.recreated, s)
+			f.cs[idx].StartedAt, f.cs[idx].Health = time.Now(), health
+		}
+		f.svcHash[s] = txt
+	}
+	if failed != "" {
+		return fmt.Errorf("container %s is unhealthy", failed)
 	}
 	return nil
 }
@@ -169,6 +240,12 @@ func (f *fakeDocker) Remove(ctx context.Context, id string) error {
 
 func (f *fakeDocker) Version(ctx context.Context) string { return "27.3.1" }
 func (f *fakeDocker) Raw(ctx context.Context, args ...string) ([]byte, error) {
+	if len(args) >= 2 && args[0] == "compose" && args[1] == "version" {
+		if f.composeVer == "" {
+			return []byte("2.29.7\n"), nil
+		}
+		return []byte(f.composeVer), nil
+	}
 	return []byte("fake " + strings.Join(args, " ")), nil
 }
 
@@ -723,7 +800,7 @@ func TestHealthTickAndMetrics(t *testing.T) {
 			t.Errorf("metrics missing %s", k)
 		}
 	}
-	if len(m) != 12 || m["deployRev"] != b || m["configRev"] != cfg || m["unhealthy"].(float64) != 1 || m["dockerVer"] != "27.3.1" {
+	if len(m) != 13 || m["deployerVer"] != version.Version || m["deployRev"] != b || m["configRev"] != cfg || m["unhealthy"].(float64) != 1 || m["dockerVer"] != "27.3.1" {
 		t.Fatalf("metrics: %s", raw)
 	}
 	d := m["disk"].(map[string]interface{})
@@ -750,8 +827,10 @@ func TestHealthTickAndMetrics(t *testing.T) {
 	}
 	// 임시 파일이 남지 않는다
 	entries, _ := os.ReadDir(e.a.P.RunDir())
-	if len(entries) != 1 {
-		t.Fatalf("run dir: %v", entries)
+	for _, en := range entries {
+		if en.Name() != "host-metrics.json" && en.Name() != "agent.lock" && en.Name() != "status" {
+			t.Fatalf("run dir: %v", entries)
+		}
 	}
 }
 

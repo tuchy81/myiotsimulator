@@ -12,11 +12,14 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.LongSupplier;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
  * 엣지별 seq 연속성 확인과 Rebirth 요청 (스펙 04 §5.2 seq).
  * seq가 끊기면 NCMD Rebirth를 보내고, 같은 엣지에는 rebirthMinIntervalMs(60초) 안에 다시 보내지 않는다.
+ * BIRTH 없이 데이터가 오면(NBIRTH 전, 또는 그 장치의 DBIRTH 전) 재정렬 대기(reorderWaitMs, 5초) 뒤에도 BIRTH가 없을 때 Rebirth를 요청한다 (B02).
+ * 스탠바이는 iiot.device.birth.{site}로 BIRTH 캐시를 채운다(warm, B03). 캐시에서 채운 세션은 seq 기준이 없어 첫 메시지를 기준으로 삼는다.
  * onMessage는 MQTT 처리 스레드에서만 호출된다.
  */
 @Component
@@ -28,6 +31,7 @@ public class EdgeSessions {
 
     private final Map<String, EdgeSession> sessions = new ConcurrentHashMap<>();
     private final long minIntervalMs;
+    private final long reorderWaitMs;
     private final RebirthSender sender;
     private final BridgeEvents events;
     private final MeterRegistry meters;
@@ -36,7 +40,7 @@ public class EdgeSessions {
 
     @Autowired
     public EdgeSessions(BridgeProperties props, BridgeEvents events, MqttLink mqtt, LeaderElector leader, MeterRegistry meters) {
-        this(props.rebirthMinIntervalMs(), (edge, now) -> {
+        this(props.rebirthMinIntervalMs(), props.uplink().birthReorderWaitMs(), (edge, now) -> {
             if (!leader.isLeader() || !mqtt.isConnected()) return false;
             mqtt.publish(Topics.Sparkplug.node(props.group(), MsgType.NCMD, edge), SparkplugCodec.rebirthCommand(now), MqttQos.AT_MOST_ONCE, false);
             return true;
@@ -44,7 +48,12 @@ public class EdgeSessions {
     }
 
     EdgeSessions(long minIntervalMs, RebirthSender sender, BridgeEvents events, MeterRegistry meters, LongSupplier clock) {
+        this(minIntervalMs, 0, sender, events, meters, clock);
+    }
+
+    EdgeSessions(long minIntervalMs, long reorderWaitMs, RebirthSender sender, BridgeEvents events, MeterRegistry meters, LongSupplier clock) {
         this.minIntervalMs = minIntervalMs;
+        this.reorderWaitMs = reorderWaitMs;
         this.sender = sender;
         this.events = events;
         this.meters = meters;
@@ -65,6 +74,8 @@ public class EdgeSessions {
                 s.bdSeq = bdSeq;
                 s.lastSeq = seq == null ? 0 : (int) (long) seq;
                 s.birthReceived = true;
+                s.warmedFromCache = false;
+                s.noBirthSince = 0;
                 s.online = true;
                 s.birthTs = now;
                 s.devices.clear();
@@ -84,8 +95,10 @@ public class EdgeSessions {
             }
             default -> {
                 if (!s.birthReceived) {
-                    requestRebirth(s, type + " before NBIRTH");
-                } else if (seq != null) {
+                    birthMissing(s, type + " before NBIRTH", now);
+                } else if (type == MsgType.DDATA && device != null && !deviceBorn(s, device)) {
+                    birthMissing(s, "DDATA before DBIRTH of " + device, now);
+                } else if (seq != null && s.lastSeq >= 0) {
                     int expected = (s.lastSeq + 1) % 256;
                     if (seq != expected) {
                         s.gapCount++;
@@ -99,16 +112,86 @@ public class EdgeSessions {
                     EdgeSession.DeviceInfo d = s.devices.computeIfAbsent(device, k -> new EdgeSession.DeviceInfo());
                     d.lastSeen = now;
                     if (type == MsgType.DBIRTH) {
+                        d.birthReceived = true;
                         d.online = true;
+                        if (s.birthReceived) s.noBirthSince = 0;
                         d.birthTs = now;
                         s.addLifecycle("DBIRTH", device, null, now);
                     } else if (type == MsgType.DDEATH) {
                         d.online = false;
+                        d.birthReceived = false;
                         s.addLifecycle("DDEATH", device, null, now);
                     }
                 }
             }
         }
+    }
+
+    private static boolean deviceBorn(EdgeSession s, String device) {
+        EdgeSession.DeviceInfo d = s.devices.get(device);
+        return d != null && d.birthReceived;
+    }
+
+    /** 이 엣지·장치의 BIRTH를 받았는가. DDATA를 Kafka로 보내고 ack할 수 있는지 판단한다 (B02). */
+    public boolean hasBirth(String edge, String device) {
+        EdgeSession s = sessions.get(edge);
+        if (s == null || !s.birthReceived) return false;
+        return device == null || deviceBorn(s, device);
+    }
+
+    /** BIRTH 없이 온 데이터: 재정렬 대기 뒤에도 BIRTH가 없으면 Rebirth (60초 제한은 그대로). */
+    private void birthMissing(EdgeSession s, String reason, long now) {
+        if (s.noBirthSince == 0) {
+            s.noBirthSince = now;
+            events.emit("NO_BIRTH", s.edgeNodeId, reason + " — waiting " + reorderWaitMs + " ms for BIRTH before Rebirth");
+        }
+        if (now - s.noBirthSince >= reorderWaitMs) requestRebirth(s, reason);
+    }
+
+    /** 주기 점검 (1초): 대기 중인 엣지에 더 메시지가 오지 않아도 대기가 끝나면 Rebirth를 요청한다. */
+    @Scheduled(fixedDelay = 1000, initialDelay = 1000)
+    public void tick() {
+        long now = clock.getAsLong();
+        for (EdgeSession s : sessions.values()) {
+            long since = s.noBirthSince;
+            if (since != 0 && now - since >= reorderWaitMs) requestRebirth(s, "no BIRTH after reorder wait");
+        }
+    }
+
+    /**
+     * BIRTH 캐시 채우기 (스탠바이, B03). iiot.device.birth.{site}의 NBIRTH·DBIRTH 레코드로 세션을 만든다.
+     * 파티션 사이 순서가 보장되지 않으므로 NBIRTH가 장치 목록을 지우지 않는다. seq 기준은 비워 둔다(액티브가 된 뒤 첫 메시지가 기준).
+     * MQTT로 받은 BIRTH가 이미 있는 세션은 건드리지 않는다.
+     */
+    public void warm(MsgType type, String edge, String device, Long bdSeq, java.util.Map<Long, String> nodeAliases) {
+        EdgeSession s = session(edge);
+        if (s.birthReceived && !s.warmedFromCache) return;
+        long now = clock.getAsLong();
+        if (type == MsgType.NBIRTH) {
+            s.birthReceived = true;
+            s.warmedFromCache = true;
+            s.bdSeq = bdSeq;
+            s.lastSeq = -1;
+            if (nodeAliases != null && !nodeAliases.isEmpty()) s.nodeAliases = nodeAliases;
+        } else if (type == MsgType.DBIRTH && device != null) {
+            EdgeSession.DeviceInfo d = s.devices.computeIfAbsent(device, k -> new EdgeSession.DeviceInfo());
+            d.birthReceived = true;
+            if (d.birthTs == 0) d.birthTs = now;
+            if (!s.birthReceived) s.warmedFromCache = true;
+        }
+    }
+
+    /** 리더를 잃었을 때: seq 기준을 비우고(다음에 액티브가 되면 첫 메시지가 기준) 캐시로 다시 채울 수 있게 한다. */
+    public void onLeadershipLost() {
+        for (EdgeSession s : sessions.values()) {
+            s.lastSeq = -1;
+            s.noBirthSince = 0;
+            if (s.birthReceived) s.warmedFromCache = true;
+        }
+    }
+
+    public long warmedCount() {
+        return sessions.values().stream().filter(x -> x.warmedFromCache).count();
     }
 
     /** 엣지마다 minIntervalMs에 1회로 제한. 요청했으면 true. */

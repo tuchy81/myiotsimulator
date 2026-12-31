@@ -2,22 +2,32 @@ package com.myiot.edge.health;
 
 import com.myiot.contracts.SysMetrics;
 import com.myiot.contracts.payload.HostMetrics;
+import com.myiot.edge.common.CollectorApi;
 import com.myiot.edge.common.EdgeVersion;
 import com.myiot.edge.common.InternalApi;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeSet;
 
 /**
  * local/v1/sys의 metrics를 만든다 (스펙 00 §5.6, 스펙 03 §9).
  * 호스트 지표는 host-metrics.json, 저널 지표는 C03, 연결 상태는 local/v1/conn, 수집 오류·시각은 C01, 스위치 상태는 C04에서 온다.
  * 얻지 못한 출처의 메트릭은 넣지 않는다 (0으로 채우지 않는다).
+ * v2.2: 수집기는 드라이버 팩마다 하나(collector-{name})이고 _sys/connector_ver는 "{name}@{version}" 목록(쉼표, 이름순)이다 (B05 (5)).
+ * _sys/last_local_op·deployer_ver·image_ver는 host-metrics.json(계약 HostMetrics 1.1)의 lastLocalOp·deployerVer·imageVer를 그대로 올린다.
  */
 public final class SysBuilder {
     private SysBuilder() {}
 
     public static Map<String, Object> build(HostMetrics host, InternalApi.JournalStats journal, Map<String, Boolean> conns,
-                                            List<InternalApi.CollectorStats> collectors, InternalApi.CmdStats cmd, String contractVer) {
+                                            List<CollectorApi.Stats> collectors, InternalApi.CmdStats cmd, String contractVer) {
+        return build(host, journal, conns, collectors, cmd, contractVer, null);
+    }
+
+    public static Map<String, Object> build(HostMetrics host, InternalApi.JournalStats journal, Map<String, Boolean> conns,
+                                            List<CollectorApi.Stats> collectors, InternalApi.CmdStats cmd, String contractVer,
+                                            String lastLocalOp) {
         Map<String, Object> m = new LinkedHashMap<>();
         if (host != null) {
             m.put(SysMetrics.CPU_PCT, host.cpuPct());
@@ -29,6 +39,10 @@ public final class SysBuilder {
             m.put(SysMetrics.CERT_DAYS_LEFT, host.certDaysLeft());
             m.put(SysMetrics.UNHEALTHY_CNT, host.unhealthy());
             m.put(SysMetrics.CONTAINER_RESTARTS, host.restarts());
+            // 계약 1.1 HostMetrics (C15): B14 감사 요약, B08 배포 에이전트 버전, B14 (1) 골든 이미지 버전
+            if (lastLocalOp == null) lastLocalOp = host.lastLocalOp();
+            if (host.deployerVer() != null) m.put(SysMetrics.DEPLOYER_VER, host.deployerVer());
+            if (host.imageVer() != null) m.put(SysMetrics.IMAGE_VER, host.imageVer());
         }
         long errors = 0;
         boolean anyErrors = false;
@@ -42,21 +56,22 @@ public final class SysBuilder {
             errors += journal.collectErrCnt();
             anyErrors = true;
         }
-        String connectorVer = null;
-        for (InternalApi.CollectorStats c : collectors) {
+        TreeSet<String> connectorVer = new TreeSet<>();
+        for (CollectorApi.Stats c : collectors) {
             errors += c.errCount();
             anyErrors = true;
-            connectorVer = c.version();
-            if (c.devices() != null) c.devices().forEach((id, st) -> {
-                if (st.lastCollectTs() > 0) m.put(SysMetrics.lastCollectTs(id), st.lastCollectTs());
-            });
+            if (c.driver() != null) connectorVer.add(c.driver() + "@" + c.driverVer());
+            if (c.devices() != null) for (CollectorApi.Device d : c.devices()) {
+                if (d.lastCollectTs() != null && d.lastCollectTs() > 0) m.put(SysMetrics.lastCollectTs(d.deviceId()), d.lastCollectTs());
+            }
         }
         if (anyErrors) m.put(SysMetrics.COLLECT_ERR_CNT, errors);
         conns.forEach((id, on) -> m.put(SysMetrics.plcConn(id), on));
         m.put(SysMetrics.AGENT_VER, EdgeVersion.VERSION);
-        if (connectorVer != null) m.put(SysMetrics.CONNECTOR_VER, connectorVer);
+        if (!connectorVer.isEmpty()) m.put(SysMetrics.CONNECTOR_VER, String.join(",", connectorVer));
         m.put(SysMetrics.CONTRACT_VER, contractVer);
         if (cmd != null) m.put(SysMetrics.CMD_LOCAL_ENABLED, cmd.localEnabled());
+        if (lastLocalOp != null && !lastLocalOp.isBlank()) m.put(SysMetrics.LAST_LOCAL_OP, lastLocalOp);
         return m;
     }
 }

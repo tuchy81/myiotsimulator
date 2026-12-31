@@ -5,7 +5,7 @@ import { ElMessage } from 'element-plus'
 import { isMap, parseDocument } from 'yaml'
 import { api } from '../api'
 import { useAuth } from '../auth'
-import type { EdgeConfig, EdgeDetail, Publish, PublishResult } from '../types'
+import type { DriverList, DriverRow, EdgeConfig, EdgeDetail, Publish, PublishResult } from '../types'
 import { VALUE_TYPES } from '../types'
 import { act, confirm, errMsg, fmtTime, readFileText, shortDigest } from '../util'
 
@@ -63,6 +63,80 @@ async function load() {
   }
 }
 watch(() => props.edge, load, { immediate: true })
+
+// ── 드라이버 선택 (B05 (4), D11 카탈로그): yaml의 drivers[]를 직접 고친다 ──
+interface DriverCfg { name: string; version?: string; allowWrite?: boolean }
+const catalog = ref<DriverList | null>(null)
+const newDriver = ref('')
+async function loadCatalog() {
+  try {
+    catalog.value = await api.get<DriverList>('/drivers')
+  } catch {
+    catalog.value = null // 미러 불통: 선택 목록 없이 이름을 직접 적는다 (게시 때 다시 검사)
+  }
+}
+loadCatalog()
+const BUILTIN = ['opcua', 'modbus', 'lora']
+function catRow(name: string): DriverRow | undefined {
+  return catalog.value?.drivers.find((d) => d.name === name)
+}
+const cfgDrivers = computed<DriverCfg[]>(() => {
+  const doc = parseDocument(yaml.value)
+  if (doc.errors.length) return []
+  const js = (doc.toJS() ?? {}) as { drivers?: unknown }
+  return Array.isArray(js.drivers) ? (js.drivers as DriverCfg[]).filter((d) => d && typeof d.name === 'string') : []
+})
+const legacyProfiles = computed<string[]>(() => {
+  const doc = parseDocument(yaml.value)
+  if (doc.errors.length) return []
+  const p = ((doc.toJS() ?? {}) as { profiles?: unknown }).profiles
+  return Array.isArray(p) ? (p as string[]).filter((x) => typeof x === 'string' && x.startsWith('conn-')).map((x) => x.slice(5)) : []
+})
+const connectorOptions = computed(() => Array.from(new Set([...cfgDrivers.value.map((d) => d.name), ...legacyProfiles.value, 'vendor'])))
+const pickable = computed(() => {
+  const used = new Set(cfgDrivers.value.map((d) => d.name))
+  const names = new Set<string>([...BUILTIN, ...(catalog.value?.drivers.filter((d) => d.latest).map((d) => d.name) ?? [])])
+  return Array.from(names).filter((n) => !used.has(n)).sort()
+})
+function canWrite(name: string): boolean {
+  const r = catRow(name)
+  const v = r?.versions.find((x) => x.usable)
+  return v ? (v.capabilities ?? []).includes('write') : BUILTIN.includes(name)
+}
+function writeDrivers(list: DriverCfg[]) {
+  const doc = parseDocument(yaml.value)
+  if (doc.errors.length) {
+    ElMessage.error('YAML 문법 오류를 먼저 고치세요: ' + doc.errors[0].message)
+    return
+  }
+  if (!isMap(doc.contents)) doc.contents = doc.createNode({}) as unknown as typeof doc.contents
+  const clean = list.map((d) => {
+    const o: DriverCfg = { name: d.name }
+    if (d.version) o.version = d.version
+    if (d.allowWrite) o.allowWrite = true
+    return o
+  })
+  if (clean.length) doc.set('drivers', doc.createNode(clean))
+  else doc.delete('drivers')
+  yaml.value = doc.toString()
+  if (tab.value === 'table') yamlToDevices()
+}
+function addDriver() {
+  const n = newDriver.value.trim()
+  if (!n) return
+  writeDrivers([...cfgDrivers.value, { name: n }])
+  newDriver.value = ''
+}
+function setDriver(i: number, patch: Partial<DriverCfg>) {
+  const list = cfgDrivers.value.map((d) => ({ ...d }))
+  Object.assign(list[i], patch)
+  writeDrivers(list)
+}
+function removeDriver(i: number) {
+  const list = cfgDrivers.value.map((d) => ({ ...d }))
+  list.splice(i, 1)
+  writeDrivers(list)
+}
 
 // ── 표 편집: yaml → devices (탭 전환 시), devices → yaml (표를 고칠 때마다) ──
 function yamlToDevices(): boolean {
@@ -202,6 +276,56 @@ defineExpose({ dirty })
       </ul>
     </el-alert>
 
+    <el-card shadow="never" class="card" :body-style="{ padding: '10px' }">
+      <div class="toolbar">
+        <b>드라이버</b>
+        <span class="muted">장치의 connector는 아래 목록(또는 profiles의 conn-*) 중 하나여야 게시됩니다 (S4-25). 카탈로그는 D11에서 봅니다.</span>
+        <el-tag v-if="catalog && !catalog.reachable" size="small" type="warning">미러 불통 — 게시 때 다시 검사</el-tag>
+      </div>
+      <el-table :data="cfgDrivers" size="small" border empty-text="drivers 없음 (profiles의 conn-*만 쓰는 이전 형식)">
+        <el-table-column label="이름" width="140">
+          <template #default="{ row }">
+            <span class="mono">{{ row.name }}</span>
+            <el-tag v-if="BUILTIN.includes(row.name)" size="small" type="info" style="margin-left: 4px">내장</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="버전" width="200">
+          <template #default="{ row, $index }">
+            <el-select :model-value="row.version ?? ''" size="small" :disabled="!canEdit" @change="(v: string) => setDriver($index, { version: v || undefined })">
+              <el-option label="ring 태그 따름" value="" />
+              <el-option v-for="v in catRow(row.name)?.versions.filter((x) => x.usable) ?? []" :key="v.version" :label="v.version" :value="v.version" />
+            </el-select>
+          </template>
+        </el-table-column>
+        <el-table-column label="쓰기 허용" width="110">
+          <template #default="{ row, $index }">
+            <el-checkbox :model-value="!!row.allowWrite" :disabled="!canEdit || (!row.allowWrite && !canWrite(row.name))"
+              :title="canWrite(row.name) ? '' : '팩이 write 권한을 선언하지 않았습니다'" @change="(v: unknown) => setDriver($index, { allowWrite: !!v })" />
+          </template>
+        </el-table-column>
+        <el-table-column label="카탈로그" min-width="200">
+          <template #default="{ row }">
+            <template v-if="catRow(row.name)">
+              <span v-if="catRow(row.name)!.latest">최신 {{ catRow(row.name)!.latest }} · {{ catRow(row.name)!.versions.find((x) => x.usable)?.capabilities?.join(', ') }}</span>
+              <el-tag v-else size="small" type="danger">서명·검사를 통과한 버전 없음</el-tag>
+            </template>
+            <span v-else-if="BUILTIN.includes(row.name)" class="muted">내장 (미러에 팩 없음)</span>
+            <el-tag v-else size="small" type="danger">미러에 없음</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="" width="70">
+          <template #default="{ $index }"><el-button size="small" type="danger" link :disabled="!canEdit" @click="removeDriver($index)">빼기</el-button></template>
+        </el-table-column>
+      </el-table>
+      <div class="toolbar" style="margin-top: 6px">
+        <el-select v-model="newDriver" size="small" filterable allow-create default-first-option placeholder="드라이버 선택" style="width: 180px" :disabled="!canEdit">
+          <el-option v-for="n in pickable" :key="n" :label="n" :value="n" />
+        </el-select>
+        <el-button size="small" :disabled="!canEdit || !newDriver" @click="addDriver">추가</el-button>
+        <span v-if="legacyProfiles.length" class="muted">profiles의 conn-*: {{ legacyProfiles.join(', ') }} (drivers와 같은 뜻으로 읽음)</span>
+      </div>
+    </el-card>
+
     <el-tabs v-model="tab" @tab-change="onTab">
       <el-tab-pane label="YAML" name="yaml">
         <el-input v-model="yaml" type="textarea" :rows="24" :readonly="!canEdit" spellcheck="false" class="mono" input-style="font-family: ui-monospace, Consolas, monospace; font-size: 12px; white-space: pre; overflow-x: auto" />
@@ -212,7 +336,7 @@ defineExpose({ dirty })
           <div class="toolbar">
             <el-input v-model="d.deviceId" size="small" placeholder="deviceId" style="width: 150px" :disabled="!canEdit"><template #prepend>장치</template></el-input>
             <el-select v-model="d.connector" size="small" filterable allow-create default-first-option placeholder="connector" style="width: 120px" :disabled="!canEdit">
-              <el-option v-for="c in ['opcua', 'modbus']" :key="c" :label="c" :value="c" />
+              <el-option v-for="c in connectorOptions" :key="c" :label="c" :value="c" />
             </el-select>
             <el-input v-model="d.endpoint" size="small" placeholder="endpoint (예: opc.tcp://10.20.3.13:4840)" style="width: 300px" :disabled="!canEdit" />
             <el-input-number v-model="d.scanIntervalMs" size="small" :min="1" :controls="false" placeholder="scanIntervalMs" style="width: 120px" :disabled="!canEdit" />

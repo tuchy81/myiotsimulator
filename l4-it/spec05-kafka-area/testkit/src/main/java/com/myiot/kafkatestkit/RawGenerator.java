@@ -28,6 +28,7 @@ final class RawGenerator {
         final String site, id, bridgeId;
         final List<String> devices = new ArrayList<>();
         long seq;
+        long jid = 1;   // B02: 엣지별 저널 행 번호 흉내 (--jid)
         final long bdSeq = System.currentTimeMillis() / 1000 % 256;
 
         Edge(String site, String id, String bridgeId) {
@@ -73,6 +74,7 @@ final class RawGenerator {
         String bridgeIdOpt = a.get("bridge-id", null);
         String edgePrefix = a.get("edge-prefix", "GEN-EDGE-");
         boolean noDeath = a.flag("no-death");
+        boolean jid = a.flag("jid");
         a.rejectUnknown();
         if (edges < 1 || devices < 1 || tags < 1 || periodMs < 1) throw new IllegalArgumentException("edges, devices, tags, period-ms 는 1 이상");
 
@@ -157,8 +159,10 @@ final class RawGenerator {
                         long seq = e.nextSeq();
                         // 메트릭 시각은 수집 시각, brokerRecvTs 는 사이트 브로커 수신 시각. 그 사이의 수집 지연을 흉내 낸다
                         long metricTs = now - ThreadLocalRandom.current().nextLong(5, 40);
-                        send(producer, st, RawRecords.record(KafkaTopics.raw(e.site), KafkaTopics.deviceKey(e.id, d),
-                                RawRecords.ddata(tags, seq, metricTs, tick), e.site, e.id, d, MsgType.DDATA, seq, now, e.bridgeId));
+                        var rec = RawRecords.record(KafkaTopics.raw(e.site), KafkaTopics.deviceKey(e.id, d),
+                                RawRecords.ddata(tags, seq, metricTs, tick), e.site, e.id, d, MsgType.DDATA, seq, now, e.bridgeId);
+                        if (jid) RawRecords.jid(rec, e.jid++);
+                        send(producer, st, rec);
                     }
                 }
                 if (now >= nextHealth) {

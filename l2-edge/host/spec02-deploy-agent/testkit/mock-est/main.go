@@ -46,6 +46,10 @@ func main() {
 	}
 	validDays, _ := strconv.ParseFloat(env("EST_VALID_DAYS", "365"), 64)
 	s := estmock.New(ca, k.(crypto.Signer), validDays)
+	// EST_REENROLL_LIMIT: 엣지당 1시간 simplereenroll 허용 횟수 (기본 3, C20 과 같음. 0 이면 제한 없음)
+	if n, err := strconv.Atoi(env("EST_REENROLL_LIMIT", "3")); err == nil {
+		s.ReenrollLimit = n
+	}
 	// EST_EDGES="WELD-EDGE-012:HHI-D01-P03,WELD-EDGE-013:HHI-D01-P03" (등록 목록)
 	for _, e := range strings.Split(env("EST_EDGES", "WELD-EDGE-012:HHI-D01-P03"), ",") {
 		if p := strings.SplitN(strings.TrimSpace(e), ":", 2); len(p) == 2 {

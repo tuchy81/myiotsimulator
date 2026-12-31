@@ -21,9 +21,9 @@
 <body>
 <main>
   <h1>허브 stub (C09 · UNS · AAS)</h1>
-  <p class="note">2차 범위의 자리 표시입니다. 바인딩은 정적 파일이고 값은 메모리에만 있습니다. 2초마다 새로 고칩니다.</p>
+  <p class="note" id="mode">2차 범위의 자리 표시입니다. 바인딩은 정적 파일이고 값은 메모리에만 있습니다. 2초마다 새로 고칩니다.</p>
   <section><h2>처리 건수</h2><div class="kpi" id="kpi"></div></section>
-  <section><h2>표준 레코드 최신값 (iiot.std → C14 자리)</h2><div id="std"></div></section>
+  <section id="stdSec"><h2>표준 레코드 최신값 (iiot.std → C14 자리)</h2><div id="std"></div></section>
   <section><h2>UNS 경로 (C16 → C17 자리)</h2><div id="uns"></div></section>
   <section><h2>AAS (C18 → C19 자리)</h2><div id="aas"></div></section>
 </main>
@@ -33,11 +33,15 @@ const time = ms => ms ? new Date(ms).toLocaleTimeString('ko-KR', {hour12:false})
 const table = (heads, rows) => rows.length
   ? '<table><tr>' + heads.map(h => '<th>' + h + '</th>').join('') + '</tr>' + rows.map(r => '<tr>' + r.map(c => '<td>' + esc(c) + '</td>').join('') + '</tr>').join('') + '</table>'
   : '<div class="empty">아직 받은 값이 없습니다.</div>';
-const labels = { bindings:'바인딩', rawConsumed:'raw 수신', stdProduced:'std 발행', unmappedProduced:'미매핑', dlqProduced:'DLQ', stdConsumed:'std 소비' };
+const labels = { bindings:'바인딩', rawConsumed:'raw 수신', stdProduced:'std 발행', unmappedProduced:'미매핑', dlqProduced:'DLQ', stdConsumed:'std 소비', stdProtobuf:'Protobuf', stdJson:'JSON' };
 async function get(u) { const r = await fetch(u); return r.json(); }
 async function tick() {
   try {
     const [o, std, uns, shells] = await Promise.all([get('/api/overview'), get('/api/std/latest'), get('/api/uns'), get('/api/aas/shells')]);
+    if (o.mode === 'hub-services') {
+      document.getElementById('mode').textContent = 'hub-services 모드: C09·C14 는 l4-it/hub-services 가 맡고, 이 stub 은 iiot.std(Protobuf·JSON)를 읽어 UNS·AAS 자리만 보여줍니다. 바인딩 출처: ' + o.bindingSource + '. 2초마다 새로 고칩니다.';
+      document.getElementById('stdSec').style.display = 'none';
+    }
     document.getElementById('kpi').innerHTML = Object.keys(labels).map(k => '<div><b>' + esc(o[k]) + '</b>' + labels[k] + '</div>').join('');
     document.getElementById('std').innerHTML = table(['자산', '메트릭', '값', '단위', '품질', '수집 시각', '재전송', '원본'],
       std.map(r => [r.asset_id, r.metric_id, r.value, r.unit, r.quality, time(r.ts_ms), r.is_historical ? '예' : '', r.edge_node_id + '/' + r.device_id + '/' + r.source_metric]));
