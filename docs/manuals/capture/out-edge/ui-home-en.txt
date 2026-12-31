@@ -1,0 +1,30 @@
+[0;1;97;44m IoT Edge Console (C15) | WELD-EDGE-013 @ HHI-D01-P03 | agent 2.1.0 dev                     15:47:49[0m
+[0;36m─ [0;1mAgent[0m [0;36m────────────────────────────────────────────────────────────────────────────────────────────[0m
+[0m State        [0;32mRUNNING[0m
+[0m Daemon       [0;32mrunning[0m  [process][0m
+[0m Release      3.1.0 sha256:cb8595ca9858…   config sha256:96242990e401…   ring ring-25[0m
+[0m Certificate  364 days left (until 2027-12-31)[0m
+[0m Sync         1m ago [0;32mOK[0m (no change) · next in 3m 12s (every 5m)[0m
+[0m Last apply   [0;32mok[0m 12-31 10:16 sha256:cb8595ca9858…[0m
+[0m Journal      [0;32mLIVE[0m   broker [0;32mconnected[0m   unsent 0 (295B)   dropped 0   [u] details[0m
+[0m Registry     harbor.p03.local:5000   RA https://est.p03.local:8443[0m
+[0;36m─ [0;1mHost[0m [0;36m─────────────────────────────────────────────────────────────────────────────────────────────[0m
+[0m CPU 15.9%   Mem 59.4%   Disk / 14.0%   journal partition 14.0%[0m
+[0m Clock offset 0ms   Docker 27.5.1   metrics 15s ago[0m
+[0;36m─ [0;1mContainers 6[0m [0;36m─────────────────────────────────────────────────────────────────────────────────────[0m
+[0m   Service               State       Health      Restart  Devices[0m
+[0m   uplink                [0;32mrunning[0m     [0;32mhealthy[0m     0        -[0m
+[0m   localbus              [0;32mrunning[0m     [0;32mhealthy[0m     0        -[0m
+[0m   health                [0;32mrunning[0m     [0;32mhealthy[0m     0        -[0m
+[0m   cmd                   [0;32mrunning[0m     [0;32mhealthy[0m     0        -[0m
+[0m   collector-demo        [0;32mrunning[0m     [0;32mhealthy[0m     1        DEMO-01[0m
+[0;7m > collector-opcua       running     healthy     0        PLC-03                                    [0m
+[0;36m─ [0;1mEvents[0m [0;36m───────────────────────────────────────────────────────────────────────────────────────────[0m
+[0m15:46:54 Console started (user root). Changing operations are audited[0m
+[0m
+[0m
+[0m
+[0m
+[0m
+[0m[↑↓][0;7mSelect[0m [Enter][0;7mDetail[0m [s][0;7mSync[0m [b][0;7mRollback[0m [n][0;7mCertificate[0m [r][0;7mRestart[0m [l][0;7mLogs[0m [u][0;7mJournal[0m [c][0;7mCommand[0m
+[0m[a][0;7mAgentLog[0m [d][0;7mDiag[0m [L][0;7m한국어[0m [q][0;7mQuit[0m

@@ -1,4 +1,4 @@
-// Package tui 는 엣지 PC 대시보드 `iiot-agent ui` 다 (B14 (8), 아키텍처 §6.9).
+// Package tui 는 엣지 PC 관리 화면(대시보드) `iiot-agent ui` 다 (B14 (8), 아키텍처 §6.9).
 // 터미널 raw 모드와 크기 조회에만 golang.org/x/term 을 쓰고 화면은 ANSI 이스케이프로 직접 그린다 (TUI 프레임워크 없음).
 package tui
 
@@ -124,12 +124,18 @@ const (
 	green  = "\x1b[32m"
 	red    = "\x1b[31m"
 	yellow = "\x1b[33m"
+	cyan   = "\x1b[36m"
 	bold   = "\x1b[1m"
 	dim    = "\x1b[2m"
 	invert = "\x1b[7m"
+	banner = "\x1b[1;97;44m" // 머리줄: 파란 바탕에 흰 글자
 )
 
-type painter struct{ on bool }
+// painter 는 색과 언어를 정한다. on 이 false 면 색 이스케이프를 쓰지 않는다 (--once, 터미널 아님).
+type painter struct {
+	on   bool
+	lang string // "" 또는 "ko" 는 한국어, "en" 은 영어
+}
 
 func (p painter) c(color, s string) string {
 	if !p.on || s == "" {
@@ -138,15 +144,19 @@ func (p painter) c(color, s string) string {
 	return color + s + reset
 }
 
-// status 는 상태 글자에 색을 입힌다. 글자는 그대로다.
+// plain 은 색만 끈 painter 다 (반전 줄 안에서 색이 반전을 끊지 않게).
+func (p painter) plain() painter { return painter{lang: p.lang} }
+
+// status 는 상태 글자에 색을 입힌다. 글자는 언어에 맞게 옮길 뿐 그대로 쓴다.
 func (p painter) status(s string) string {
 	switch s {
-	case "RUNNING", "healthy", "running", "연결", "LIVE", "online", "성공", "PASS", "완료", "켜짐":
-		return p.c(green, s)
-	case "DEGRADED", "starting", "HOLD", "REPLAY", "CONGESTED", "WARN", "ROLLED_BACK", "SYNCING", "대기":
-		return p.c(yellow, s)
-	case "unhealthy", "exited", "dead", "끊김", "offline", "실패", "FAIL", "CONFIG_INVALID", "UNENROLLED", "상태 정보 지연":
-		return p.c(red, s)
+	case "RUNNING", "healthy", "running", "연결", "LIVE", "online", "성공", "PASS", "완료", "켜짐", "ok", "실행 중":
+		return p.c(green, p.t(s))
+	case "DEGRADED", "starting", "HOLD", "REPLAY", "CONGESTED", "WARN", "ROLLED_BACK", "SYNCING", "대기", "ENROLLED", "restarting", "partial", "진행":
+		return p.c(yellow, p.t(s))
+	case "unhealthy", "exited", "dead", "끊김", "offline", "실패", "FAIL", "CONFIG_INVALID", "UNENROLLED", "상태 정보 지연", "중지",
+		"failed", "rolled_back":
+		return p.c(red, p.t(s))
 	}
-	return s
+	return p.t(s)
 }

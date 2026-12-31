@@ -1,0 +1,30 @@
+[0;1;97;44m 로그 iiot-agent  (2초마다 다시 읽는다)                                                     15:47:44[0m
+[0;36m────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+[0m  Container iiot-edge-localbus-1  Healthy[0m
+[0m  Container iiot-edge-localbus-1  Healthy[0m
+[0m  Container iiot-edge-localbus-1  Healthy[0m
+[0m  Container iiot-edge-collector-demo-1  Waiting[0m
+[0m  Container iiot-edge-localbus-1  Waiting[0m
+[0m  Container iiot-edge-uplink-1  Waiting[0m
+[0m  Container iiot-edge-health-1  Waiting[0m
+[0m  Container iiot-edge-cmd-1  Waiting[0m
+[0m  Container iiot-edge-collector-opcua-1  Waiting[0m
+[0m  Container iiot-edge-localbus-1  Healthy[0m
+[0m  Container iiot-edge-uplink-1  Healthy[0m
+[0m  Container iiot-edge-collector-opcua-1  Healthy[0m
+[0m  Container iiot-edge-cmd-1  Healthy[0m
+[0m  Container iiot-edge-health-1  Healthy[0m
+[0m 2026/12/31 15:35:16 iiot-agent 종료[0m
+[0m [edge-host] iiot-agent 가 끝났다. 2초 뒤 다시 띄운다[0m
+[0m 2026/12/31 15:35:18 iiot-agent 시작: edge=WELD-EDGE-013 sync=5m0s health=20s certCheck=24h0m0s[0m
+[0m 2026/12/31 15:35:36 상태: RUNNING[0m
+[0m 2026/12/31 15:36:17 iiot-agent 종료[0m
+[0m [edge-host] iiot-agent 가 끝났다. 2초 뒤 다시 띄운다[0m
+[0m 2026/12/31 15:36:19 iiot-agent 시작: edge=WELD-EDGE-013 sync=5m0s health=20s certCheck=24h0m0s[0m
+[0m 2026/12/31 15:37:11 iiot-agent 종료[0m
+[0m [edge-host] iiot-agent 가 끝났다. 2초 뒤 다시 띄운다[0m
+[0m 2026/12/31 15:37:13 iiot-agent 시작: edge=WELD-EDGE-013 sync=5m0s health=20s certCheck=24h0m0s[0m
+[0m 2026/12/31 15:46:01 iiot-agent 종료[0m
+[0m [edge-host] iiot-agent 가 끝났다. 2초 뒤 다시 띄운다[0m
+[0m 2026/12/31 15:46:03 iiot-agent 시작: edge=WELD-EDGE-013 sync=5m0s health=20s certCheck=24h0m0s[0m
+[0m[Esc][0;7m뒤로[0m [q][0;7m끝내기[0m

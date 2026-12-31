@@ -262,10 +262,11 @@ check "renew 감사 기록 (exit 24)" E grep -q '"op":"renew".*"result":"exit 24
 
 echo "== B14 (8) ui, status =="
 check "S2-33 터미널 아님: ui --once → 0" eq "$(rc_of agent ui --once)" 0
-check "S2-25 ui 홈에 서비스·인증서·동기화" test "$(grep -c -e 'uplink' -e '잔여' -e '마지막' /tmp/s2-out.txt)" -ge 3
+check "S2-25 ui 홈에 컨테이너·인증서·동기화" test "$(grep -c -e 'uplink' -e '남음' -e '마지막 적용' /tmp/s2-out.txt)" -ge 3
 check "S2-25 80열 안에 그린다" python3 -c 'import sys,unicodedata as u; w=lambda s: sum(2 if u.east_asian_width(c) in "WF" else 1 for c in s); sys.exit(0 if all(w(l.rstrip("\n"))<=80 for l in open("/tmp/s2-out.txt")) else 1)'
 check "S2-27 상태 파일 없음 → 상태 정보 지연 표시" grep -q "상태 정보 지연" /tmp/s2-out.txt
-check "S2-34 일반 계정 ui: s·r·x 메뉴 없음" eq "$(E su nobody -s /bin/sh -c 'iiot-agent ui --once' 2>/dev/null | grep -c -e 's 동기화' -e 'r 갱신')" 0
+check "S2-34 일반 계정 ui: 롤백·재시작 메뉴 없음" eq "$(E su nobody -s /bin/sh -c 'iiot-agent ui --once' 2>/dev/null | grep -c -F -e '[b]롤백' -e '[r]재시작')" 0
+check "S2-34 일반 계정 ui: 조회 전용 표시" test "$(E su nobody -s /bin/sh -c 'iiot-agent ui --once' 2>/dev/null | grep -c -F '(조회 전용)')" -eq 1
 check "status --json 확장 (cert, lastSync, cmdSwitch)" eq "$(st '",".join(k for k in ("cert","lastSync","cmdSwitch","edgeStatusStale") if k in d)')" "cert,lastSync,cmdSwitch,edgeStatusStale"
 
 echo "== B14 (3) 관리 명령 =="

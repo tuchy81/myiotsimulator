@@ -1,30 +1,30 @@
-[0;1m 로그 uplink[0m  (2초마다 다시 읽는다)[0m
-[0m────────────────────────────────────────────────────────────────────────────────────────────────────[0m
-[0m 2026-12-31T07:45:57.967Z  INFO 1 --- [uplink] [  uplink-engine] com.myiot.edge.uplink.UplinkEngine…[0m
-[0m 2026-12-31T07:47:39.201Z  INFO 1 --- [uplink] [           main] c.myiot.edge.uplink.UplinkApplicat…[0m
-[0m 2026-12-31T07:47:39.213Z  INFO 1 --- [uplink] [           main] c.myiot.edge.uplink.UplinkApplicat…[0m
-[0m 2026-12-31T07:47:43.188Z  INFO 1 --- [uplink] [           main] o.s.b.w.embedded.tomcat.TomcatWebS…[0m
-[0m 2026-12-31T07:47:43.229Z  INFO 1 --- [uplink] [           main] o.apache.catalina.core.StandardSer…[0m
-[0m 2026-12-31T07:47:43.230Z  INFO 1 --- [uplink] [           main] o.apache.catalina.core.StandardEng…[0m
-[0m 2026-12-31T07:47:43.485Z  INFO 1 --- [uplink] [           main] o.a.c.c.C.[Tomcat].[localhost].[/]…[0m
-[0m 2026-12-31T07:47:43.487Z  INFO 1 --- [uplink] [           main] w.s.c.ServletWebServerApplicationC…[0m
-[0m 2026-12-31T07:47:44.620Z  INFO 1 --- [uplink] [           main] com.myiot.edge.uplink.UplinkRuntim…[0m
-[0m 2026-12-31T07:47:44.964Z  INFO 1 --- [uplink] [           main] com.myiot.edge.uplink.journal.Jour…[0m
-[0m 2026-12-31T07:47:45.212Z  INFO 1 --- [uplink] [           main] com.myiot.edge.uplink.UplinkSettin…[0m
-[0m 2026-12-31T07:47:46.745Z  INFO 1 --- [uplink] [client.mqtt-1-1] com.myiot.edge.uplink.AckingLocalB…[0m
-[0m 2026-12-31T07:47:46.967Z  INFO 1 --- [uplink] [  uplink-engine] com.myiot.edge.uplink.UplinkEngine…[0m
-[0m 2026-12-31T07:47:47.439Z  INFO 1 --- [uplink] [  uplink-engine] com.myiot.edge.uplink.journal.Jour…[0m
-[0m 2026-12-31T07:47:47.440Z  INFO 1 --- [uplink] [  uplink-engine] com.myiot.edge.uplink.UplinkEngine…[0m
-[0m 2026-12-31T07:47:47.855Z  INFO 1 --- [uplink] [           main] o.s.b.a.e.web.EndpointLinksResolve…[0m
-[0m 2026-12-31T07:47:48.248Z  INFO 1 --- [uplink] [           main] o.s.b.w.embedded.tomcat.TomcatWebS…[0m
-[0m 2026-12-31T07:47:48.271Z  INFO 1 --- [uplink] [           main] c.myiot.edge.uplink.UplinkApplicat…[0m
-[0m 2026-12-31T07:47:48.788Z  INFO 1 --- [uplink] [client.mqtt-1-2] com.myiot.edge.uplink.UplinkRuntim…[0m
-[0m 2026-12-31T07:47:48.790Z  INFO 1 --- [uplink] [  uplink-engine] com.myiot.edge.uplink.UplinkEngine…[0m
-[0m 2026-12-31T07:47:48.840Z  INFO 1 --- [uplink] [  uplink-engine] com.myiot.edge.uplink.UplinkEngine…[0m
-[0m 2026-12-31T07:47:51.456Z  INFO 1 --- [uplink] [nio-8080-exec-1] o.a.c.c.C.[Tomcat].[localhost].[/]…[0m
-[0m 2026-12-31T07:47:51.457Z  INFO 1 --- [uplink] [nio-8080-exec-1] o.s.web.servlet.DispatcherServlet …[0m
-[0m 2026-12-31T07:47:51.460Z  INFO 1 --- [uplink] [nio-8080-exec-1] o.s.web.servlet.DispatcherServlet …[0m
-[0m 2026-12-31T07:47:53.313Z  INFO 1 --- [uplink] [  uplink-engine] com.myiot.edge.uplink.UplinkEngine…[0m
-[0m 2026-12-31T08:00:00.314Z  INFO 1 --- [uplink] [  uplink-engine] com.myiot.edge.uplink.journal.Jour…[0m
-[0m 2026-12-31T08:00:17.853Z  INFO 1 --- [uplink] [  uplink-engine] com.myiot.edge.uplink.journal.Jour…[0m
-[0m Esc 뒤로  q 종료[0m
+[0;1;97;44m 로그 uplink  (2초마다 다시 읽는다)                                                         15:47:06[0m
+[0;36m────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+[0m 2026-12-31T10:57:00.048Z  INFO 1 --- [uplink] [  uplink-engine] com.myiot.edge.uplink.UplinkEngine…[0m
+[0m 2026-12-31T15:34:43.078Z  INFO 1 --- [uplink] [           main] c.myiot.edge.uplink.UplinkApplicat…[0m
+[0m 2026-12-31T15:34:43.087Z  INFO 1 --- [uplink] [           main] c.myiot.edge.uplink.UplinkApplicat…[0m
+[0m 2026-12-31T15:34:48.979Z  INFO 1 --- [uplink] [           main] o.s.b.w.embedded.tomcat.TomcatWebS…[0m
+[0m 2026-12-31T15:34:49.041Z  INFO 1 --- [uplink] [           main] o.apache.catalina.core.StandardSer…[0m
+[0m 2026-12-31T15:34:49.042Z  INFO 1 --- [uplink] [           main] o.apache.catalina.core.StandardEng…[0m
+[0m 2026-12-31T15:34:49.490Z  INFO 1 --- [uplink] [           main] o.a.c.c.C.[Tomcat].[localhost].[/]…[0m
+[0m 2026-12-31T15:34:49.498Z  INFO 1 --- [uplink] [           main] w.s.c.ServletWebServerApplicationC…[0m
+[0m 2026-12-31T15:34:51.206Z  INFO 1 --- [uplink] [           main] com.myiot.edge.uplink.UplinkRuntim…[0m
+[0m 2026-12-31T15:34:52.324Z  INFO 1 --- [uplink] [           main] com.myiot.edge.uplink.journal.Jour…[0m
+[0m 2026-12-31T15:34:52.669Z  INFO 1 --- [uplink] [           main] com.myiot.edge.uplink.UplinkEngine…[0m
+[0m 2026-12-31T15:34:52.792Z  INFO 1 --- [uplink] [           main] com.myiot.edge.uplink.UplinkSettin…[0m
+[0m 2026-12-31T15:34:54.855Z  INFO 1 --- [uplink] [           main] com.myiot.edge.uplink.UplinkRuntim…[0m
+[0m 2026-12-31T15:34:56.933Z  INFO 1 --- [uplink] [client.mqtt-1-1] com.myiot.edge.uplink.AckingLocalB…[0m
+[0m 2026-12-31T15:34:59.082Z  INFO 1 --- [uplink] [  uplink-engine] com.myiot.edge.uplink.journal.Jour…[0m
+[0m 2026-12-31T15:35:00.533Z  INFO 1 --- [uplink] [           main] o.s.b.a.e.web.EndpointLinksResolve…[0m
+[0m 2026-12-31T15:35:01.109Z  INFO 1 --- [uplink] [           main] o.s.b.w.embedded.tomcat.TomcatWebS…[0m
+[0m 2026-12-31T15:35:01.312Z  INFO 1 --- [uplink] [           main] c.myiot.edge.uplink.UplinkApplicat…[0m
+[0m 2026-12-31T15:35:02.776Z  INFO 1 --- [uplink] [client.mqtt-1-2] com.myiot.edge.uplink.UplinkRuntim…[0m
+[0m 2026-12-31T15:35:02.802Z  INFO 1 --- [uplink] [  uplink-engine] com.myiot.edge.uplink.UplinkEngine…[0m
+[0m 2026-12-31T15:35:02.960Z  INFO 1 --- [uplink] [  uplink-engine] com.myiot.edge.uplink.UplinkEngine…[0m
+[0m 2026-12-31T15:35:03.001Z  INFO 1 --- [uplink] [  uplink-engine] com.myiot.edge.uplink.UplinkEngine…[0m
+[0m 2026-12-31T15:35:03.285Z  INFO 1 --- [uplink] [nio-8080-exec-1] o.a.c.c.C.[Tomcat].[localhost].[/]…[0m
+[0m 2026-12-31T15:35:03.286Z  INFO 1 --- [uplink] [nio-8080-exec-1] o.s.web.servlet.DispatcherServlet …[0m
+[0m 2026-12-31T15:35:03.315Z  INFO 1 --- [uplink] [nio-8080-exec-1] o.s.web.servlet.DispatcherServlet …[0m
+[0m 2026-12-31T15:35:04.920Z  INFO 1 --- [uplink] [  uplink-engine] com.myiot.edge.uplink.UplinkEngine…[0m
+[0m 2026-12-31T15:35:27.911Z  INFO 1 --- [uplink] [  uplink-engine] com.myiot.edge.uplink.journal.Jour…[0m
+[0m[Esc][0;7m뒤로[0m [q][0;7m끝내기[0m
