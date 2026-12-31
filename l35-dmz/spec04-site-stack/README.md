@@ -1,6 +1,6 @@
-# 스펙 04. DMZ 사이트 스택과 사이트 콘솔 (P4) — v1.1
+# 스펙 04. DMZ 사이트 스택과 사이트 콘솔 (P4)
 
-기준 문서: `docs/specs-v1.0/iiot-spec-04-dmz-site-v1.1.md`, 스펙 00의 IF-3·IF-4·IF-5·IF-6, `build-support/CONVENTIONS.md`.
+기준 문서: `docs/specs-v2.3/iiot-implementation-spec.md`(구현 사양서 v2.4) §6·§2.4–§2.7 (IF-3·IF-4·IF-5·IF-6), `docs/specs-v2.3/iiot-platform-architecture.md`(아키텍처 v2.5) §7·§11.6·§11.7, `build-support/CONVENTIONS.md`. 이력: `docs/specs-v1.0/iiot-spec-04-dmz-site-v1.1.md` (아래 "v1.1" 절 번호는 그 문서의 것이다).
 1차 개발은 Docker Compose 환경이다. 운영 기준과 다른 점은 맨 아래 "개발 환경에서 대신한 것"과 "하지 않은 것"에 적었다.
 
 v1.1에서 더한 것 (브로커 관리 보강): 설정의 원본과 어긋남 검사(§4.4), EMQX 자체 대시보드 사용 규칙(§4.5), 라이선스·접속 수 경보(§4.3),
@@ -16,6 +16,11 @@ B16(계약 2.0, `docs/specs-v2.2/B16-collector-generalization.md` B16-8, `INTERF
 검증·게시는 `EdgeConfigValidator.check(yaml, edge, catalog)`이고 catalog는 미러의 수집 드라이버·명령 링크 팩의 `schema/connector.schema.json`이다(S4-26, D-4).
 계약 1.x 때 저장한 `iiot/v1` 설정은 그대로 읽히지만 게시는 거부하고 "2.0으로 변환"(`POST /api/edges/{edge}/config/migrate`, `iiot-site edge config migrate`)을 안내한다(S4-27).
 D11은 수집 드라이버·명령 링크 탭, 종류·저장소 검사, 스키마 표를 보여 준다. `iiot-site cmdlink list|show`. 4장의 "B16" 절과 6장의 S4-26·S4-27에 정리했다.
+
+2026-12-31 점검(`docs/specs-v2.3/AUDIT-2026-12-31.md`)에서 고친 것: 접속 금지 중 갱신 거부(A-03), 운영 설치 거부 규칙(A-04, 2장), ext 소스 중지(B-17),
+구성요소 버전을 빌드 정보에서(B-18, P4 모듈 버전 2.0.0), 중복 엣지 등록 409(B-19), 로그아웃·CSV 올리기 감사 기록(B-20). 해당 절에 "점검 A-03"처럼 표시했다.
+확인(2026-12-31): 단위 시험 console:api 43·est-proxy 13·bridge 64·ext-adapter 20·edge-stub 18건 통과, 설치 도구 시험 16건 통과, 격리 e2e(`testkit/edge-v22/e2e.sh`) PASS 52 / FAIL 0
+(A-03: 인증서 한 장 폐기 → 금지 중 갱신 403·`BANNED` → 금지 유지 → 재발급 등록 뒤 해제, B-19, B-20 포함), 화면 `vite build` 통과. 전체 `smoke.sh`·`ha-smoke.sh`와 통합 스택 재설치는 돌리지 않았다(통합 스택이 떠 있어 건드리지 않았다).
 
 ## 1. 구성
 
@@ -61,7 +66,7 @@ testkit/smoke/ha-smoke.sh  v2.2 브리지 이중화(B03)·data/ack(B02) 스모�
 # 0) 개발 PKI (한 번, 멱등)
 docker compose -f shared/dev-pki/compose.yaml run --rm pki-init
 
-# 1) 설치. --dev: 개발 CA 허용(ra.mode: dev), --stubs: Kafka·엣지 스텁 포함
+# 1) 설치. --dev: 개발 설치(개발 CA·개발용 비밀값과 계정·18083/8884 호스트 게시), --stubs: Kafka·엣지 스텁 포함 (--dev 필요)
 cd l35-dmz/spec04-site-stack/install
 IIOT_DOCKER_LOCK=/tmp/iiot-docker.lock ./iiot-site install -f site.yaml --dev --stubs
 
@@ -76,10 +81,36 @@ IIOT_DOCKER_LOCK=/tmp/iiot-docker.lock ./iiot-site install -f site.yaml --dev --
 - v1.1: `-f`로 준 `site.yaml` **그 파일**을 콘솔 컨테이너에 쓰기 가능으로 붙인다 (`.env`의 `IIOT_SITE_FILE`, 컨테이너 안 `/etc/iiot-site/site.yaml`). 콘솔이 한도 변경 때 이 파일을 먼저 고치기 때문이다. `.render/site.yaml` 사본은 더 만들지 않는다. 설치 명령은 콘솔 사용자(uid 1001)가 쓸 수 있게 그 파일에 `chmod a+rw`를 한다 (개발 설치의 지름길).
 - 콘솔에서 한도를 바꾼 뒤에는 `.render/emqx.conf`가 예전 값으로 남는다. 브로커 컨테이너를 다시 만들면 예전 값으로 뜨고 콘솔이 어긋남으로 알린다 → D5에서 "모두 원본대로"를 누르거나 `iiot-site install`을 다시 돌린다 (그러면 `site.yaml`의 새 값으로 다시 만든다).
 - Docker의 기본 주소 풀이 바닥난 PC에서는 `IIOT_SITE_SUBNET=10.211.4.0/24 ./iiot-site install …`처럼 대역을 정해 준다 (값은 `.render/.env`에 남아 `down`에서도 쓰인다).
-- `ra.mode: dev`는 `--dev` 없이 설치하면 거부된다. C20도 `IIOT_INSTALL_PROFILE=dev`가 아니면 개발 CA 모드로 뜨지 않는다 (스펙 04 §6 MUST).
+- `ra.mode: dev`는 `--dev` 없이 설치하면 거부된다. C20도 `IIOT_INSTALL_PROFILE=dev`가 아니면 개발 CA 모드로 뜨지 않는다 (스펙 04 §6 MUST). `--dev` 없는 설치의 나머지 규칙은 아래 "운영 설치 거부 규칙".
+- compose 파일은 둘이다: `compose/compose.yaml`(운영 구성)과 `--dev`에서만 덧붙는 `compose/compose.dev.yaml`(18083·8884 호스트 게시, C20의 `ca.key`). 설치 때의 프로파일은 `.render/.env`의 `IIOT_INSTALL_PROFILE`에 남아 `status`·`down`·`compose`도 같은 구성을 쓴다. `api_keys`는 이제 `render.py`가 쓴다(내용은 같다).
 - Kafka 접속 패키지(스펙 00 §6.5)는 세 가지 길로 들어온다: `site.yaml`의 `bridge.kafka.packageFile`이 가리키는 파일이 있으면 설치 때 복사, `--stubs`면 스텁 Kafka용 평문 패키지를 자동 배치, 그 외에는 콘솔 D1의 3단계에서 올린다. 브리지는 패키지가 놓일 때까지 기다리고, 바뀌면 스스로 다시 뜬다.
-- 호스트 포트는 `HOST_PORT_EDGE`, `_BRIDGE`, `_EXT`, `_DASHBOARD`, `_EST`, `_REGISTRY`, `_CONSOLE` 환경변수로 바꿀 수 있다.
+- 호스트 포트는 `HOST_PORT_EDGE`, `_EXT`, `_EST`, `_REGISTRY`, `_CONSOLE` 환경변수로 바꿀 수 있다. `HOST_PORT_BRIDGE`(8884)와 `HOST_PORT_DASHBOARD`(18083)는 `--dev` 설치에서만 게시된다.
 - 필요한 것: docker compose v2, python3 (PyYAML은 없어도 된다).
+
+### 운영 설치 거부 규칙 (점검 A-04, AUDIT §5.3)
+
+`iiot-site install`·`render`를 `--dev` 없이 실행하면 운영 설치다. 아래 중 하나라도 걸리면 **사유를 항목별로 stderr에 쓰고 종료 코드 2**로 끝난다 (`.render/`를 만들거나 고치지 않는다). 규칙은 `install/lib/render.py`에 있다.
+
+| 항목 | 규칙 |
+|---|---|
+| 비밀값 5개: `EMQX_DASHBOARD_PASSWORD`, `EMQX_API_SECRET`, `CONSOLE_DB_PASSWORD`, `CONSOLE_INTERNAL_TOKEN`, `BRIDGE_ADMIN_TOKEN` | `site.yaml`의 `secretsFile`(권한 0600, `KEY=VALUE`) 또는 같은 이름의 환경변수로 받는다(파일이 먼저). 없음, 개발 기본값(`dev-…`, `public` 등), 8자 미만·공백·따옴표·역슬래시 포함이면 거부 |
+| `secretsFile` | 없는 파일, 일반 파일이 아님, 권한이 0600보다 넓음(그룹·기타 비트)이면 거부하고 내용을 읽지 않는다. 상대 경로는 `site.yaml` 기준 |
+| 콘솔 사용자 `CONSOLE_USERS` | `secretsFile`로만 받는다(환경변수 불가). `이름:{bcrypt}해시:역할[,…]`. 평문 비밀번호, 개발 계정(`admin:admin` 등), 모르는 역할, admin 역할이 한 명도 없음, 값 없음이면 거부. 해시 만들기 예: `htpasswd -bnBC 10 "" '비밀번호' \| tr -d ':\n' \| sed 's/^\$2y/{bcrypt}$2a/'` |
+| `ra.mode: dev`, `--stubs` | 거부 (개발 CA, 평문 Kafka, 개발 CA 키를 쓰는 엣지 스텁) |
+
+통과하면: `.render/.env`를 0600으로 만들고 비밀값을 넣는다(대시보드 비밀번호는 `emqx.conf`에만), `compose.dev.yaml`을 덧붙이지 않으므로 18083·8884가 호스트에 게시되지 않고 C20에 `ca.key`가 붙지 않는다.
+콘솔도 한 번 더 본다: `IIOT_INSTALL_PROFILE`이 `dev`가 아니면 평문 비밀번호 사용자가 있거나, 해시라도 비밀번호가 개발 계정 값(`admin`·`operator`·`viewer`·사용자 이름과 같은 값 등)이면 기동하지 않는다(`SecurityConfig.parseUsers`).
+
+```
+$ ./iiot-site install -f site.yaml        # --dev 없이, secretsFile 없이
+[iiot-site] 운영 설치를 거부합니다 (--dev 없음). 사유 6건:
+  - EMQX_DASHBOARD_PASSWORD: 값이 없습니다 — EMQX 대시보드 admin 비밀번호. site.yaml의 secretsFile(0600) 또는 환경변수로 주세요
+  …
+$ echo $?
+2
+```
+
+남는 것(운영 설치의 한계): `emqx.conf`(대시보드 비밀번호)와 `api_keys`는 컨테이너 사용자가 읽어야 해서 0644로 남는다. `site.yaml`에 `chmod a+rw`를 하는 지름길도 그대로다. 인증서 디렉터리 기본값이 개발 PKI(`shared/dev-pki/out`)인 것은 막지 않는다(`IIOT_PKI_DIR`로 운영 인증서를 준다). PostgreSQL 비밀번호는 볼륨을 처음 만들 때만 적용된다. 운영 값으로 실제 설치·기동까지는 해 보지 않았다(`docker compose config`와 설치 도구 시험까지).
 
 ## 3. 시험
 
@@ -89,6 +120,9 @@ for m in bridge est-proxy ext-adapter console:api testkit:edge-stub; do
   flock /tmp/iiot-docker.lock docker build -f build-support/docker/java.Dockerfile --target test \
     --build-arg SPEC_DIR=l35-dmz/spec04-site-stack --build-arg MODULE=$m .
 done
+
+# 설치 도구의 운영 설치 거부 규칙 (docker 없이, install/.render 는 건드리지 않는다)
+python3 l35-dmz/spec04-site-stack/install/tests/test_render_rules.py
 
 # v2.2·B16 사이트 쪽 e2e (S4-24·S4-25·S4-26·S4-27): 콘솔 API·C20 이미지를 p4e2e 태그로 만든 뒤
 for m in est-proxy console:api; do t=$(echo $m | sed 's/console:api/site-console-api/')
@@ -110,9 +144,10 @@ flock /tmp/iiot-docker.lock bash l35-dmz/spec04-site-stack/testkit/smoke/ha-smok
 | 모듈 | 시험 |
 |---|---|
 | bridge | `RoutingTest`(라우팅 표, key, 헤더, lifecycle·health JSON, 하향 대상·다른 사이트 버림), `EdgeSessionsTest`(seq 순환, 누락 시 Rebirth, 엣지별 60초 제한, 세션 큐를 비운 뒤의 강제 Rebirth), `MessageTraceTest`(v1.1: 최근 200건, 최대 5대·6번째 거부, 30분 뒤 자동 중지, 머리 정보 항목만, is_historical 판정), `KafkaHealthRuleTest`(5초 offline, 10초 회복), `KafkaConnectionTest`(접속 패키지 검증, mTLS PEM 설정, 프로듀서 설정), v2.2: `DataAckAggregatorTest`(범위 병합, 1초·1,000건, 조각 jid는 전 조각 성공 + 병합 창 뒤에만, poison, 발행 실패 버림), `BackfillGovernorTest`(동시 10대, 256KB/s·1MB/s, 실시간 p95 ≥ 1초 신규 허가 중단, 허가 회수), `BirthlessDdataTest`(jid·tier 헤더, Kafka 성공 뒤 ack, BIRTH 없는 DDATA 버림·재정렬 대기 5초 뒤 Rebirth, N-1 jid 없음), `KafkaGroupLeaderElectorTest`(MockConsumer: 배정·회수·분실, 하트비트 지연 강등, failover 탈퇴·재참여, B03 컨슈머 설정) — 64개 |
-| est-proxy | `EnrollServiceTest`(정상 발급과 프로파일, 401·403·409·503, 토큰 1회용, 갱신과 폐기, PKCS#7, 개발 모드 잠금, v2.2: 토큰 사용 기록(토큰 ID·IP·CSR 공개키 지문), 대체 인증서 표시, 4번째 갱신 429 + Retry-After와 창이 지난 뒤 회복, 구르는 창 규칙) |
-| console:api | B16 `B16ConsoleTest`(카탈로그 스키마 읽기·스키마 없음·스키마 표, 명령 링크 탭: 드라이버 키 서명·리뷰 1인 거부·종류 불일치 3종(명령 링크 저장소의 드라이버 팩, 드라이버 저장소의 명령 링크 layer, `kind` 불일치)·번들 키 거부, S4-26 장치·경로별 오류와 스키마 없는 팩·종류 불일치 링크 거부, 게시 거부가 레지스트리 전에 멈춤, S4-27 v1 행 로드·게시 거부, 계약 벡터 `migrate/001`·`002`로 변환 미리보기·저장·변환 실패 시 저장 거부), v2.2 `EnrollPackAndDriverTest`(꾸러미 조립·site.yaml `edgeEndpoints`·raCaSha256, 등록 대기 상태, 재발급 순서(폐기 → banned 2건 → 세션 종료 → 새 토큰), 삭제가 인증서 폐기, ban 해제, 가짜 미러로 드라이버 카탈로그(버전·ring·driver.yaml v2·서명: 드라이버 키 통과·번들 키 거부·무서명·native 거부), tar 읽기, S4-25 검사 6종(ring 태그로 풀기 포함)), `RegistryRulesTest`(토큰 수명 주기, 엣지 ID, 설정 검증(v2 템플릿, 1.x 필드 필드별 거부)·CSV v2, 게시 아티팩트와 서명 형식, ACL 생성, 접속 패키지 검증), `BrokerOpsRulesTest`(v1.1: 설치 템플릿에서 기대 설정 읽기, 어긋남 세 종류, ACL 규칙 비교, site.yaml 편집, 한도 값 검증, retained 허용 범위, 라이선스 경보 기준, 발행 API 차단) |
+| est-proxy | `EnrollServiceTest`(정상 발급과 프로파일, 401·403·409·503, 토큰 1회용, 갱신과 폐기, PKCS#7, 개발 모드 잠금, v2.2: 토큰 사용 기록(토큰 ID·IP·CSR 공개키 지문), 대체 인증서 표시, 4번째 갱신 429 + Retry-After와 창이 지난 뒤 회복, 구르는 창 규칙, 점검 A-03: 접속 금지 중 갱신 403·`BANNED` 기록·토큰 등록은 허용) |
+| console:api | 점검 `AuditFixesTest`(A-04 개발·운영 콘솔 사용자 규칙, B-17 ext 소스: 검사 먼저·중지 시 계정 금지와 세션 종료·재개 시 해제, B-18 빌드 정보 버전, B-19 중복 등록 409, B-20 CSV 올리기·로그아웃 감사 기록), B16 `B16ConsoleTest`(카탈로그 스키마 읽기·스키마 없음·스키마 표, 명령 링크 탭: 드라이버 키 서명·리뷰 1인 거부·종류 불일치 3종(명령 링크 저장소의 드라이버 팩, 드라이버 저장소의 명령 링크 layer, `kind` 불일치)·번들 키 거부, S4-26 장치·경로별 오류와 스키마 없는 팩·종류 불일치 링크 거부, 게시 거부가 레지스트리 전에 멈춤, S4-27 v1 행 로드·게시 거부, 계약 벡터 `migrate/001`·`002`로 변환 미리보기·저장·변환 실패 시 저장 거부), v2.2 `EnrollPackAndDriverTest`(꾸러미 조립·site.yaml `edgeEndpoints`·raCaSha256, 등록 대기 상태, 재발급 순서(폐기 → banned 2건 → 세션 종료 → 새 토큰), 삭제가 인증서 폐기, ban 해제, 점검 A-03: 토큰 등록 발급만 ban 해제 조건, 가짜 미러로 드라이버 카탈로그(버전·ring·driver.yaml v2·서명: 드라이버 키 통과·번들 키 거부·무서명·native 거부), tar 읽기, S4-25 검사 6종(ring 태그로 풀기 포함)), `RegistryRulesTest`(토큰 수명 주기, 엣지 ID, 설정 검증(v2 템플릿, 1.x 필드 필드별 거부)·CSV v2, 게시 아티팩트와 서명 형식, ACL 생성, 접속 패키지 검증), `BrokerOpsRulesTest`(v1.1: 설치 템플릿에서 기대 설정 읽기, 어긋남 세 종류, ACL 규칙 비교, site.yaml 편집, 한도 값 검증, retained 허용 범위, 라이선스 경보 기준, 발행 API 차단) |
 | ext-adapter | `MapperTest`, `VirtualEdgeTest`, `SpoolTest` |
+| install (python) | `install/tests/test_render_rules.py`: 운영 설치 거부 규칙 12건(비밀값 없음·개발 기본값·평문 사용자·secretsFile 권한·`ra.mode: dev`·`--stubs`, 통과 시 `.env` 0600, 개발 설치는 그대로) + `iiot-site render` 종료 코드 4건 |
 | edge-stub | `EdgeCoreTest`, `DevCaIssuerTest`, v2.2 `EdgeCoreJidTest`(jid 단조 증가·tier live/backfill, data/ack로 미확인 정리, N-1 모드) |
 
 ### 엣지 스텁 (`testkit/edge-stub`)
@@ -130,7 +165,7 @@ Sparkplug 엣지 N대 × 장치 M개 × 태그 T개 × 주기. NBIRTH·DBIRTH·a
 | `STUB_HEALTH_PERIOD_MS` | 60000 | NDATA `_sys/*` 주기 |
 | `STUB_REWIND_SECONDS`, `STUB_REPLAY_FACTOR` | 10, 5 | 재전송 |
 | `STUB_AUTOSTART`, `STUB_CONNECT_RATE` | true, 10 | |
-| `STUB_JID` | true | v2.2 B02: DDATA에 MQTT 5 User Property `jid`(엣지별 단조 증가)·`tier`(`live`, 재전송분은 `backfill`)를 붙이고 `iiot/v1/{G}/{E}/data/ack`를 구독한다. `false` = N-1(계약 1.0) 엣지 |
+| `STUB_JID` | true | v2.2 B02: DDATA에 MQTT 5 User Property `jid`(엣지별 단조 증가)·`tier`(`live`, 재전송분은 `backfill`)를 붙이고 `iiot/v1/{G}/{E}/data/ack`를 구독한다. `false` = `jid` 없는 송신자 흉내(시험용. 계약 2.0에는 N-1 엣지가 없다) |
 
 B02 스텁의 한계: 저널이 없어 ack를 받아도 지우는 것은 메모리의 미확인 jid 목록(최대 10만 개)뿐이고, ack 시간 초과 재전송·백필 허가 속도 준수는 하지 않는다(받은 허가는 `/stub/status`의 `uplink`에 보이기만 한다). 헬스에 `journal_unsent`(버퍼 표본 수)·`journal_unacked`를 싣는다.
 
@@ -182,7 +217,7 @@ B02 스텁의 한계: 저널이 없어 ack를 받아도 지우는 것은 메모�
 | 항목 | 규칙 (운영, MUST) | 이 구현 |
 |---|---|---|
 | 용도 | 제품 대시보드와 관리 API는 장애 분석용으로만 쓴다 | 콘솔이 관리 API를 쓰는 유일한 자동 사용자다 |
-| 접근 | 운영망의 지정 단말에서만. 계정은 admin 역할자에게만 개별 발급 | Compose는 18083을 호스트로 내놓는다 — **개발 전용** (compose 주석). 운영 설치에서는 닫는다. 개발 기본 계정 `admin/dev-emqx-admin` |
+| 접근 | 운영망의 지정 단말에서만. 계정은 admin 역할자에게만 개별 발급 | 18083은 `--dev` 설치에서만 호스트로 내놓는다(`compose.dev.yaml`). `--dev` 없는 설치는 게시하지 않고, 대시보드 비밀번호를 `secretsFile`로 받는다(개발 기본값이면 설치 거부, 점검 A-04). 개발 기본 계정 `admin/dev-emqx-admin` |
 | 설정 변경 | 대시보드로 설정을 바꾸지 않는다. 변경은 사이트 콘솔로만 | 직접 바꾼 값은 5분 안에 어긋남 경보로 드러난다 |
 | 긴급 변경 | 직접 바꿨다면 24시간 안에 `site.yaml`에 반영하거나 되돌린다. 그동안 경보가 유지된다 | 차이가 남아 있는 동안 검사 때마다 `CONFIG_DRIFT`가 다시 오른다 (확인 처리해도 다음 검사에서 새로 열린다). 24시간 기한은 재지 않는다 |
 | 메시지 발행 | 대시보드의 발행 도구는 운영에서 쓰지 않는다. 콘솔 계정에도 발행 권한이 없다 | 콘솔의 MQTT 계정(`site-console-{site}`)은 ACL에서 구독 3개만 허용되고 나머지는 전부 거부다. 콘솔의 EMQX API Key는 설정 적용 때문에 administrator 역할이라 EMQX 쪽에서 발행 API만 막을 수는 없다 → 콘솔의 `EmqxClient`가 `/publish`로 가는 호출을 스스로 거부한다(단위 시험). 콘솔 코드에 발행 API 호출은 없다 |
@@ -209,7 +244,7 @@ B02 스텁의 한계: 저널이 없어 ack를 받아도 지우는 것은 메모�
   조각: 한 저널 행이 여러 DDATA로 나뉘면 조각마다 같은 `jid`가 붙고 브리지는 조각 수를 모른다. 그래서 jid 값마다 진행 중 조각 수를 세어, **그 jid를 단 모든 조각의 Kafka 콜백이 성공하고 마지막 조각 뒤 병합 창(1초) 동안 같은 jid가 더 오지 않았을 때만** ack한다. 조각 하나라도 버리면(BIRTH 없음, 내부 큐 가득) 그 jid는 ack하지 않고 60초 동안 기억한다. 그래서 ack는 Kafka 적재 뒤 1–2초에 나간다. 창보다 늦게 온 조각은 따로 ack될 수 있다(엣지 쪽이 조각을 연달아 보낸다는 전제). 페이로드는 계약 `DataAck` (`backfill.allowed`, `maxKBps`). 발행 실패(연결 없음·리더 아님)면 버린다 — 엣지가 시간 초과 뒤 다시 보낸다. 리더가 바뀌어도 넘기지 않는다.
 - 백필 허가 (`BackfillGovernor`): 사이트 동시 10대, 엣지당 256KB/s. Kafka 발행 지연(send → acks=all) p95가 200ms 미만이면 1MB/s. 실시간 지연(브로커 수신 → Kafka 적재, `tier=live`) p95가 1초 이상이면 새 허가를 내지 않고 기존 허가는 256KB/s로 낮춘다. "백필이 필요한 엣지" = 최근 2분 안의 헬스 `_sys/journal_unsent > 0` 또는 최근 30초 안의 `tier=backfill` DDATA. 둘 다 아니면 허가를 거둔다. 창은 30초. **이 판정 기준(헬스·백필 트래픽)은 사양서에 없어 이 구현이 정했다.**
 - BIRTH 없는 DDATA: 그 엣지의 NBIRTH 또는 그 장치의 DBIRTH 전이면 `jid`가 있는 DDATA는 Kafka로 보내지도 ack하지도 않는다. 재정렬 대기 5초 안에 BIRTH가 오지 않으면 Rebirth를 요청한다(기존 60초 제한 그대로, 1초 주기 점검). seq 누락의 Rebirth는 예전처럼 바로 보낸다.
-- N-1: `jid`가 없는 DDATA는 예전처럼 처리한다(BIRTH 전이라도 Kafka로 보낸다. 저널이 없는 엣지라 버리면 유실). ack하지 않는다. 형식이 틀린 `jid`도 없는 것으로 본다(이벤트 `BAD_JID`).
+- `jid`가 없는 DDATA(저널을 쓰지 않는 송신자: 예외 어댑터의 가상 엣지, `jid`를 끈 시험 스텁. 계약 2.0에는 N-1 엣지가 없다)는 예전처럼 처리한다(BIRTH 전이라도 Kafka로 보낸다. 버리면 유실). ack하지 않는다. 형식이 틀린 `jid`도 없는 것으로 본다(이벤트 `BAD_JID`).
 - 지표: `iiot_bridge_data_ack_sent_total`, `iiot_bridge_backfill_granted_edges`, `iiot_bridge_ddata_without_birth_total`. `/admin/status`에 `dataAck`·`backfill` 블록.
 - EMQX: ACL에 엣지 `subscribe iiot/v1/${grp}/${edge}/data/ack`, 브리지 `publish iiot/v1/{site}/+/data/ack`를 더했다. User Property는 EMQX가 MQTT 5 구독자에게 그대로 전달한다(설정 없음, `emqx.conf.tmpl`에 주석). 룰 엔진 republish는 쓰지 않는다.
 
@@ -232,6 +267,7 @@ B02 스텁의 한계: 저널이 없어 ack를 받아도 지우는 것은 메모�
 - 요청 본문은 base64 DER PKCS#10(`application/pkcs10`; PEM·DER도 받는다), 응답은 base64 PKCS#7 certs-only(`application/pkcs7-mime; smime-type=certs-only`)에 발급된 인증서 1장.
 - 검사: 토큰(존재·미사용·미만료·미폐기 → 아니면 401) → CSR의 CN이 토큰의 엣지와 같은지(403) → 이미 유효한 인증서(409) → 발급. CSR에 OU·SAN URI가 있으면 등록값과 같아야 하고(403), 없으면 등록값으로 채운다 (C15는 CN만 넣는다). 키는 ECDSA P-256(아니면 400). PKI에 닿지 않으면 503(`Retry-After: 300`)이고 토큰은 태우지 않는다.
 - 갱신: 인증서 없음 401, 폐기된 인증서·등록 해제·ID 불일치 403.
+- 점검 A-03: 접속 금지(`edge_ban`)가 걸린 엣지의 갱신은 **403**으로 거부하고 `cert_event`에 `action=reenroll, result=BANNED`로 남긴다. 그 엣지의 다른 유효 인증서로도 새 인증서를 받을 수 없다. 금지 중에도 토큰 등록(`simpleenroll`)은 된다 — 재발급 꾸러미로 등록하는 길이다.
 - 등록값·토큰·기록의 출처는 **콘솔 DB를 직접 읽고 쓴다** (`edge`, `enroll_token`, `cert`, `cert_event` 테이블. `Registry` 인터페이스 뒤에 있어 2차에 C11로 바꿀 수 있다).
 - `ra.mode: dev` → `shared/dev-pki/out/ca.{crt,key}`로 서명 (Subject `OU={G}, CN={E}` 순서로 인코딩 = dev-pki와 같음, SAN URI, clientAuth, 365일. `EST_VALIDITY_OVERRIDE=PT10M`처럼 줄일 수 있다).
 - `ra.mode: pki` → `POST {pkiUrl}/certificates` 로 넘긴다. 사내 PKI의 실제 API가 없어 `PkiIssuer` 주석의 작은 REST 계약을 가정했고 검증하지 못했다.
@@ -241,11 +277,15 @@ B02 스텁의 한계: 저널이 없어 ack를 받아도 지우는 것은 메모�
 - `ext/v1/#`을 영속 세션·QoS 1로 구독하고, 소스(ext 계정)마다 가상 엣지 `EXT-{이름}-01`로 다시 발행한다. 가상 엣지마다 발행용 연결을 따로 두어 NDEATH Will을 건다.
 - 매핑은 콘솔에서 가져온다: `GET {EXT_CONSOLE_URL}/api/internal/ext-sources` (`X-Internal-Token`), 15초 주기.
 - 디스크 버퍼는 단순화했다: 가상 엣지별 JSON lines 파일 하나, 24시간·용량 한도, fsync 없음, 재전송은 초당 건수 한도 (`Spool` 주석).
+- 점검 B-17: 콘솔 D9에서 소스를 **중지**하면 ① ext 계정을 EMQX `banned`(username `ext-{이름}`)에 올려 비활성으로 만들고 ② 그 계정으로 붙어 있는 세션을 모두 끊고 ③ 가상 엣지 ACL 규칙을 뺀다. 계정과 비밀번호는 지우지 않는다(EMQX 내장 DB 사용자에는 사용 중지 값이 없다). **재개**하면 금지를 풀고 규칙을 다시 넣는다. 삭제는 세션을 끊고 금지 항목도 지운다. 변경 요청의 입력 검사(비밀번호 8자 등)는 DB·브로커를 건드리기 전에 한다 — 400이면 아무것도 바뀌지 않는다. 금지 등록이 브로커 장애로 실패하면 감사 기록 detail의 `accountDisabled=false`로만 알린다(ACL 규칙은 빠진다).
 
 ### 사이트 콘솔 (스펙 04 §8)
 
-- 인증: 설정 파일 사용자와 세션 로그인. 역할 `viewer` < `operator` < `admin`. 읽기는 viewer, 변경은 화면별 최소 역할.
-- 감사: `/api/**`의 GET이 아닌 요청을 필터가 모두 기록한다 (거부된 시도도 FAIL로). 로그인도 기록한다.
+- 인증: 설정 파일 사용자와 세션 로그인. 역할 `viewer` < `operator` < `admin`. 읽기는 viewer, 변경은 화면별 최소 역할. 사용자는 환경변수 `CONSOLE_USERS`(`이름:비밀번호:역할[,…]`)로 들어온다: 개발 설치는 평문 개발 계정 3개, 운영 설치는 `{bcrypt}` 해시만(점검 A-04).
+- 세션 쿠키와 CSRF (OIDC 전환 B07 때 같이 정할 것): 지금은 `JSESSIONID` 쿠키(HttpOnly, `Secure`·`SameSite` 지정 없음, 8시간)로 인증하고 **CSRF 보호를 꺼 두었다**(`SecurityConfig`의 `csrf.disable()`). 화면과 API가 같은 출처(nginx의 `/api` 프록시)이고 CORS를 열지 않았으며 변경 요청이 모두 JSON 본문이라 지금 구성에서는 버틴다. OIDC로 바꾸면 IdP 리다이렉트가 끼므로 ① 쿠키에 `Secure`와 `SameSite=Lax`(리다이렉트 복귀에 필요, `Strict`면 로그인 뒤 세션이 안 붙는다)를 명시하고 ② CSRF 토큰을 켜고(쿠키 → `X-XSRF-TOKEN` 헤더, 화면 `api.ts`와 `iiot-site edge` CLI가 함께 바뀐다) ③ 로그아웃을 IdP 로그아웃과 잇는다. CLI는 세션 쿠키 파일 대신 장치 코드 흐름이 필요하다.
+- 감사: `/api/**`의 GET이 아닌 요청을 필터가 모두 기록한다 (거부된 시도도 FAIL로). 로그인(`LOGIN`)과 로그아웃(`LOGOUT`, 점검 B-20)은 `AuthController`가 기록한다. CSV 올리기(`…/config/import-csv`)는 저장하지 않지만 기록한다(점검 B-20). 기록하지 않는 것은 `POST …/config/validate` 하나다 — 상태를 바꾸지 않는 검사다.
+- 구성요소 버전(D1·D2, 점검 B-18): 콘솔은 자기 jar의 빌드 정보(`META-INF/build-info.properties`), 브리지·C20·예외 어댑터는 각자의 `/actuator/info`의 `build.version`에서 읽는다(5분 캐시). P4 모듈 버전은 `build.gradle.kts`의 `version = "2.0.0"` 한 곳이다. 빌드 정보가 없는 옛 이미지는 `-`로 보인다. 브로커·DB 버전은 전처럼 제품이 알려 주는 값이다.
+- 엣지 등록 `POST /api/edges`: 이미 등록된 ID면 **409**(점검 B-19, 전에는 400). 형식 오류는 400 그대로다.
 - 간이 레지스트리: 엣지 등록(`{부서}-EDGE-{3자리}`), 토큰(1회용·24시간, SHA-256 해시만 저장, 원문은 발급 응답에서 한 번), 엣지 설정 편집·검증(`EdgeConfigValidator` + 사이트·엣지 일치)·CSV 올리기, 게시(CONVENTIONS §8 형식을 Java로: `iiot/edge-config/{엣지 소문자}:current` + `sha256-<hex>.sig`), JSON 내보내기.
 - 마법사 6단계는 단계별 결과와 항목별 원인을 DB에 남기고, 단계별 재실행과 "실패 단계부터" 실행을 한다. 사후 점검은 콘솔 안의 스텁 엣지 1대(`CHECK-EDGE-999`)가 등록 → 토큰 → EST 발급 → 8883 접속 → STATE 확인 → BIRTH·DATA → 브리지의 Kafka ack 확인까지 한다.
 - 경보: 브리지 세션 큐 50% 초과, 큐 드롭, 인증 실패 분당 10회 초과, ACL 거부(엣지별), STATE offline, 브리지 불통, 인증서 만료 30일 이내. v1.1: 설정 어긋남 1건 이상(`CONFIG_DRIFT`), 라이선스 만료 30일 전부터(`LICENSE_EXPIRY`), 접속 수가 라이선스 한도의 80% 초과(`CONN_LIMIT`).
@@ -328,7 +368,7 @@ B02 스텁의 한계: 저널이 없어 ack를 받아도 지우는 것은 메모�
 | 재발급 `POST /api/edges/{edge}/reissue` (operator) | 폐기되지 않은 인증서 전부 폐기 → 브로커 반영(아래) → 새 꾸러미. 본문은 꾸러미, 폐기한 일련번호는 `X-Revoked-Serials` 헤더. 그래서 로컬 인증서가 없는 엣지도 409 없이 받는다. 꾸러미를 못 만들 상황(CA 파일 없음)이면 폐기 전에 멈춘다 |
 | 엣지 폐기 `POST /api/edges/{edge}/revoke` `{reason}` (operator) | 사양 표의 `POST /api/certs/{serial}/revoke`를 엣지 단위로 묶은 것 (`iiot-site edge revoke`가 쓴다). 등록은 남는다 |
 | 삭제 `DELETE /api/edges/{edge}` (admin) | **I-22 답: 이제 삭제가 인증서를 폐기한다.** 살아 있는 인증서 폐기 + 브로커 반영 뒤 등록 삭제. 같은 ID로 다시 등록하면 409 없이 발급된다 |
-| 폐기의 브로커 반영 (개발 대체, B04) | 모든 폐기 경로(인증서 단위·엣지 단위·재발급·삭제)가 ① EMQX `DELETE /clients/edge-{E}` ② `POST /banned`에 clientid `edge-{E}`와 username `{E}`(인증서 CN = `peer_cert_as_username`) ③ 콘솔 DB `edge_ban`에 표시. 그 엣지 ID로 ban 이후 새 인증서가 발급(enroll·reenroll OK)되고 그 인증서가 살아 있으면 콘솔이 3초 주기(`console.unban-interval-ms`)로 ban을 푼다 |
+| 폐기의 브로커 반영 (개발 대체, B04) | 모든 폐기 경로(인증서 단위·엣지 단위·재발급·삭제)가 ① EMQX `DELETE /clients/edge-{E}` ② `POST /banned`에 clientid `edge-{E}`와 username `{E}`(인증서 CN = `peer_cert_as_username`) ③ 콘솔 DB `edge_ban`에 표시. 점검 A-03: ban 이후 그 엣지 ID로 **토큰 등록(`simpleenroll`, `cert_event.action = enroll`)**으로 발급된 인증서가 있고 그 인증서가 살아 있을 때만 콘솔이 3초 주기(`console.unban-interval-ms`)로 ban을 푼다. 갱신(`reenroll`) 발급은 해제 조건이 아니고, C20이 금지 중인 엣지의 갱신을 403(`BANNED`)으로 거부한다. 즉 금지는 운영자의 재발급(새 꾸러미)으로만 풀린다. 인증서 한 장 폐기(D7)도 지금처럼 엣지 금지를 건다 — 그 뒤에는 재발급이 필요하다 |
 | 등록 대기 (B14 (6)) | `GET /api/edges` 행에 `enrollState`(`NONE`·`PENDING`·`EXPIRING`(4시간 이내 만료)·`USED`·`EXPIRED`·`REVOKED`), `tokenExpiresAt`, `tokenUsedAt`, `brokerBanned`. D4 목록의 "등록 대기" 열 |
 | C20 갱신 횟수 제한 | 엣지당 `simplereenroll` **성공**이 최근 1시간(구르는 창)에 3회면 4번째는 429 + `Retry-After`(가장 오래된 성공이 창에서 빠질 때까지 초). 횟수는 `cert_event`(reenroll OK)에서 세므로 재시작해도 이어지고, 거부된 요청은 세지 않는다. 검사는 인증서·폐기·ID 확인 뒤, 발급 전 |
 | C20 토큰 사용 기록 | `cert_event`에 `token_id`, `key_fp`(CSR 공개키 SubjectPublicKeyInfo DER의 SHA-256 hex), 기존 `remote_addr`(출발지 IP), 시각. 거부된 시도도 토큰·CSR을 읽은 데까지 남긴다 |
@@ -425,15 +465,15 @@ export IIOT_SITE_USER=operator IIOT_SITE_PASSWORD=operator      # 또는 ~/.conf
 | S4-27 | 콘솔 "2.0으로 변환" | 예 (API·CLI) | 확인 (같은 e2e + `B16ConsoleTest`, 계약 벡터 `migrate/001`·`002` 입력): DB에 넣은 v1 행이 그대로 읽히고 `needsMigration`, 게시·검증 거부(변환 안내), `config migrate` 미리보기는 저장하지 않음, 변환 실패(명령 링크를 정할 수 없는 connector)가 있으면 `--apply` 거부, `--apply` 뒤 v2·검증 통과·게시, 감사 기록에 `/config/migrate`. 화면 버튼·미리보기 대화상자는 `vue-tsc`·`vite build`까지만 |
 | (B14 (6)·(9)) | C20 갱신 제한·토큰 사용 기록·대체 표시, 폐기 반영 | 예 | 확인 (같은 e2e): 3회 200 뒤 4번째 429 + `Retry-After`, `cert_event`에 토큰 ID·CSR 공개키 지문·출발지 IP, 대체 3건. 폐기 → EMQX banned·재접속 거부("Banned"), 새 인증서 발급 뒤 해제 |
 
-화면(D1–D11)은 이미지 빌드와 타입 검사까지만 했다 (v2.2: D4의 꾸러미·재발급·폐기·등록 대기, D11, 설정 편집기의 드라이버 표도, B16: D11 탭·스키마 표, 편집기의 명령 링크 표·`command.link`·변환 대화상자·경로별 오류 표도 `vue-tsc`·`vite build` 통과까지). 브라우저에서 눌러 보지 않았다 (v1.1에서 더한 D1·D3·D5 부분도 같다. API는 위 표대로 스모크 시험으로 확인했다).
+화면(D1–D11)은 이미지 빌드와 타입 검사까지만 했다 (v2.2: D4의 꾸러미·재발급·폐기·등록 대기, D11, 설정 편집기의 드라이버 표도, B16: D11 탭·스키마 표, 편집기의 명령 링크 표·`command.link`·변환 대화상자·경로별 오류 표도 `vue-tsc`·`vite build` 통과까지). 사람이 브라우저에서 직접 눌러 보며 확인하지는 않았다. 다만 매뉴얼(`docs/manuals/site-broker-manual.md`)의 화면 그림은 캡처 스크립트(`docs/manuals/capture/capture-site.js`, 헤드리스 브라우저)가 실제 통합 스택에 로그인해 화면을 열고 찍은 것이다 — 화면이 뜨고 그려지는 것까지는 그 스크립트로 확인됐고, 모든 버튼·대화상자의 동작을 손으로 검증한 것은 아니다 (v1.1에서 더한 D1·D3·D5 부분도 같다. API는 위 표대로 스모크 시험으로 확인했다).
 
 ## 7. 개발 환경에서 대신한 것
 
 | 운영 기준 | 여기서는 |
 |---|---|
-| Keycloak OIDC | 설정 파일 사용자 3명과 세션 로그인 |
+| Keycloak OIDC | 설정 파일 사용자와 세션 로그인 (개발: 평문 개발 계정 3명, `--dev` 없는 설치: `secretsFile`의 `{bcrypt}` 해시 사용자). `site.yaml`의 `console.oidcIssuer`는 예약 키로 아직 읽지 않는다(B07) |
 | EMQX Enterprise | `emqx/emqx:5.8.3`. 라이선스·클러스터 항목은 `emqx.conf.tmpl`에 주석으로. 라이선스가 없어 "오픈소스 (라이선스 없음)"으로 표시하고, 경보 규칙은 `site.yaml`의 `broker.licenseOverride`로 시험한다 |
-| EMQX 대시보드는 운영망 지정 단말에서만 (§4.5) | 18083을 호스트로 내놓는다 (개발 전용) |
+| EMQX 대시보드는 운영망 지정 단말에서만 (§4.5) | `--dev` 설치에서만 18083(과 8884)을 호스트로 내놓는다. `--dev` 없는 설치는 게시하지 않는다 (점검 A-04) |
 | 어긋남 검사 5분, 흐름 추적 30분 | 기본값은 같다. 스모크 시험에서만 `CONSOLE_DRIFT_INTERVAL_MS=15000`, `BRIDGE_TRACE_TTL_MS=60000` |
 | Harbor 미러 | `registry:2`. 상위 복제가 없어 D8의 "복제 재시도"는 미러 상태를 다시 읽기만 한다 |
 | 사내 PKI | C20 개발 모드 (개발 CA) |
@@ -441,13 +481,14 @@ export IIOT_SITE_USER=operator IIOT_SITE_PASSWORD=operator      # 또는 ~/.conf
 
 ## 8. 하지 않은 것
 
+- `site.yaml`의 `broker.nodes`, `broker.licenseFile`, `console.oidcIssuer`는 예약 키다: 받아 두기만 하고 동작에 쓰지 않는다(`emqx.conf`의 주석 줄에만 들어간다). 파일 주석에 표시했다.
 - Helm 설치와 Kubernetes Lease 리더 선출, Sparkplug TCK(User Property·`data/ack` 추가 뒤 재통과 포함), 성능·버스트 시험(S4-09, S4-10, B02 F12–F18).
 - v2.2 이중화에서 사이트 콘솔은 아직 `bridge:8081` 하나만 본다(콘솔 쪽 변경 필요). 이중화 상태의 전체 `smoke.sh`는 돌리지 않았다.
 - NTP(chrony)와 로그 수집기(Loki 게이트웨이): Compose에 넣지 않았다. 운영 설치에서는 DMZ에 chrony 2대와 Loki 게이트웨이 1대를 두고, 각 컨테이너의 표준 출력을 수집기로 보낸다. 사전 점검의 "시각 동기"는 레지스트리 응답의 Date 헤더와 초 단위로 비교하는 정도다.
 - 사내 PKI 연동(`ra.mode: pki`)은 가정한 REST 계약으로 구현만 했다. 폐기 요청을 PKI로 넘기는 것도 없다 (콘솔 DB에 폐기를 기록해 C20이 갱신을 거부하고, 브로커 접속을 끊는 데까지).
-- 브로커는 인증서 폐기(CRL·OCSP)를 보지 않는다. v2.2의 개발 대체: 폐기 즉시 세션을 끊고 EMQX `banned`(clientid `edge-{E}`, username `{E}`)로 재접속을 막는다. 한계 ① ban은 인증서가 아니라 엣지 ID 단위라, 갱신으로 받은 다른 유효 인증서도 같이 막힌다(인증서 하나만 폐기해도 그 엣지 전체가 막히고, 새 인증서가 발급돼야 풀린다) ② 재발급으로 새 인증서가 발급돼 ban이 풀리면 폐기된 옛 인증서도 만료 전까지 다시 붙을 수 있다 ③ ban 등록이 EMQX 장애로 실패하면 다시 시도하지 않는다(응답의 `banned=false`로만 알린다) ④ EMQX `banned`의 기본 만료(`until` 미지정)를 따른다. 운영은 B04 CRL/OCSP. PKI로 폐기 전달도 아직 없다.
+- 브로커는 인증서 폐기(CRL·OCSP)를 보지 않는다. v2.2의 개발 대체: 폐기 즉시 세션을 끊고 EMQX `banned`(clientid `edge-{E}`, username `{E}`)로 재접속을 막는다. 한계 ① ban은 인증서가 아니라 엣지 ID 단위라, 갱신으로 받은 다른 유효 인증서도 같이 막힌다(인증서 하나만 폐기해도 그 엣지 전체가 막히고, 금지 중에는 갱신도 403이라 **재발급 꾸러미로 다시 등록해야** 풀린다 — 점검 A-03. 전에는 다른 유효 인증서로 갱신하면 풀렸다) ② 재발급으로 새 인증서가 발급돼 ban이 풀리면 폐기된 옛 인증서도 만료 전까지 다시 붙을 수 있다 ③ ban 등록이 EMQX 장애로 실패하면 다시 시도하지 않는다(응답의 `banned=false`로만 알린다) ④ EMQX `banned`의 기본 만료(`until` 미지정)를 따른다. 운영은 B04 CRL/OCSP. PKI로 폐기 전달도 아직 없다.
 - v2.2에서 하지 않은 것: `iiot-site edge pack --qr`, 운영 OIDC 장치 코드 흐름, 꾸러미 `hosts`를 콘솔 화면에서 편집(`site.yaml`의 `edgeEndpoints.hosts`를 손으로 쓴다), D11에서 드라이버 거부 목록(`driver-denylist.yaml`) 표시, 갱신 횟수 제한의 다중 인스턴스 경합(같은 순간 동시 요청은 4번째가 통과할 수 있다).
-- B16에서 하지 않은 것·한계: ① 화면은 브라우저에서 눌러 보지 않았다(타입 검사·빌드까지) ② 통합 스택(`iiot-site`)의 콘솔 DB에 있는 실제 v1 설정은 변환하지 않았다 — 통합 전환(B16-11 3단계)에서 리드가 `migrate`로 바꾼다 ③ P3 공식 팩 2.0.0이 미러에 올라오기 전에는 opcua·modbus·lora를 쓰는 설정이 "미러에 팩이 없습니다"로 게시 거부된다(내장 드라이버 허용을 없앴다) ④ 명령 링크 팩 C15 쪽 검사·적용(P2)과 콘솔이 같은 결과를 내는지는 실제 `bundlectl push-cmdlink` 팩으로 맞춰 보지 않았다 ⑤ 스키마 표는 `properties`·`items`·`anyOf`/`oneOf`를 펼치고 `not`은 한 줄 요약만 한다 ⑥ 접속 패키지 `contractVer`는 주 버전 비교라 계약 1.x로 만든 Kafka 접속 패키지(`contractVer: 1.0`)는 마법사에서 "호환 안 됨"이 된다(D-1a, P5가 2.0으로 다시 내야 한다).
+- B16에서 하지 않은 것·한계: ① 화면은 타입 검사·빌드와 매뉴얼 캡처 스크립트(`capture-site.js`가 화면을 열어 찍음)까지다. 사람이 손으로 눌러 가며 확인하지는 않았다 ② 통합 스택(`iiot-site`)의 콘솔 DB에 있는 실제 v1 설정은 변환하지 않았다 — 통합 전환(B16-11 3단계)에서 리드가 `iiot-site edge config migrate`로 바꾼다 ③ P3 공식 팩 2.0.0이 미러에 올라오기 전에는 opcua·modbus·lora를 쓰는 설정이 "미러에 팩이 없습니다"로 게시 거부된다(내장 드라이버 허용을 없앴다) ④ 명령 링크 팩 C15 쪽 검사·적용(P2)과 콘솔이 같은 결과를 내는지는 실제 `bundlectl push-cmdlink` 팩으로 맞춰 보지 않았다 ⑤ 스키마 표는 `properties`·`items`·`anyOf`/`oneOf`를 펼치고 `not`은 한 줄 요약만 한다 ⑥ 접속 패키지 `contractVer`는 주 버전 비교라 계약 1.x로 만든 Kafka 접속 패키지(`contractVer: 1.0`)는 마법사에서 "호환 안 됨"이 된다(D-1a, P5가 2.0으로 다시 내야 한다).
 - C20은 콘솔 DB에 기록이 없는 인증서(예: dev-pki 스크립트가 만든 `WELD-EDGE-012`)의 갱신을, 엣지가 등록되어 있으면 받아 준다.
 - 마법사 3단계의 "쓰기·읽기 권한 확인"은 브리지가 패키지의 토픽을 describe 하는 것까지다. 실제 쓰기는 6단계에서 확인된다. mTLS Kafka(P5)와는 붙여 보지 않았다 (`auth: mtls` 설정은 단위 시험만).
 - 엣지별 "발행률 한도 도달" 경보는 EMQX 오픈소스에서 맞는 지표를 찾지 못해 사실상 비어 있다.

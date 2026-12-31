@@ -11,13 +11,14 @@ principals:
   - name: "bridge-{site}"            # 사이트마다
     write: ["iiot.raw.{site}", "iiot.device.birth.{site}", iiot.device.lifecycle,
             iiot.device.health, iiot.cmd.result, iiot.device.shadow.reported,
-            "iiot.bridge.leader.{site}"]                  # B03 리더 선출 토픽 (계약 1.1)
+            "iiot.bridge.leader.{site}"]                  # B03 리더 선출 토픽 (계약 2.0)
     read:  ["iiot.cmd.request.{site}", "iiot.device.shadow.desired.{site}", "iiot.bridge.leader.{site}",
             "iiot.device.birth.{site}"]                  # B03 스탠바이가 BIRTH 캐시를 채운다
     describe: ["iiot.bridge.leader.{site}", "iiot.device.birth.{site}"]
     group: "bridge-{site}"
     groups: ["bridge-{site}-leader"]                     # B03 리더 선출 컨슈머 그룹
-  - name: c09-ingest                 # 2차 (B09). unmapped 는 등록 이벤트 때 C09 가 다시 읽는다 (아키텍처 §8.2, §9.1)
+  - name: c09-ingest                 # 2차 (B09). unmapped 는 등록 이벤트 때 C09 가 다시 읽는다 (아키텍처 §8.2, §9.1).
+                                     # 그룹은 raw 용 c09-ingest 하나만 쓴다 (birth·registry.change·unmapped 는 그룹 없이 assign)
     read:  ["iiot.raw.*", "iiot.device.birth.*", iiot.registry.change, "iiot.unmapped.*"]
     write: ["iiot.std.*", "iiot.unmapped.*", "iiot.dlq.*"]
     groups: ["c09-*"]

@@ -1,10 +1,14 @@
 # v2.2 구현 인터페이스 합의 (파트 간 결합점)
 
+> **이력 문서 (현재 기준 아님).** v2.2(계약 1.1) 파트 간 결합점 합의. **§0, §1.1–§1.5는 [INTERFACES-v2.3.md](INTERFACES-v2.3.md)(계약 2.0)가 대체했다** (각 절 머리에 표시). §2–§6은 계약 2.0에서도 같은 내용이며 현재 문서(구현 사양서 §2)에 흡수됐다. 현재 기준은 [아키텍처 v2.5](../specs-v2.3/iiot-platform-architecture.md)와 [구현 사양서 v2.4](../specs-v2.3/iiot-implementation-spec.md)(계약 2.0)이다.
+
 기준 문서: `docs/specs-v2.2/iiot-platform-architecture.md` (아키텍처 v2.2), `docs/specs-v2.2/iiot-implementation-spec.md` (구현 사양서 v2.2).
 이 문서는 사양서가 "형식을 이번에 확정"하라고 남긴 곳과, 파트 둘 이상이 같은 값을 써야 하는 곳을 한 군데에 고정한다.
 계약 코드는 `shared/spec00-contract` (계약 `1.1`)에 이미 들어가 있다. **파트는 `shared/`를 고치지 않는다.** 빠진 게 있으면 자기 모듈에 두고 보고한다.
 
 ## 0. 계약 1.1에 이미 있는 것 (`com.myiot.contracts`)
+
+> 대체됨: 계약 2.0의 목록은 `INTERFACES-v2.3.md` §0. 아래 표의 `cmd/result`·`cmd/alive` 토픽, `CmdWrite`·`CmdWriteResult`·`CmdAlive`, `effectiveDrivers()`, `BUILTIN_DRIVERS`, SPI `1`은 계약 2.0에서 없어졌다.
 
 | 항목 | 위치 |
 |---|---|
@@ -34,6 +38,8 @@ Gradle에서 SPI 쓰기: `implementation("com.myiot:iiot-collector-spi:1.0.0")` 
 
 ### 1.1 팩 내용과 OCI
 
+> 일부 대체됨: `driver.yaml`은 v2(`spiVersion "2"`, `capabilities`·`allowWrite`·`review.level` 없음, 스키마 필수)다. `INTERFACES-v2.3.md` §0·§7, 구현 사양서 §2.7.
+
 - 압축: `driver.tar.gz` (gzip tar), 루트에 `driver.yaml`, `lib/*.jar`, `schema/connector.schema.json`(선택), `sbom.cdx.json`(선택).
 - OCI: 저장소 `iiot/edge-driver/{name}`, 태그 `{version}`(불변)·`{ring}`(이동), `artifactType` = `application/vnd.iiot.edge.driver.v1`,
   layer 1개 = `application/vnd.iiot.edge.driver.layer.v1.tar+gzip`, config 블롭은 번들과 같은 방식(빈 JSON 또는 driver.yaml 사본).
@@ -43,6 +49,8 @@ Gradle에서 SPI 쓰기: `implementation("com.myiot:iiot-collector-spi:1.0.0")` 
 - 공식 팩: `opcua`, `modbus`, `lora` (버전 `1.0.0`). P3 `bundle/ci/build-bundle.sh`가 빌드·서명·게시하고 `ring` 태그를 옮긴다.
 
 ### 1.2 공통 번들 (P3 `bundle/`) — 버전 `2.0.0`
+
+> 대체됨: 번들 3.0.0은 `INTERFACES-v2.3.md` §2, 현재(3.1.0)는 구현 사양서 §2.7.
 
 - `bundle.yaml`
 
@@ -82,6 +90,8 @@ driverTemplate: config/driver-service.tmpl.yaml
 
 ### 1.3 C15 처리 (P2)
 
+> 일부 대체됨: 팩 스키마 검사와 명령 링크 처리가 더해졌다. `INTERFACES-v2.3.md` §3·§7, 구현 사양서 §4.4.
+
 - 실행: `docker compose --env-file render/.env -f compose.yaml -f render/compose.drivers.yaml up -d --wait --remove-orphans`. 드라이버가 없어도 `render/compose.drivers.yaml`은 `services: {}`로 만든다.
 - 팩 보관: `/opt/iiot/drivers/{name}/{digest}/` (풀린 내용, `driver.yaml`이 루트), 드라이버별 최근 2개.
 - 로컬 버스 렌더링: `render/localbus/acl.drivers`, `render/localbus/credentials/c01-{name}` (비밀번호. 처음 한 번 무작위로 만들고 `/var/lib/iiot/agent/localbus/`에 보관해 매번 같게). ACL 형식 (Mosquitto):
@@ -102,6 +112,8 @@ topic read local/v1/cmd/alive             # allowWrite일 때만
 
 ### 1.4 수집 호스트 (P3 `collector-host`, 이미지 `iiot/collector-host`)
 
+> 대체됨: 수집 호스트 3.0.0(수집 SPI `"2"`, 읽기 전용)은 `INTERFACES-v2.3.md` §5.
+
 - `COLLECTOR_DRIVER_DIR/lib/*.jar`를 전용 `URLClassLoader`(부모 = SPI + JDK만 보이는 필터 로더)로 올리고 `ServiceLoader<CollectorDriverFactory>`로 `COLLECTOR_DRIVER`와 같은 이름 하나를 찾는다.
 - 커넥터 파일 중 `connector == COLLECTOR_DRIVER`인 장치만 맡는다. 로컬 버스 계정 = `LOCAL_BUS_USER` (기본 `c01`), 비밀번호 파일 `/etc/iiot-localbus/c01`.
 - `GET /internal/stats` 응답 (C05가 읽음):
@@ -115,6 +127,8 @@ topic read local/v1/cmd/alive             # allowWrite일 때만
 - 쓰기 대행(`COLLECTOR_ALLOW_WRITE=true`이고 장치에 `command`가 있을 때): `local/v1/cmd/write/{dev}` 구독 → `driver.write()` → `local/v1/cmd/result/{dev}` 발행. 같은 `writeId`는 PLC에 다시 쓰지 않고 직전 결과 회신. `local/v1/cmd/alive`를 3초 넘게 못 받으면 `heartbeat()` 호출을 멈춘다.
 
 ### 1.5 C04 (P3 `cmd-agent`)
+
+> 대체됨 (폐기): 드라이버의 쓰기 대행은 계약 2.0에서 없앴다. PLC 쓰기는 C04 명령 링크만 한다. `INTERFACES-v2.3.md` §3·§4.
 
 - 내장 경로(OPC UA·Modbus `PlcLink`)는 유지한다. 장치의 `connector`가 내장 3종이 아니면(jar 드라이버) 쓰기 대행 경로: G4 통과 → `cmd/write` 발행 → `cmd/result` 대기 → `EXECUTED` → 재읽기 판정 `VERIFIED`/`E_READBACK`. `NAK` → `REJECTED(E_PLC_REJECT)`, `TIMEOUT` → `REJECTED(E_PLC_TIMEOUT)`, 회신 없음 → `deadlineTs` 뒤 `EXPIRED`.
 - `drivers[].allowWrite`가 false인 장치의 명령은 `REJECTED(E_WHITELIST)`로 거부하고 `cmd/write`를 내지 않는다 (S3-26).

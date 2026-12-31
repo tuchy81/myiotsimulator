@@ -21,6 +21,7 @@ import (
 	"github.com/myiot/iiot-agent/internal/oci"
 	"github.com/myiot/iiot-agent/internal/paths"
 	"github.com/myiot/iiot-agent/internal/state"
+	"github.com/myiot/iiot-agent/internal/version"
 )
 
 // 종료 코드 (스펙 02 §4).
@@ -81,6 +82,8 @@ type Agent struct {
 	HealthPoll time.Duration
 	// LockWait 는 잠금을 기다리는 시간이다. 0 이면 끝까지 기다린다 (데몬). CLI 는 30초 (B14 (9)).
 	LockWait time.Duration
+	// RemoteProbe 는 `local cmd-switch` 의 원격 세션 판별 입력이다 (비면 /proc, /run, 자기 PID). 시험에서 바꾼다.
+	RemoteProbe RemoteProbe
 	// Progress 가 있으면 동기화 단계를 알린다 (sync 출력, ui 단계 목록).
 	Progress func(step, status, detail string)
 	// Stdin 은 확인 문구·꾸러미를 읽는 곳이다 (시험에서 바꾼다). nil 이면 os.Stdin.
@@ -135,7 +138,17 @@ func (a *Agent) progress(step, status, detail string) {
 	}
 }
 
-func (a *Agent) loadState() (*state.State, error) { return state.Load(a.P.StateFile()) }
+// loadState 는 state.json 을 읽는다. 에이전트 버전이 바뀌었으면 거부·실패 기록을 지운다 (다음 저장 때 기록된다).
+func (a *Agent) loadState() (*state.State, error) {
+	st, err := state.Load(a.P.StateFile())
+	if err != nil {
+		return nil, err
+	}
+	if st.OnAgentVersion(version.Version) {
+		a.logf("에이전트 버전이 %s 로 바뀌어 거부·실패 기록을 지웠다 (다시 시도한다)", version.Version)
+	}
+	return st, nil
+}
 func (a *Agent) saveState(s *state.State) {
 	if err := s.Save(a.P.StateFile()); err != nil {
 		a.logf("state.json 저장 실패: %v", err)

@@ -32,7 +32,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,prometheus
+        include: health,prometheus,info      # info: 빌드 버전 (콘솔 D1·D2의 구성요소 버전)
   endpoint:
     health:
       probes:

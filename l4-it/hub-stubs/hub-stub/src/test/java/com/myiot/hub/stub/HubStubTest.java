@@ -39,6 +39,7 @@ class HubStubTest {
         String key = "WELD-EDGE-012/PLC-03";
         var out = ingest.handle("iiot.raw.HHI-D01-P03", key, birth.build().toByteArray(), headers("DBIRTH"));
         assertEquals(List.of("iiot.std.HHI-D01-P03", "iiot.unmapped.HHI-D01-P03"), out.stream().map(r -> r.topic()).toList());
+        assertEquals("weld/other", IngestStub.header(out.get(1).headers().toArray(), "unmappedMetrics"), "허브 C09 와 같은 헤더 (K8 이 읽는다)");
 
         var d = Payload.Metric.newBuilder().setAlias(1).setTimestamp(2000).setIsHistorical(true);
         var data = Payload.newBuilder().setSeq(1).addMetrics(SparkplugCodec.setValue(d, DataType.Float, 245f)).build();
@@ -52,10 +53,24 @@ class HubStubTest {
         assertEquals(245.0, ((Number) rec.value()).doubleValue());
 
         ConsumeStub consume = new ConsumeStub(null, b);
+        // B-14: 첫 값이 is_historical 이면 현재값(최신값 표·UNS·AAS)에 넣지 않는다
         consume.apply(rec);
-        consume.apply(new StdRecord("AST-000731", "WELD_CURRENT", 1500, 1.0, Quality.GOOD, "A", true, "S", "E", "D", "m", "1.0"));
+        assertTrue(consume.latest.isEmpty(), "과거 값은 첫 값이어도 현재값이 아니다");
+        assertTrue(consume.uns.isEmpty());
+        assertTrue(consume.aas.isEmpty());
+        assertEquals(1, consume.consumed.get());
+        // 실시간 값이 오면 현재값이 된다. 그 뒤의 과거 값은 덮지 않는다
+        consume.apply(new StdRecord("AST-000731", "WELD_CURRENT", 2100, 245.0, Quality.GOOD, "A", false, "S", "E", "D", "m", "2.0"));
+        consume.apply(new StdRecord("AST-000731", "WELD_CURRENT", 2500, 1.0, Quality.GOOD, "A", true, "S", "E", "D", "m", "2.0"));
+        consume.apply(new StdRecord("AST-000731", "WELD_CURRENT", 1500, 1.0, Quality.GOOD, "A", false, "S", "E", "D", "m", "2.0"));
         assertEquals(245.0, ((Number) consume.uns.get("hhi/p03/robot-07/current").get("value")).doubleValue());
+        assertEquals(2100, consume.latest.get("AST-000731/WELD_CURRENT").tsMs());
         assertEquals("245.0", consume.aas.get("urn:hhi:aas:AST-000731").get("WeldingCurrent").get("value"));
+
+        // DBIRTH 의 값 없는 메트릭은 정의일 뿐이다: std 로 내지 않는다
+        var nullBirth = Payload.newBuilder().setSeq(0).addMetrics(Payload.Metric.newBuilder().setName("weld/current").setAlias(1)
+                .setTimestamp(3000).setDatatype(DataType.Float.getNumber()).setIsNull(true)).build();
+        assertTrue(ingest.handle("iiot.raw.HHI-D01-P03", key, nullBirth.toByteArray(), headers("DBIRTH")).isEmpty());
 
         out = ingest.handle("iiot.raw.HHI-D01-P03", key, new byte[] {(byte) 0xff, 1, 2}, headers("DDATA"));
         assertEquals("iiot.dlq.HHI-D01-P03", out.get(0).topic());

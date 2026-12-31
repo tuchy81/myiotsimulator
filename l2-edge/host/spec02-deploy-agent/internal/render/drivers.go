@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 	"text/template"
 
 	"gopkg.in/yaml.v3"
@@ -158,16 +157,24 @@ func CmdLinksCompose(tmpl []byte, links []CmdLinkVars) ([]byte, error) {
 	return out, nil
 }
 
+// LocalbusBaseAccounts 는 번들 서비스가 쓰는 로컬 버스 기본 계정이다 (감사 A-02, AUDIT-2026-12-31 §5.1):
+// c03 = uplink, c04 = cmd, c05 = health. 고정 계정 c01 은 없다 (수집은 드라이버 계정 c01-{name} 만).
+var LocalbusBaseAccounts = []string{"c03", "c04", "c05"}
+
 // LocalbusResult 는 render/localbus 쓰기 결과다. NewAccounts 는 새로 생기거나 비밀번호가 바뀐 드라이버 이름이다
-// (SIGHUP 뒤 접속 확인 대상, B16-7).
+// (SIGHUP 뒤 접속 확인 대상, B16-7). Rotated 는 이미 렌더링돼 있던 기본 계정 파일의 내용이 바뀐 것이다
+// (보관소를 잃어 비밀번호를 다시 만든 경우. 파일 하나를 붙인 컨테이너는 옛 내용을 보고 있으므로 그 서비스를 재시작해야 한다).
 type LocalbusResult struct {
 	Changed     bool
 	NewAccounts []string
+	Rotated     []string
 }
 
-// Localbus 는 releaseDir/render/localbus 를 쓴다: acl.drivers, credentials/c01-{name}.
+// Localbus 는 releaseDir/render/localbus 를 쓴다: acl.drivers, credentials/{c03,c04,c05}, credentials/c01-{name}.
+// base 는 기본 계정 이름 → 비밀번호, passwords 는 드라이버 이름 → 비밀번호다.
 // 비밀번호 파일은 컨테이너 사용자(1001)가 읽어야 해서 0644 다 (render 디렉터리는 root 만 쓴다).
-func Localbus(releaseDir string, acl []byte, passwords map[string]string) (LocalbusResult, error) {
+// credentials/ 에는 여기서 쓴 파일만 남긴다 (그 밖의 파일은 지운다).
+func Localbus(releaseDir string, acl []byte, base, passwords map[string]string) (LocalbusResult, error) {
 	var r LocalbusResult
 	ld := filepath.Join(releaseDir, "render", "localbus")
 	cd := filepath.Join(ld, "credentials")
@@ -185,6 +192,23 @@ func Localbus(releaseDir string, acl []byte, passwords map[string]string) (Local
 		return r, err
 	}
 	want := map[string]bool{}
+	baseNames := make([]string, 0, len(base))
+	for name := range base {
+		baseNames = append(baseNames, name)
+	}
+	sort.Strings(baseNames)
+	for _, name := range baseNames {
+		want[name] = true
+		p := filepath.Join(cd, name)
+		_, statErr := os.Stat(p)
+		w, err := write(p, []byte(base[name]+"\n"))
+		if err != nil {
+			return r, err
+		}
+		if w && statErr == nil {
+			r.Rotated = append(r.Rotated, name)
+		}
+	}
 	names := make([]string, 0, len(passwords))
 	for name := range passwords {
 		names = append(names, name)
@@ -203,7 +227,7 @@ func Localbus(releaseDir string, acl []byte, passwords map[string]string) (Local
 	}
 	entries, _ := os.ReadDir(cd)
 	for _, e := range entries {
-		if !want[e.Name()] && strings.HasPrefix(e.Name(), "c01-") {
+		if !want[e.Name()] {
 			r.Changed = true
 			os.RemoveAll(filepath.Join(cd, e.Name()))
 		}

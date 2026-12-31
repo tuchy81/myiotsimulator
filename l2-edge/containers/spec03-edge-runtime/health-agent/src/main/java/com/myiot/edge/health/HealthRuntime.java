@@ -1,6 +1,7 @@
 package com.myiot.edge.health;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.myiot.contracts.BundleSpec;
 import com.myiot.contracts.Json;
 import com.myiot.contracts.Topics;
 import com.myiot.contracts.edgeconfig.EdgeConfig;
@@ -48,6 +49,8 @@ import org.springframework.stereotype.Component;
  * C05 실행부 (스펙 03 §9). 60초마다 local/v1/sys를 내고, shadow/desired의 허용 항목만 적용해 shadow/reported를 낸다.
  * 5초마다 상태 파일 /run/iiot/status/edge-status.json(계약 EdgeStatus)을 쓴다 (B14 (8), INTERFACES §2).
  * 수집기는 커넥터 파일의 connector 값으로 서비스 collector-{connector}를 알아낸다 (드라이버 팩마다 하나, B05).
+ * 수집 서비스가 상태 주기 3회(15초) 연속 /internal/stats에 답하지 않으면 그 드라이버 장치의 conn(false, "collector unreachable")를
+ * 대신 낸다 ({@link CollectorWatch}, 점검 B-03).
  */
 @Component("ready")
 public class HealthRuntime implements HealthIndicator {
@@ -76,6 +79,8 @@ public class HealthRuntime implements HealthIndicator {
         return t;
     });
     private final Map<String, Boolean> conns = new ConcurrentHashMap<>();
+    private final Map<String, LocalConn> lastConn = new ConcurrentHashMap<>();
+    private final CollectorWatch watch = new CollectorWatch();
     private final AtomicLong published = new AtomicLong();
     private volatile ShadowPolicy.Decision shadow;
     private volatile Map<String, Object> lastSys = Map.of();
@@ -111,7 +116,9 @@ public class HealthRuntime implements HealthIndicator {
         }
         Topics.Local.parse(topic).filter(t -> "conn".equals(t.kind()) && t.deviceId() != null).ifPresent(t -> {
             try {
-                conns.put(t.deviceId(), Json.read(payload, LocalConn.class).connected());
+                LocalConn c = Json.read(payload, LocalConn.class);
+                conns.put(t.deviceId(), c.connected());
+                lastConn.put(t.deviceId(), c);
             } catch (RuntimeException e) {
                 log.warn("invalid conn payload on {}", topic);
             }
@@ -144,8 +151,9 @@ public class HealthRuntime implements HealthIndicator {
         try {
             if (!started) return;
             ShadowPolicy.Decision d = shadow;
+            List<CollectorApi.Stats> collectors = watchCollectors();
             EdgeStatus st = EdgeStatusBuilder.build(System.currentTimeMillis(), get(uplinkUrl, JsonNode.class),
-                    getPath(uplinkUrl, "/api/uplink/status", JsonNode.class), collectors(), get(cmdUrl, JsonNode.class), lastSysTs,
+                    getPath(uplinkUrl, "/api/uplink/status", JsonNode.class), collectors, get(cmdUrl, JsonNode.class), lastSysTs,
                     d == null ? null : d.version());
             EdgeStatusBuilder.writeAtomic(Path.of(statusFile), Json.write(st));
             statusWarned = false;
@@ -168,6 +176,46 @@ public class HealthRuntime implements HealthIndicator {
         for (String u : collectorBases()) {
             CollectorApi.Stats c = get(u, CollectorApi.Stats.class);
             if (c != null) out.add(c);
+        }
+        return out;
+    }
+
+    /**
+     * 상태 주기(5초)의 수집기 폴링. 커넥터 설정의 드라이버마다 응답 여부를 {@link CollectorWatch}에 넘기고, 그것이 정한
+     * conn 메시지(무응답 3회 → conn(false, "collector unreachable"), 복귀 → 응답의 장치 상태)를 retained로 낸다 (점검 B-03).
+     * 명시 목록(HEALTH_COLLECTOR_URLS)의 주소는 어떤 장치를 맡는지 알 수 없어 읽기만 한다.
+     */
+    private List<CollectorApi.Stats> watchCollectors() {
+        Map<String, List<String>> byDriver = new LinkedHashMap<>();
+        for (EdgeConfig.Device dev : ConnectorFiles.load(Path.of(configDir))) {
+            // 상용 SW가 수집하는 장치(connector: vendor)는 collector-* 서비스가 없다. 대신 내리지 않는다
+            if (dev.connector() == null || BundleSpec.VENDOR_CONNECTOR.equals(dev.connector())) continue;
+            List<String> ids = byDriver.computeIfAbsent(dev.connector(), k -> new ArrayList<>());
+            // 수집 호스트와 같은 기준: 태그가 있는 장치만 수집한다
+            if (dev.tags() != null && !dev.tags().isEmpty()) ids.add(dev.deviceId());
+        }
+        watch.retain(byDriver.keySet());
+        List<CollectorApi.Stats> out = new ArrayList<>();
+        LinkedHashSet<String> seen = new LinkedHashSet<>();
+        boolean busUp = bus != null && bus.isConnected();
+        for (Map.Entry<String, List<String>> e : byDriver.entrySet()) {
+            String url = String.format(collectorUrlTemplate, e.getKey());
+            seen.add(url);
+            CollectorApi.Stats c = get(url, CollectorApi.Stats.class);
+            if (c != null) out.add(c);
+            if (!busUp) continue; // 낼 수 없으면 세지 않는다 (붙은 뒤 3회를 다시 센다)
+            for (LocalConn m : watch.observe(e.getKey(), e.getValue(), c, lastConn::get, System.currentTimeMillis())) {
+                log.warn("collector-{} {}: publishing conn({}{}) for {}", e.getKey(), c == null ? "unreachable" : "answers again",
+                        m.connected(), m.reason() == null ? "" : ", \"" + m.reason() + "\"", m.deviceId());
+                bus.publish(Topics.Local.conn(m.deviceId()), Json.write(m), true);
+            }
+        }
+        if (collectorUrls != null) {
+            for (String u : collectorUrls) {
+                if (u == null || u.isBlank() || !seen.add(u.trim())) continue;
+                CollectorApi.Stats c = get(u.trim(), CollectorApi.Stats.class);
+                if (c != null) out.add(c);
+            }
         }
         return out;
     }
@@ -239,7 +287,8 @@ public class HealthRuntime implements HealthIndicator {
 
     @Override
     public Health health() {
-        return (started && bus.isConnected() ? Health.up() : Health.down()).withDetail("devices", conns).build();
+        return (started && bus.isConnected() ? Health.up() : Health.down()).withDetail("devices", conns)
+                .withDetail("collectorsUnreachable", watch.unreachable()).build();
     }
 
     public Map<String, Object> lastSys() {

@@ -9,7 +9,8 @@ import java.util.function.LongSupplier;
 
 /**
  * 프로토콜 중립 PLC 핸드셰이크 (B16-4, INTERFACES-v2.3 §4, 아키텍처 §10.1). v2.2 C04 {@code plc/Handshake}와 같은 순서·시간 초과다:
- * REQ=0으로 앞 요청 정리 → SEQ·CODE·VALUE → REQ=1 → ACK 또는 NAK(ackTimeout) → DONE과 RESULT(doneTimeout) → 어떤 결과든 REQ=0.
+ * REQ=0으로 앞 요청 정리(ackTimeout 안에 ACK·NAK·DONE이 내려가지 않으면 쓰지 않고 TIMEOUT) → SEQ·CODE·VALUE → REQ=1
+ * → ACK 또는 NAK(ackTimeout) → DONE과 RESULT(doneTimeout) → 어떤 결과든 REQ=0 (이때 난 예외는 결과를 바꾸지 않는다).
  * 필드 I/O만 명령 링크({@link CommandLink#write}/{@link CommandLink#read})에 맡기고, 판정·순서·시간은 여기(C04)가 한다.
  */
 public final class LinkHandshake {
@@ -46,38 +47,66 @@ public final class LinkHandshake {
         void sleep(long ms) throws InterruptedException;
     }
 
+    private static final System.Logger LOG = System.getLogger(LinkHandshake.class.getName());
+
     private LinkHandshake() {}
 
     public static Result run(CommandLink plc, int seq, int code, float value, Timing t, LongSupplier clock, Sleeper sleeper)
             throws LinkException, InterruptedException {
-        // 앞선 요청의 흔적을 지운다: REQ=0으로 두고 PLC가 ACK·NAK·DONE을 내릴 시간을 준다
+        // 앞선 요청의 흔적을 지운다: REQ=0으로 두고 PLC가 ACK·NAK·DONE을 내릴 시간(ackTimeout)을 준다.
+        // 그 안에 내려가지 않으면 SEQ·CODE·VALUE·REQ=1을 쓰지 않고 끝낸다 (A-05 ①): 묵은 DONE을 새 요청의 결과로 읽지 않는다.
+        // 이때의 TIMEOUT(E_PLC_TIMEOUT)은 PLC가 이 요청을 실행하지 않았음이 확실한 경우다.
         plc.write(CommandField.CMD_REQ, Boolean.FALSE);
         long clearUntil = clock.getAsLong() + t.ackTimeoutMs();
-        while ((bool(plc, CommandField.CMD_ACK) || bool(plc, CommandField.CMD_NAK) || bool(plc, CommandField.CMD_DONE))
-                && clock.getAsLong() < clearUntil) {
+        while (bool(plc, CommandField.CMD_ACK) || bool(plc, CommandField.CMD_NAK) || bool(plc, CommandField.CMD_DONE)) {
+            if (clock.getAsLong() >= clearUntil) {
+                LOG.log(System.Logger.Level.WARNING,
+                        "PLC did not clear ACK/NAK/DONE within {0} ms after CMD_REQ=0; request seq {1} not written", t.ackTimeoutMs(), seq & 0xFFFF);
+                return new Result(Kind.TIMEOUT, 0, null, clock.getAsLong());
+            }
             sleeper.sleep(t.pollMs());
         }
         plc.write(CommandField.CMD_SEQ, seq & 0xFFFF);
         plc.write(CommandField.CMD_CODE, code & 0xFFFF);
         plc.write(CommandField.CMD_VALUE, value);
-        plc.write(CommandField.CMD_REQ, Boolean.TRUE);
+        Result outcome;
         try {
-            long deadline = clock.getAsLong() + t.ackTimeoutMs();
-            while (true) {
-                if (bool(plc, CommandField.CMD_NAK)) return new Result(Kind.NAK, u16(plc, CommandField.CMD_REASON), null, clock.getAsLong());
-                if (bool(plc, CommandField.CMD_ACK)) break;
-                if (clock.getAsLong() >= deadline) return new Result(Kind.TIMEOUT, 0, null, clock.getAsLong());
-                sleeper.sleep(t.pollMs());
+            plc.write(CommandField.CMD_REQ, Boolean.TRUE);
+            outcome = await(plc, t, clock, sleeper);
+        } catch (LinkException | InterruptedException | RuntimeException e) {
+            // 결과를 정하지 못했다: 요청은 내리되, 내리다 난 예외가 원래 예외를 가리지 않게 한다
+            try {
+                plc.write(CommandField.CMD_REQ, Boolean.FALSE);
+            } catch (LinkException | RuntimeException release) {
+                e.addSuppressed(release);
             }
-            deadline = clock.getAsLong() + t.doneTimeoutMs();
-            while (true) {
-                if (bool(plc, CommandField.CMD_DONE)) return new Result(Kind.DONE, 0, real(plc, CommandField.CMD_RESULT), clock.getAsLong());
-                if (bool(plc, CommandField.CMD_NAK)) return new Result(Kind.NAK, u16(plc, CommandField.CMD_REASON), null, clock.getAsLong());
-                if (clock.getAsLong() >= deadline) return new Result(Kind.TIMEOUT, 0, null, clock.getAsLong());
-                sleeper.sleep(t.pollMs());
-            }
-        } finally {
-            plc.write(CommandField.CMD_REQ, Boolean.FALSE); // 어떤 결과든 요청을 내린다
+            throw e;
+        }
+        // 어떤 결과든 요청을 내린다. 내리다 난 예외는 이미 정해진 결과를 바꾸지 않는다 (A-05 ②):
+        // PLC가 DONE을 냈는데 E_PLC_TIMEOUT으로 보고하면 실행된 명령이 미실행으로 기록된다. 남은 REQ=1은 다음 요청의 정리 단계가 내린다
+        try {
+            plc.write(CommandField.CMD_REQ, Boolean.FALSE);
+        } catch (LinkException | RuntimeException e) {
+            LOG.log(System.Logger.Level.WARNING,
+                    "CMD_REQ=0 failed after outcome {0} of seq {1} (outcome kept): {2}", outcome.kind(), seq & 0xFFFF, e.toString());
+        }
+        return outcome;
+    }
+
+    private static Result await(CommandLink plc, Timing t, LongSupplier clock, Sleeper sleeper) throws LinkException, InterruptedException {
+        long deadline = clock.getAsLong() + t.ackTimeoutMs();
+        while (true) {
+            if (bool(plc, CommandField.CMD_NAK)) return new Result(Kind.NAK, u16(plc, CommandField.CMD_REASON), null, clock.getAsLong());
+            if (bool(plc, CommandField.CMD_ACK)) break;
+            if (clock.getAsLong() >= deadline) return new Result(Kind.TIMEOUT, 0, null, clock.getAsLong());
+            sleeper.sleep(t.pollMs());
+        }
+        deadline = clock.getAsLong() + t.doneTimeoutMs();
+        while (true) {
+            if (bool(plc, CommandField.CMD_DONE)) return new Result(Kind.DONE, 0, real(plc, CommandField.CMD_RESULT), clock.getAsLong());
+            if (bool(plc, CommandField.CMD_NAK)) return new Result(Kind.NAK, u16(plc, CommandField.CMD_REASON), null, clock.getAsLong());
+            if (clock.getAsLong() >= deadline) return new Result(Kind.TIMEOUT, 0, null, clock.getAsLong());
+            sleeper.sleep(t.pollMs());
         }
     }
 

@@ -1,15 +1,15 @@
 #!/bin/sh
 # C02 로컬 버스 계정·ACL 생성 (B16-7, INTERFACES-v2.3 §6). 진입점이 기동 때, 그리고 SIGHUP을 받을 때마다 부른다.
-#   기본 계정: /etc/iiot-localbus/{c01,c03,c04,c05}                  (공통 번들 config/localbus/credentials, 파일 내용 = 비밀번호)
-#   드라이버 계정: /etc/iiot-localbus-render/credentials/c01-{name}   (C15가 render/localbus에 만든다)
-#   드라이버 ACL: /etc/iiot-localbus-render/acl.drivers               (C15가 엣지 설정으로 렌더링)
+#   계정: /etc/iiot-localbus-render/credentials/{c03,c04,c05,c01-{name}}   (파일 내용 = 비밀번호. C15가 엣지마다 만들어 render/localbus에 쓴다)
+#   드라이버 ACL: /etc/iiot-localbus-render/acl.drivers                  (C15가 엣지 설정으로 렌더링)
+# 번들 3.1.0 (점검 A-02): 계정은 위 디렉터리의 파일로만 만든다. 번들·이미지에 든 고정 비밀번호도, 공용 수집 계정 c01도 없다.
+# 허용 이름(c03, c04, c05, c01-{name}) 밖의 파일은 계정으로 만들지 않는다. 기본 ACL(이미지)에는 c03·c04·c05 블록만 있다.
 # 결과는 /mosquitto/run(tmpfs)의 passwd·acl. 임시 파일에 다 만든 뒤 mv로 바꿔 Mosquitto가 반쯤 쓴 파일을 읽지 않게 한다.
 # 실패하면(종료 코드 ≠ 0) 기존 파일은 그대로다.
 # 드라이버 ACL은 허용된 줄만 받는다: user c01-{name}과 그 뒤의 자기 장치 raw·birth·conn 쓰기 (계약 2.0: 쓰기 대행 줄 없음).
 # 그 밖의 줄(pattern, 와일드카드, read, cmd/*, 다른 토픽, user 줄 앞의 topic 줄)은 버리고 경고한다 (S3-37).
 set -eu
 umask 077
-CRED=${LOCAL_BUS_CREDENTIALS_DIR:-/etc/iiot-localbus}
 RENDER=${LOCAL_BUS_RENDER_DIR:-/etc/iiot-localbus-render}
 BASE_ACL=${LOCAL_BUS_BASE_ACL:-/mosquitto/config/acl}
 RUN=${LOCAL_BUS_RUN_DIR:-/mosquitto/run}
@@ -20,20 +20,31 @@ TPW=$RUN/passwd.tmp
 TACL=$RUN/acl.tmp
 rm -f "$TPW" "$TACL"
 touch "$TPW"
-for u in c01 c03 c04 c05; do
-  if [ ! -r "$CRED/$u" ]; then echo "[localbus] $CRED/$u missing, account $u disabled"; continue; fi
-  mosquitto_passwd -b "$TPW" "$u" "$(tr -d '\r\n' < "$CRED/$u")"
-done
+base=0
 n=0
 if [ -d "$RENDER/credentials" ]; then
   for f in "$RENDER"/credentials/*; do
     [ -f "$f" ] || continue
     u="$(basename "$f")"
-    if ! echo "$u" | grep -Eq '^c01-[a-z][a-z0-9]{1,15}$'; then echo "[localbus] ignoring credential file $u (must be c01-{driver})"; continue; fi
-    mosquitto_passwd -b "$TPW" "$u" "$(tr -d '\r\n' < "$f")"
-    n=$((n + 1))
+    if echo "$u" | grep -Eq '^c0[345]$'; then
+      kind=base
+    elif echo "$u" | grep -Eq '^c01-[a-z][a-z0-9]{1,15}$'; then
+      kind=driver
+    else
+      echo "[localbus] ignoring credential file $u (allowed: c03, c04, c05, c01-{driver})"
+      continue
+    fi
+    pw="$(tr -d '\r\n' < "$f")"
+    if [ -z "$pw" ]; then echo "[localbus] credential file $u is empty, account $u disabled" >&2; continue; fi
+    mosquitto_passwd -b "$TPW" "$u" "$pw"
+    if [ "$kind" = base ]; then base=$((base + 1)); else n=$((n + 1)); fi
   done
+else
+  echo "[localbus] $RENDER/credentials missing: no accounts (C15 2.1.0 renders them; dev mode mounts dev/render/localbus)" >&2
 fi
+for u in c03 c04 c05; do
+  [ -f "$RENDER/credentials/$u" ] || echo "[localbus] $RENDER/credentials/$u missing, account $u disabled" >&2
+done
 cp "$BASE_ACL" "$TACL"
 if [ -r "$RENDER/acl.drivers" ]; then
   echo "" >> "$TACL"
@@ -56,4 +67,4 @@ if [ "$(id -u)" = 0 ] && id mosquitto >/dev/null 2>&1; then chown mosquitto:mosq
 chmod 0600 "$TPW" "$TACL"
 mv -f "$TPW" "$PW"
 mv -f "$TACL" "$ACL"
-echo "[localbus] accounts: base 4 + driver $n"
+echo "[localbus] accounts: base $base + driver $n"

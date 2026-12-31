@@ -28,6 +28,9 @@ public interface Registry {
 
     CertRow findCert(String serial);
 
+    /** 접속 금지(edge_ban, 콘솔의 폐기·재발급·삭제가 건다)가 걸려 있는가. 금지 중에는 갱신(simplereenroll)을 거부한다 (점검 A-03). */
+    boolean isBanned(String edgeNodeId);
+
     void saveCert(String serial, String edgeNodeId, String subject, long notBefore, long notAfter, String issuedVia);
 
     void markEnrolled(String edgeNodeId);

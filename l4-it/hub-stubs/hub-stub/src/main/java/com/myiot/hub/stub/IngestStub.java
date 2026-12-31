@@ -35,6 +35,8 @@ import org.springframework.stereotype.Component;
 public class IngestStub {
     private static final Logger log = LoggerFactory.getLogger(IngestStub.class);
     static final Pattern SOURCE = Pattern.compile("iiot\\.(raw|device\\.birth)\\..*");
+    /** iiot.unmapped.{site} 헤더: 그 레코드의 미매핑 메트릭 이름 목록 (쉼표). hub-services HubHeaders.UNMAPPED_METRICS 와 같다. */
+    static final String UNMAPPED_METRICS = "unmappedMetrics";
 
     private final KafkaClients clients;
     private final Bindings bindings;
@@ -119,19 +121,28 @@ public class IngestStub {
         if (!topic.startsWith("iiot.raw.") || device == null || edge == null) return out; // birth 토픽은 alias 복원에만 쓴다
         raw.incrementAndGet();
         Map<Long, String[]> table = aliases.getOrDefault(key, Map.of());
-        boolean anyUnmapped = false;
+        List<String> unmappedNames = new ArrayList<>();
+        boolean birth = "DBIRTH".equals(msgType);
         for (Metric m : payload.getMetricsList()) {
+            // DBIRTH 의 값 없는 메트릭은 정의일 뿐이다 (값으로 내면 시계열 첫 값이 null 이 된다)
+            if (birth && (m.getIsNull() || m.getValueCase() == Metric.ValueCase.VALUE_NOT_SET)) continue;
             String[] def = m.hasName() ? new String[] {m.getName(), SparkplugCodec.engUnit(m)} : table.get(m.getAlias());
-            if (def == null) { anyUnmapped = true; continue; }   // BIRTH를 아직 못 봄
+            if (def == null) { unmappedNames.add("alias:" + m.getAlias()); continue; }   // BIRTH를 아직 못 봄
             Bindings.Binding b = bindings.find(site, edge, device, def[0]);
-            if (b == null) { anyUnmapped = true; continue; }
+            if (b == null) { unmappedNames.add(def[0]); continue; }
             StdRecord rec = new StdRecord(b.assetId(), b.metricId(), m.getTimestamp(), SparkplugCodec.getValue(m),
                     SparkplugCodec.quality(m), b.unit() != null ? b.unit() : def[1], m.getIsHistorical(),
                     site, edge, device, def[0], ContractVersion.CURRENT);
             std.incrementAndGet();
             out.add(new ProducerRecord<>(KafkaTopics.std(site), b.assetId(), Json.write(rec)));
         }
-        if (anyUnmapped) { unmapped.incrementAndGet(); out.add(copy(KafkaTopics.unmapped(site), key, value, headers, null)); }
+        if (!unmappedNames.isEmpty()) {
+            unmapped.incrementAndGet();
+            ProducerRecord<String, byte[]> u = copy(KafkaTopics.unmapped(site), key, value, headers, null);
+            // 허브 C09 와 같은 헤더 (Kafka 콘솔 K8 이 메트릭별로 묶는다)
+            u.headers().add(UNMAPPED_METRICS, String.join(",", unmappedNames).getBytes(StandardCharsets.UTF_8));
+            out.add(u);
+        }
         return out;
     }
 

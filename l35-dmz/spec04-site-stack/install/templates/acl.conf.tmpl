@@ -7,7 +7,7 @@
 {deny, all, all, ["spBv1.0/+/DCMD/#"]}.
 
 %% 2. 브리지 (CN = bridge-{site}, 8884). 이중화(bridge, bridge-b)도 같은 인증서·같은 Client ID라 규칙은 하나다.
-%%    data/ack: Kafka 적재 확인 (B02, 계약 1.1)
+%%    data/ack: Kafka 적재 확인 (B02. 계약 1.1에서 생겼고 현재 계약 2.0에서도 같다)
 {allow, {username, "bridge-{{site}}"}, publish, ["spBv1.0/STATE/bridge-{{site}}", "spBv1.0/{{site}}/NCMD/+",
   "iiot/v1/{{site}}/+/cmd/req", "iiot/v1/{{site}}/+/shadow/desired", "iiot/v1/{{site}}/+/data/ack"]}.
 {allow, {username, "bridge-{{site}}"}, subscribe, ["spBv1.0/{{site}}/#", "iiot/v1/{{site}}/+/cmd/ack", "iiot/v1/{{site}}/+/shadow/reported"]}.

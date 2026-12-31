@@ -44,7 +44,11 @@ async function submit() {
   }
 }
 async function toggle(s: ExtSource) {
-  if (!(await confirm(`${s.name} 소스를 ${s.enabled ? '중지' : '다시 사용'}할까요?`))) return
+  // 중지: 계정 접속을 막고(EMQX banned) 붙어 있는 세션을 끊는다. 다시 사용하면 풀린다 (점검 B-17)
+  const msg = s.enabled
+    ? `${s.name} 소스를 중지할까요? ${s.username} 계정의 접속을 막고, 붙어 있는 세션을 끊습니다. 계정과 비밀번호는 남습니다.`
+    : `${s.name} 소스를 다시 사용할까요? ${s.username} 계정의 접속 금지를 풉니다.`
+  if (!(await confirm(msg))) return
   await act(() => api.put<ExtSource>(`/ext/sources/${encodeURIComponent(s.name)}`, { enabled: !s.enabled, deviceId: s.deviceId, mapping: s.mapping }), s.enabled ? '중지했습니다' : '사용으로 바꿨습니다')
   refresh()
 }

@@ -1,4 +1,4 @@
-# 허브 stub 단독 실행. Kafka(스펙 05)가 떠 있어야 한다.
+# 허브 stub 단독 실행. Kafka(스펙 05, 네트워크 iiot-it)가 떠 있어야 한다.
 #   docker compose -f l4-it/hub-stubs/deploy/compose.yaml up -d --build
 # v2.2: l4-it/hub-services 와 같이 쓸 때는 C09·C14 를 hub-services 에 넘긴다 (stub 은 C16·C18 자리만):
 #   STUB_HUB_SERVICES=true STUB_C13_URL=http://c13-registry:8080 docker compose -f l4-it/hub-stubs/deploy/compose.yaml up -d
@@ -31,5 +31,5 @@ services:
       retries: 10
 networks:
   it:
-    name: ${IT_NETWORK:-iiot-kafka_it}
+    name: ${IT_NETWORK:-iiot-it}
     external: true

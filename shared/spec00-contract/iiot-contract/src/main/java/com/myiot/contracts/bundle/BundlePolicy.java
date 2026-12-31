@@ -8,7 +8,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 공통 배포 번들 compose.yaml 정책 검사 R1–R11 (스펙 00 §8.1). CI(P3)와 C15(P2, Go 구현)가 같은 규칙을 쓴다.
+ * 공통 배포 번들 compose.yaml 정책 검사 R1–R13 (R8·R9는 기대값만 두고 강제하지 않는다) (스펙 00 §8.1). CI(P3)와 C15(P2, Go 구현)가 같은 규칙을 쓴다.
  * 위반은 "R2 uplink: ports is forbidden" 형태의 문자열이다.
  */
 public final class BundlePolicy {
@@ -23,7 +23,7 @@ public final class BundlePolicy {
     public static final Map<String, Integer> OOM_SCORE_ADJ = Map.of("cmd", -500, "localbus", -300, "uplink", -300);
 
     /**
-     * R12 (B05, 계약 1.1): 드라이버 서비스는 공통 번들 템플릿으로만 만든다. 드라이버 디렉터리와 커넥터 설정만 읽기 전용으로 붙이고,
+     * R12 (B05, 계약 1.1 도입·2.0 유지): 드라이버 서비스는 공통 번들 템플릿으로만 만든다. 드라이버 디렉터리와 커넥터 설정만 읽기 전용으로 붙이고,
      * 장치·권한·추가 네트워크를 갖지 않는다.
      */
     public static List<String> checkDriverService(String n, JsonNode s) {

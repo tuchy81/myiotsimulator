@@ -1,12 +1,8 @@
-# C02 ACL (스펙 00 §4 표, 계약 2.0). 서비스별 계정: c01 수집(개발용 공용 계정), c03 업링크, c04 명령, c05 헬스·섀도.
+# C02 기본 ACL (스펙 00 §4 표, 계약 2.0). 서비스별 계정: c03 업링크, c04 명령, c05 헬스·섀도.
 # 계약 2.0 (B16-4): 쓰기 대행 토픽(cmd/write·cmd/result·cmd/alive)은 없다. PLC 쓰기는 C04 안의 명령 링크가 버스를 거치지 않고 한다.
-# 수집 계정은 raw·birth·conn 쓰기만 한다 (S3-37: cmd/* 발행은 거부된다).
-# 드라이버 팩마다의 계정(c01-{name})과 ACL은 C15가 render/localbus/acl.drivers로 만들고 localbus-render가 이 파일 뒤에 붙인다 (INTERFACES-v2.3 §6).
-user c01
-topic write local/v1/raw/+
-topic write local/v1/birth/+
-topic write local/v1/conn/+
-
+# 번들 3.1.0 (점검 A-02): 공용 수집 계정 c01은 없다. 수집은 드라이버 팩마다의 계정(c01-{name})으로만 붙고, 자기 장치의 raw·birth·conn 쓰기만 한다
+# (S3-37: cmd/* 발행은 거부된다). 그 계정과 ACL은 C15가 render/localbus/{credentials,acl.drivers}로 만들고 localbus-render가 이 파일 뒤에 붙인다
+# (INTERFACES-v2.3 §6). 개발 모드는 dev/render/localbus의 고정 파일을 같은 경로로 붙인다.
 user c03
 topic read local/v1/raw/+
 topic read local/v1/birth/+
@@ -28,3 +24,5 @@ topic write local/v1/sys
 topic write local/v1/shadow/reported
 topic read local/v1/conn/+
 topic read local/v1/shadow/desired
+# 수집 서비스가 죽어 스스로 conn(false)를 내지 못할 때 C05가 대신 낸다 (점검 B-03: /internal/stats 무응답 3회)
+topic write local/v1/conn/+

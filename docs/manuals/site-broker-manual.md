@@ -5,7 +5,8 @@
 - 기준: `l35-dmz/spec04-site-stack/README.md`와 코드(콘솔 API·화면, `install/iiot-site`, `install/templates/*.tmpl`), 아키텍처 `docs/specs-v2.3/iiot-platform-architecture.md` §5.3·§7·§11.
 - 화면은 모두 2026-12-31에 개발 스택(사이트 `HHI-D01-P03`)에서 실제로 찍었다. 엣지는 `WELD-EDGE-012`(등록됨, 실행을 멈춰 오프라인)와 `WELD-EDGE-013`(온라인, 수집 드라이버 opcua·demo, 명령 링크 opcua)이다. 등록·폐기처럼 상태를 바꾸는 조작은 일회용 엣지 `DOC-EDGE-901`(화면)과 `DOC-EDGE-902`(명령)로 보여 주고 지웠다.
 - 스크린샷을 다시 만드는 방법: `node docs/manuals/capture/capture-site.js [screens|flow|cli|emqx|all]`.
-- 개발 환경의 주소와 계정은 이 문서에 그대로 적었다. 운영 설치에서는 Keycloak(OIDC) 계정을 쓰고, EMQX 대시보드는 닫는다.
+- 개발 환경의 주소와 계정은 이 문서에 그대로 적었다. 운영 설치(`--dev` 없음)는 개발 비밀값·개발 계정을 거부하고 EMQX 대시보드(18083)와 bridge 리스너(8884)를 호스트에 게시하지 않는다 (11.1). 사내 SSO(Keycloak OIDC) 전환은 남은 일이다.
+- 2026-12-31 점검 뒤 바뀐 것: 접속 금지 해제 규칙(5.3), 운영 설치 거부 규칙(11.1), 예외 소스 `중지`가 접속까지 끊는 것(D9), 로그아웃·CSV 올리기 감사 기록. 화면은 그 전에 찍은 것이다.
 
 ## 목차
 
@@ -85,7 +86,7 @@ C07 브리지         --9093 mTLS-->   사업부 Kafka
 | `iiot-site edge …` | `list`·`show`·카탈로그 | 등록·설정·게시·꾸러미·폐기·재발급 | + `remove` |
 
 - 권한이 없는 요청은 403이고, 거부된 시도도 감사 기록에 `실패`로 남는다.
-- GET이 아닌 모든 `/api/**` 요청과 로그인은 감사 기록에 남는다.
+- `/api/**`의 GET이 아닌 요청과 로그인·로그아웃은 감사 기록에 남는다 (CSV 올리기 포함). 남지 않는 것은 상태를 바꾸지 않는 설정 `검증`(`…/config/validate`)뿐이다.
 
 같은 D4 화면을 역할별로 보면 버튼의 차이가 바로 보인다.
 
@@ -109,7 +110,7 @@ C07 브리지         --9093 mTLS-->   사업부 Kafka
   - 사후 점검은 콘솔 안의 시험 엣지 `CHECK-EDGE-999`가 등록 → 토큰 → EST 발급 → 8883 접속 → STATE 확인 → BIRTH·DATA → 브리지의 Kafka 적재 확인까지 한다.
   - 위 화면의 스택은 통합 설치 스크립트로 올려 마법사를 돌리지 않아 모든 단계가 `대기`로 보인다. 이 상태에서도 스택은 정상 동작한다.
 - **3단계 Kafka 접속 패키지**: Kafka 콘솔이 내보낸 JSON을 올린다. 사이트·부트스트랩·주체·인증·계약 버전·쓰기/읽기 토픽이 보인다. 계약 버전은 주 버전이 같아야 받는다 (계약 1.x 패키지 `contractVer: 1.0`은 "호환 안 됨" → Kafka 콘솔에서 2.0으로 다시 받는다).
-- **구성요소 버전**과 **브로커 라이선스 만료일** (개발의 오픈소스 EMQX는 "해당 없음").
+- **구성요소 버전**과 **브로커 라이선스 만료일** (개발의 오픈소스 EMQX는 "해당 없음"). 사이트 스택 구성요소(브리지, C20, C08, 콘솔)의 버전은 각 이미지의 빌드 정보에서 읽는다: 지금은 `2.0.0`, 빌드 정보가 없는 옛 이미지는 `-`. (화면에 찍힌 `1.1.0`은 고치기 전의 고정 문자열이다.)
 
 > 운영 중인 스택에서 `전체 실행`이나 `브로커 적용`을 누르면 브로커 설정을 다시 적용한다. 설치 직후나 장애 복구 때만 쓴다.
 
@@ -280,7 +281,7 @@ D4 `엣지 등록` → `edge_node_id`(`{부서}-EDGE-{3자리}`, 예 `WELD-EDGE-
 ![엣지 등록 대화상자](img/site/flow-01-register.png)
 <div style="font-size:8.5pt;color:#57606a;margin:-2pt 0 8pt 0">그림. 엣지 등록 대화상자</div>
 
-같은 ID가 있으면 409. 등록한 엣지는 `REGISTERED`, 등록 대기는 비어 있다.
+같은 ID가 있으면 409 (`iiot-site edge add`는 종료 1). 등록한 엣지는 `REGISTERED`, 등록 대기는 비어 있다.
 
 ### 4.2 엣지 설정 쓰기 (operator)
 
@@ -399,12 +400,12 @@ D4 `등록 꾸러미`. 새 1회용 토큰을 발급하고(이전 미사용 토�
 |---|---|---|
 | `GET /.well-known/est/cacerts` | — | CA 인증서 |
 | `POST …/simpleenroll` | Bearer 1회용 토큰 | 신규 발급 (CN은 토큰의 엣지, OU는 사이트, SAN URI, ECDSA P-256, 365일) |
-| `POST …/simplereenroll` | 기존 인증서 mTLS | 갱신 |
+| `POST …/simplereenroll` | 기존 인증서 mTLS | 갱신. 접속 금지 중인 엣지는 거부 (403) |
 
 | 응답 | 뜻 | 할 일 |
 |---|---|---|
 | 401 | 토큰 없음·만료·이미 사용·무효 (갱신은 인증서 없음) | 새 꾸러미 발급 |
-| 403 | CSR CN ≠ 토큰의 엣지, 폐기된 인증서로 갱신, 등록 해제 | 엣지 ID 확인, `재발급` |
+| 403 | CSR CN ≠ 토큰의 엣지, 폐기된 인증서로 갱신, **접속 금지 중인 엣지의 갱신**(D7 이력에 `BANNED`), 등록 해제 | 엣지 ID 확인, `재발급` |
 | 409 | 이미 유효한 인증서가 있음 (디스크 교체·재설치) | `재발급` (폐기 + 새 꾸러미) |
 | 429 | 갱신이 최근 1시간에 이미 3번 성공 | `Retry-After`초 뒤 자동 회복 |
 | 503 | PKI에 닿지 않음 (`Retry-After: 300`, 토큰은 소모 안 됨) | PKI 연결 확인 |
@@ -431,7 +432,7 @@ DB에는 등록마다 토큰 ID, 출발지 IP, CSR 공개키 지문(`key_fp`)도
 |---|---|---|
 | PC 도난·분실, 사용 중지 | D4 `폐기` (사유 필수) / `iiot-site edge revoke` | 그 엣지의 살아 있는 인증서 전부 폐기 + 브로커 세션 종료 + 접속 금지. **등록은 남는다** |
 | 디스크 교체·재설치(같은 ID), 키 유출 의심, 409 | D4 `재발급` / `iiot-site edge reissue` | 유효 인증서 전부 폐기 → 접속 금지 → 새 꾸러미. 엣지는 그 꾸러미로 다시 `enroll` (409 없음) |
-| 인증서 한 장만 문제 | D7 `폐기` | 그 인증서 폐기 + 접속 금지 (엣지 ID 단위라 그 엣지 전체가 막힌다) |
+| 인증서 한 장만 문제 | D7 `폐기` | 그 인증서 폐기 + 접속 금지 (엣지 ID 단위라 그 엣지 전체가 막힌다). 다시 붙이려면 `재발급`. **도난·유출이 의심되면 이것 말고 엣지 `폐기`나 `재발급`을 쓴다** (다른 유효 인증서와 미사용 토큰까지 정리된다). 폐기 창이 "폐기하면 이 엣지의 브로커 접속이 금지되고, 금지 중에는 다른 인증서로 갱신할 수 없습니다. 다시 붙이려면 D4에서 재발급하세요"라고 알려 준다 |
 | 엣지를 없앰 | D4 `삭제` (admin) / `iiot-site edge remove` | 살아 있는 인증서 폐기 + 접속 금지 뒤 등록·토큰·설정 삭제. 인증서·발급 이력은 남는다 |
 
 폐기 사유 입력:
@@ -449,12 +450,13 @@ DB에는 등록마다 토큰 ID, 출발지 IP, CSR 공개키 지문(`key_fp`)도
 ![EMQX 대시보드 — Banned Clients (보기만)](img/site/emqx-banned.png)
 <div style="font-size:8.5pt;color:#57606a;margin:-2pt 0 8pt 0">그림. EMQX 대시보드 — Banned Clients (보기만)</div>
 
-- 그 엣지 ID로 **새 인증서가 발급되면** 콘솔이 3초 안에 접속 금지를 푼다.
+- 접속 금지는 **재발급으로만 풀린다**: 운영자가 `재발급`으로 새 꾸러미를 내고, 엣지가 그 토큰으로 등록(`enroll`·`reenroll --pack`)해 새 인증서를 받으면 콘솔이 3초 안에 푼다. 갱신(`renew`, `simplereenroll`)으로 받은 인증서는 해제 조건이 아니다.
+- 금지 중에는 그 엣지가 가진 다른 유효 인증서로도 갱신할 수 없다 (C20이 403, 이력 `BANNED`). 예전에는 다른 인증서로 갱신하면 금지가 풀렸다 (2026-12-31 점검에서 고침).
 - 한계: 접속 금지는 인증서가 아니라 엣지 ID 단위다. 재발급한 새 인증서로 금지가 풀리면 폐기된 옛 인증서도 만료 전까지 다시 붙을 수 있다. EMQX가 응답하지 않아 ban 등록이 실패하면 다시 시도하지 않는다(알림에 `접속 금지 실패`).
 - 엣지 단위 폐기(`폐기`·`iiot-site edge revoke`·삭제)는 **쓰지 않은 등록 토큰도 함께 무효로 한다** (응답의 `tokensRevoked`). 남겨 두면 그 꾸러미로 다시 발급받아 접속 금지가 풀리기 때문이다. 인증서 한 장만 폐기할 때(D7 `폐기`)는 토큰을 건드리지 않으므로, 필요하면 D7 `토큰` 탭에서 `무효화`한다. (이 매뉴얼을 쓰는 중에 찾아 고친 동작이다. 위 화면은 고치기 전에 찍어 등록 대기가 `PENDING`으로 남아 있다.)
 - **주의: 삭제한 엣지의 EMQX ban은 남는다** (만료 없음). 같은 ID를 다시 등록해 새 인증서를 받으면 풀린다. 그 ID를 다시 쓰지 않을 것이면 그대로 둬도 해가 없다.
 
-재발급은 확인을 한 번 묻고, 이전 인증서를 폐기했다는 안내와 함께 새 꾸러미를 보여 준다.
+재발급은 확인을 한 번 묻고, 이전 인증서를 폐기했다는 안내와 함께 새 꾸러미를 보여 준다. CLI(`iiot-site edge reissue`)는 "… 브로커 세션 종료·접속 금지 (이 꾸러미로 등록해 새 인증서가 발급되면 자동 해제. 갱신으로는 풀리지 않는다)"를 출력한다.
 
 ![재발급 확인](img/site/flow-15-reissue-confirm.png)
 <div style="font-size:8.5pt;color:#57606a;margin:-2pt 0 8pt 0">그림. 재발급 확인</div>
@@ -536,7 +538,7 @@ Kafka 쪽에서 폐기 엣지의 키 정리가 필요하면 Kafka 콘솔에서 �
 
 ### 6.6 EMQX 자체 대시보드 사용 규칙
 
-개발 주소 http://localhost:18083, 계정 `admin` / `dev-emqx-admin`(`install/templates/emqx.conf.tmpl`의 `dashboard.default_password`, 개발 전용).
+개발 설치(`--dev`)에서만 호스트에 열린다: http://localhost:18083, 계정 `admin` / `dev-emqx-admin`(개발 전용 기본값). 운영 설치는 18083을 게시하지 않고 대시보드 비밀번호를 `secretsFile`로 받는다 (개발 기본값이면 설치 거부).
 
 | 규칙 (운영) | 이유 |
 |---|---|
@@ -544,7 +546,7 @@ Kafka 쪽에서 폐기 엣지의 키 정리가 필요하면 Kafka 콘솔에서 �
 | 대시보드로 설정을 바꾸지 않는다 | 바꾼 값은 5분 안에 어긋남 경보로 드러난다 |
 | 긴급하게 직접 바꿨다면 24시간 안에 `site.yaml`에 반영하거나 되돌린다 | 그동안 어긋남 경보가 유지된다 (콘솔은 24시간을 재지 않는다) |
 | 발행 도구(WebSocket Client 등)를 쓰지 않는다 | 명령은 서명 경로로만 |
-| Banned Clients를 손으로 지우지 않는다 | 폐기된 엣지가 다시 붙는다. 금지 해제는 새 인증서 발급으로 |
+| Banned Clients를 손으로 지우지 않는다 | 폐기된 엣지가 다시 붙는다. 금지 해제는 `재발급` 꾸러미로 등록했을 때만 |
 
 ## 7. 브리지 운영
 
@@ -594,6 +596,7 @@ D6 화면에는 아직 이 블록이 없으므로 콘솔 API와 브리지 지표
 - 설치 때 `site.yaml`의 `ext.enabled: true`면 C08 어댑터(프로파일 `ext`)가 뜬다. 이 사이트는 꺼져 있다.
 - admin이 D9 `소스 등록`으로 ext 계정(이름은 `ext-`로 시작, 비밀번호)과 JSON 경로 → 태그·타입·단위 매핑을 만든다. 장치는 8885에 TLS + 계정으로 붙어 `ext/v1/{계정}/…`(mountpoint)에만 발행한다.
 - 어댑터는 소스마다 가상 엣지 `EXT-{이름}-01`로 Sparkplug를 다시 발행하고, 콘솔이 그 가상 엣지의 ACL을 자동으로 넣는다(재적용). 수집 전용이며 이 경로로 명령을 내려보낼 수 없다.
+- D9 `중지`는 그 소스의 계정을 EMQX 접속 금지(`banned`, username)로 막고 **붙어 있는 세션도 끊는다** (확인 문구: "… 계정의 접속을 막고, 붙어 있는 세션을 끊습니다. 계정과 비밀번호는 남습니다."). `다시 사용`하면 금지를 푼다. 예전에는 표시만 바꿔 이미 붙은 장치가 계속 보냈다. 비밀번호를 바꿀 때 길이가 모자라면 아무것도 바꾸지 않고 400이다.
 - 예외 승인 절차(기간 한정)를 거친 장치만 등록한다 (아키텍처 §11.1 F8·F13).
 
 ## 10. 경보와 감사 기록
@@ -602,10 +605,11 @@ D6 화면에는 아직 이 블록이 없으므로 콘솔 API와 브리지 지표
 |---|---|---|
 | `STATE_OFFLINE` | 브리지 STATE offline | D6 Kafka·MQTT 연결 |
 | `BRIDGE_DOWN` | 브리지 관리 API에 닿지 않음 | `iiot-site status`, 브리지 로그 |
-| 세션 큐 50% 초과, 큐 드롭 | 브리지가 받는 속도보다 들어오는 양이 많음 | D5 지표, D6 처리율 |
-| 인증 실패 분당 10회 초과 | 잘못된 인증서·계정의 반복 접속 | D5 클라이언트, D7 |
+| `BRIDGE_QUEUE`, `QUEUE_DROP` | 브리지 세션 큐 50% 초과 / 큐 드롭 발생 (받는 속도보다 들어오는 양이 많음) | D5 지표, D6 처리율 |
+| `AUTH_FAILURE` | 인증 실패 분당 10회 초과 (잘못된 인증서·계정의 반복 접속) | D5 클라이언트, D7 |
+| `RATE_LIMIT` | 발행률 한도 도달 | D5 한도, 어느 엣지가 넘는지 |
 | `ACL_DENY` | 엣지가 허용되지 않은 토픽에 발행·구독 | D5 최근 ACL 거부 |
-| 인증서 만료 30일 이내 | 자동 갱신이 안 되고 있음 | D7 만료 임박, 엣지 시계·C20 |
+| `CERT_EXPIRING` | 인증서 만료 30일 이내 (자동 갱신이 안 되고 있음) | D7 만료 임박, 엣지 시계·C20 |
 | `CONFIG_DRIFT` | 원본과 브로커 설정이 다름 | D5 설정 어긋남 |
 | `LICENSE_EXPIRY`, `CONN_LIMIT` | 라이선스 만료 30일 전, 접속 수 80% 초과 (Enterprise) | D5 버전·라이선스 |
 
@@ -628,13 +632,48 @@ D6 화면에는 아직 이 블록이 없으므로 콘솔 API와 브리지 지표
 
 | 명령 | 하는 일 |
 |---|---|
-| `./iiot-site install -f site.yaml [--dev] [--stubs] [--no-build]` | `site.yaml` → `.render/`(emqx.conf, acl.conf, api_keys, .env, conn/) 생성 후 `docker compose up -d`. `--dev`: 개발 CA(`ra.mode: dev`) 허용, `--stubs`: 스텁 Kafka·엣지 스텁 |
+| `./iiot-site install -f site.yaml [--dev] [--stubs] [--no-build]` | `site.yaml` → `.render/`(emqx.conf, acl.conf, api_keys, .env, conn/) 생성 후 `docker compose up -d`. `--dev`: 개발 설치(아래), `--stubs`: 스텁 Kafka·엣지 스텁(`--dev` 필요), `--no-build`: 이미지를 다시 만들지 않음 |
 | `./iiot-site render -f site.yaml [--dev]` | 설정만 만든다. **`.render/`를 덮어쓰므로** 운영 중인 스택에서 시험 삼아 돌리지 않는다 |
 | `./iiot-site status` / `logs [서비스]` | `docker compose ps` / 로그 200줄 |
 | `./iiot-site down [-v]` | 내리기 (`-v`는 볼륨까지 삭제: 콘솔 DB가 사라진다) |
 | `./iiot-site compose …` | 같은 프로젝트로 docker compose 직접 호출 |
 
-- `ra.mode: dev`는 `--dev` 없이 설치하면 거부된다. 호스트 포트는 `HOST_PORT_EDGE`·`_BRIDGE`·`_EXT`·`_DASHBOARD`·`_EST`·`_REGISTRY`·`_CONSOLE`, 네트워크 대역은 `IIOT_SITE_SUBNET`.
+- 호스트 포트는 `HOST_PORT_EDGE`·`_EXT`·`_EST`·`_REGISTRY`·`_CONSOLE`(+ 개발 설치에서 `_BRIDGE`·`_DASHBOARD`), 네트워크 대역은 `IIOT_SITE_SUBNET`, 인증서 디렉터리는 `IIOT_PKI_DIR`.
+
+**개발 설치와 운영 설치** (`--dev`가 있고 없고)
+
+| 항목 | `--dev` (개발) | `--dev` 없음 (운영) |
+|---|---|---|
+| `ra.mode: dev` (내장 개발 CA) | 허용 | 거부 |
+| 비밀값 (EMQX 대시보드 비밀번호·API 비밀, DB 비밀번호, 콘솔·브리지 내부 토큰) | 개발 기본값 | `site.yaml`의 `secretsFile`(권한 0600, `KEY=VALUE`) 또는 환경변수 `EMQX_DASHBOARD_PASSWORD`·`EMQX_API_SECRET`·`CONSOLE_DB_PASSWORD`·`CONSOLE_INTERNAL_TOKEN`·`BRIDGE_ADMIN_TOKEN`. 없거나 개발 기본값과 같으면 거부 |
+| 콘솔 사용자 | `admin/admin`, `operator/operator`, `viewer/viewer` | `secretsFile`에 `CONSOLE_USERS=이름:{bcrypt}해시:역할[,…]`로 준다 (환경변수로는 받지 않는다). 평문 비밀번호·개발 계정·모르는 역할·admin 없음은 거부 (사내 SSO 전환 전까지) |
+| `--stubs` | 허용 | 거부 |
+| 개발 CA 키 `ca.key` | C20에 붙인다 | 붙이지 않는다 |
+| EMQX 대시보드 18083, bridge 리스너 8884 | 호스트에 게시 | 게시하지 않는다 (사이트 스택 안에서만) |
+
+- 운영 설치가 거부되면 **사유를 항목별로 출력하고 종료 코드 2**로 끝난다. 아무것도 만들거나 띄우지 않는다. 사유를 모두 고친 뒤 다시 실행한다.
+- `secretsFile`은 권한이 0600이어야 한다 (더 넓으면 읽지 않고 거부). 비밀값은 8–128자의 공백·따옴표·역슬래시 없는 ASCII 글자다.
+- 콘솔 API도 한 번 더 본다: 개발 설치가 아닌데 평문 비밀번호 사용자가 있거나 비밀번호가 개발 계정 값이면 기동하지 않는다.
+
+```
+# secrets.env (chmod 600). site.yaml 에 secretsFile: ./secrets.env
+EMQX_DASHBOARD_PASSWORD=…
+EMQX_API_SECRET=…
+CONSOLE_DB_PASSWORD=…
+CONSOLE_INTERNAL_TOKEN=…
+BRIDGE_ADMIN_TOKEN=…
+CONSOLE_USERS=ops-admin:{bcrypt}$2a$10$…:admin,ops1:{bcrypt}$2a$10$…:operator
+```
+
+```
+$ ./iiot-site install -f site.yaml        # --dev 없이, secretsFile 없이
+[iiot-site] 운영 설치를 거부합니다 (--dev 없음). 사유 6건:
+  - EMQX_DASHBOARD_PASSWORD: 값이 없습니다 — EMQX 대시보드 admin 비밀번호. site.yaml의 secretsFile(0600) 또는 환경변수로 주세요
+  …
+```
+
+- 운영 설치는 규칙 시험(16건)까지만 확인했다. 운영 설치로 실제 스택을 올려 본 기록은 없다.
+- 이 매뉴얼의 화면과 주소(18083 대시보드 등)는 개발 설치 기준이다. 운영 설치에서 EMQX 대시보드를 봐야 하면 사이트 스택 호스트에서 컨테이너 망으로 들어간다.
 - `ext.enabled: true`면 프로파일 `ext`, `bridge.instances: 2`면 `bridge-ha`가 자동으로 켜진다.
 
 ![iiot-site status](img/site/cli-status.png)
@@ -647,6 +686,7 @@ D6 화면에는 아직 이 블록이 없으므로 콘솔 API와 브리지 지표
 ![iiot-site edge -h](img/site/cli-edge-help.png)
 <div style="font-size:8.5pt;color:#57606a;margin:-2pt 0 8pt 0">그림. iiot-site edge -h</div>
 
+- 로그인 관련: `edge login [--user U] [--password-stdin]`(세션 쿠키 저장. 다른 명령은 필요하면 스스로 로그인한다), `edge whoami`(지금 사용자와 역할), `edge logout`.
 - 인증(개발): `IIOT_SITE_USER`/`IIOT_SITE_PASSWORD`, 또는 `~/.config/iiot-site/cli.conf`(`url=`, `user=`, `password=`; 권한 600), 없으면 묻는다. 세션 쿠키 `~/.config/iiot-site/session.cookies`(600), `logout`으로 지운다.
 - 종료 코드: 0 성공, 1 콘솔 오류·검증 실패, 2 사용법, 3 인증·권한 부족(필요한 역할을 알려 준다).
 
@@ -685,14 +725,15 @@ export IIOT_SITE_USER=operator IIOT_SITE_PASSWORD=operator
 ./iiot-site edge validate WELD-EDGE-014            # = edge config validate [-f FILE]
 ./iiot-site edge publish WELD-EDGE-014             # = edge config publish
 ./iiot-site edge config get WELD-EDGE-014 [-o FILE]
-./iiot-site edge config migrate WELD-EDGE-014 [--apply] [-o FILE]
-./iiot-site edge driver list | show opcua [--json]
+./iiot-site edge config migrate WELD-EDGE-014 [--apply] [-f FILE] [-o FILE]   # -f: 저장된 설정 대신 이 파일을 변환
+./iiot-site edge driver list [--json] [--refresh] | show opcua [--json]   # --refresh: 30초 캐시를 버리고 미러를 다시 읽음
 ./iiot-site cmdlink list | show opcua [--json]     # = edge cmdlink …
 ./iiot-site edge pack WELD-EDGE-014 -o pack.json   # -o 없으면 표준 출력 → iiot-agent enroll --pack -
 ./iiot-site edge list | show WELD-EDGE-014 [--json]
 ./iiot-site edge reissue WELD-EDGE-014 -o pack.json
 ./iiot-site edge revoke WELD-EDGE-014 --reason "PC 분실"
-./iiot-site edge login --user admin && ./iiot-site edge remove WELD-EDGE-014 [--yes]
+./iiot-site edge login --user admin [--password-stdin] && ./iiot-site edge remove WELD-EDGE-014 [--yes]
+./iiot-site edge whoami; ./iiot-site edge logout
 ```
 
 없는 것: `edge pack --qr`, 운영 OIDC 장치 코드 로그인.
@@ -704,7 +745,8 @@ export IIOT_SITE_USER=operator IIOT_SITE_PASSWORD=operator
 | 엣지가 D3에 오프라인 | D4 등록 대기·`접속 금지`, D7 이력, D5 클라이언트에 `edge-{엣지}`가 있는지 | 등록 전이면 꾸러미 확인. `접속 금지`면 재발급. 인증서 있는데 안 붙으면 엣지 쪽 네트워크·시계 |
 | 엣지 등록이 401 | D7 이력 `실패 사유` | 토큰 만료·사용됨·무효 → 새 꾸러미 |
 | 등록이 409 | 이미 유효 인증서 (디스크 교체) | `재발급` |
-| 등록·갱신이 403 | CN 불일치, 폐기된 인증서 | 엣지 ID 확인, `재발급` |
+| 등록·갱신이 403 | CN 불일치, 폐기된 인증서, 접속 금지 중인 엣지의 갱신(이력 `BANNED`) | 엣지 ID 확인, `재발급` |
+| `iiot-site install`이 종료 2 | 운영 설치 거부 (개발 비밀값·계정, `secretsFile` 없음 등) | 출력된 사유를 고친다. 개발 환경이면 `--dev` (11.1) |
 | 갱신이 429 | 1시간에 3번 성공 | `Retry-After`초 기다림. 반복되면 엣지 시계·저장 문제 |
 | 게시가 거부됨 | 편집기 검증 오류 표 | 4.3 표대로. `미러에 팩이 없습니다`면 D11·D8 확인 |
 | `iiot/v1` 설정 게시 불가 | 노란 변환 안내 | 4.4 `2.0으로 변환` |

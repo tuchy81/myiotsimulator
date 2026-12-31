@@ -27,4 +27,4 @@ health:
   # 상태 파일 (B14 (8), 계약 EdgeStatus): 5초마다 임시 파일 → rename
   status-file: ${HEALTH_STATUS_FILE:/run/iiot/status/edge-status.json}
   status-interval-sec: ${HEALTH_STATUS_INTERVAL_SEC:5}
-  contract-ver: ${IIOT_CONTRACT_VER:1.0}
+  contract-ver: ${IIOT_CONTRACT_VER:2.0}

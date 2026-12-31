@@ -20,7 +20,8 @@ collector:
   work-dir: ${COLLECTOR_WORK_DIR:/tmp/iiot-driver}
   local-bus:
     url: ${IIOT_LOCAL_BUS_URL:tcp://localbus:1883}
-    user: ${LOCAL_BUS_USER:c01}
+    # 드라이버마다의 계정 c01-{name} (번들 3.1.0: 공용 계정 c01은 없다). 비밀번호 파일은 템플릿이 /etc/iiot-localbus/c01 자리에 붙인다
+    user: ${LOCAL_BUS_USER:c01-${COLLECTOR_DRIVER}}
     password-file: ${LOCAL_BUS_PASSWORD_FILE:/etc/iiot-localbus/c01}
 logging:
   level:

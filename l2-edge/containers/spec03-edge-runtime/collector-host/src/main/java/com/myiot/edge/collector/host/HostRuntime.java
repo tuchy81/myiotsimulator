@@ -18,6 +18,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -91,7 +93,7 @@ public class HostRuntime implements HealthIndicator {
             }, errors);
             workers.add(self[0]);
         }
-        // 발행만 한다 (구독 없음). 클라이언트 ID는 드라이버마다 다르게 (개발 모드에서 c01 계정을 여럿이 같이 쓸 때도 겹치지 않게)
+        // 발행만 한다 (구독 없음). 계정은 드라이버마다 c01-{name} (번들 3.1.0: 공용 c01 없음), 클라이언트 ID도 드라이버마다 다르다
         bus = new LocalBus(busUrl, "collector-" + driver, busUser, LocalBus.password(busPasswordFile, ""), List.of(), 0, (tp, pl) -> { });
 
         Thread t = new Thread(() -> {
@@ -156,14 +158,52 @@ public class HostRuntime implements HealthIndicator {
         }
     }
 
+    /**
+     * 종료 훅 (SIGTERM → Spring 종료). 모든 장치의 retained conn(false, "collector stopped")를 내고 브로커가 받을 때까지(최대 3초)
+     * 기다린 뒤 버스를 닫는다 (점검 B-03: 계정 하나에 Will은 하나뿐이라 장치별 Will을 쓸 수 없다). 수집 스레드가 대기 중이어도 기다리지 않는다.
+     * SIGKILL·OOM처럼 훅이 돌지 못한 경우는 C05가 /internal/stats 무응답 3회로 대신 낸다.
+     */
     @PreDestroy
     void stop() {
-        workers.forEach(DeviceWorker::stop);
+        if (bus != null) {
+            int n = announceStopped(workers, (t, p, r) -> bus.publish(t, p, r), 3000);
+            log.info("collector-host stopping: conn(false, \"{}\") published for {}/{} devices", DeviceWorker.STOPPED, n, workers.size());
+        } else {
+            workers.forEach(DeviceWorker::stop);
+        }
         try {
-            Thread.sleep(500); // conn(false) 발행과 드라이버 close() 여유
+            Thread.sleep(300); // 드라이버 close() 여유
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
         if (bus != null) bus.close();
+    }
+
+    /** 버스 발행 (완료를 기다릴 수 있게 future를 돌려준다). */
+    @FunctionalInterface
+    interface AsyncPublisher {
+        CompletableFuture<?> publish(String topic, byte[] payload, boolean retain);
+    }
+
+    /** 모든 워커를 멈추고 conn(false, "collector stopped")를 낸다. waitMs 안에 브로커가 받은(발행이 끝난) 장치 수를 돌려준다. */
+    static int announceStopped(List<DeviceWorker> workers, AsyncPublisher bus, long waitMs) {
+        List<CompletableFuture<?>> sent = new ArrayList<>();
+        for (DeviceWorker w : workers) {
+            w.stopAndAnnounce((t, p, r) -> {
+                try {
+                    sent.add(bus.publish(t, p, r));
+                } catch (RuntimeException e) {
+                    sent.add(CompletableFuture.failedFuture(e));
+                }
+            });
+        }
+        try {
+            CompletableFuture.allOf(sent.toArray(CompletableFuture[]::new)).get(waitMs, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Exception e) {
+            // 버스가 끊겼거나 늦다: 보낸 만큼만 센다. 나머지는 C05가 대신 낸다
+        }
+        return (int) sent.stream().filter(f -> f.isDone() && !f.isCompletedExceptionally()).count();
     }
 }

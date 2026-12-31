@@ -71,12 +71,88 @@ class TestkitTest {
         assertTrue(Files.readString(BUNDLE.resolve("config/driver-denylist.yaml")).contains("digests: []"));
     }
 
+    // ---------------------------------------------------------------- 번들 3.1.0 (점검 A-02 §5.1, S3-41): 로컬 버스 계정은 번들에 없다
+
+    /** bundle/ci/build-bundle.sh assemble과 같은 방법으로 번들 디렉터리를 만든다 (다이제스트·공개키 제외). */
+    static Path assemble(Path out) throws Exception {
+        Files.createDirectories(out.resolve("config"));
+        Files.createDirectories(out.resolve("trust"));
+        Files.copy(BUNDLE.resolve("bundle.yaml"), out.resolve("bundle.yaml"));
+        Files.copy(BUNDLE.resolve("compose.yaml"), out.resolve("compose.yaml"));
+        Path cfg = BUNDLE.resolve("config");
+        try (java.util.stream.Stream<Path> s = Files.walk(cfg)) {
+            for (Path p : s.sorted().toList()) {
+                Path to = out.resolve("config").resolve(cfg.relativize(p).toString());
+                if (Files.isDirectory(p)) Files.createDirectories(to);
+                else if (!p.getFileName().toString().equals("README.md")) Files.copy(p, to);
+            }
+        }
+        return out;
+    }
+
+    @Test
+    void assembledBundleHasNoLocalBusCredentials(@TempDir Path tmp) throws Exception {
+        Path out = assemble(tmp.resolve("bundle"));
+        assertEquals(List.of(), PolicyCheck.checkBundleDir(out), "조립한 번들에 credentials가 없다 (S3-41)");
+        try (java.util.stream.Stream<Path> s = Files.walk(out)) {
+            List<String> names = s.map(p -> out.relativize(p).toString()).toList();
+            assertTrue(names.stream().noneMatch(n -> n.contains("credentials") || n.contains("localbus")), names.toString());
+            assertTrue(names.contains("config/driver-service.tmpl.yaml") && names.contains("config/cmd-links.tmpl.yaml"));
+        }
+        // 번들 파일 어디에도 예전 고정 비밀번호가 없다
+        try (java.util.stream.Stream<Path> s = Files.walk(out)) {
+            for (Path p : s.filter(Files::isRegularFile).toList()) assertFalse(Files.readString(p).contains("iiot-local-c0"), p.toString());
+        }
+        // 계정 파일이 다시 들어오면 잡는다 (config/localbus/credentials, 다른 곳의 credentials 디렉터리)
+        Files.createDirectories(out.resolve("config/localbus/credentials"));
+        Files.writeString(out.resolve("config/localbus/credentials/c03"), "fixed\n");
+        List<String> v = PolicyCheck.checkBundleDir(out);
+        assertTrue(v.stream().anyMatch(x -> x.startsWith("D1 config/localbus/credentials/c03")), v.toString());
+        Files.createDirectories(out.resolve("config/credentials"));
+        assertTrue(PolicyCheck.checkBundleDir(out).stream().anyMatch(x -> x.startsWith("D1 config/credentials")));
+        Files.writeString(out.resolve("compose.dev.yaml"), "services: {}\n");
+        assertTrue(PolicyCheck.checkBundleDir(out).stream().anyMatch(x -> x.startsWith("D2")));
+    }
+
+    @Test
+    void servicesMountOnlyTheirRenderedLocalBusAccount() throws Exception {
+        String compose = Files.readString(BUNDLE.resolve("compose.yaml"));
+        String body = String.join("\n", compose.lines().filter(l -> !l.trim().startsWith("#")).toList());
+        assertFalse(body.contains("config/localbus") || body.contains("/etc/iiot-localbus:ro"), "번들 안의 계정 파일을 붙이지 않는다");
+        for (Map.Entry<String, String> e : PolicyCheck.LOCALBUS_ACCOUNT.entrySet()) {
+            String mount = "      - /opt/iiot/current/render/localbus/credentials/" + e.getValue() + ":/etc/iiot-localbus/" + e.getValue() + ":ro\n";
+            assertTrue(compose.contains(mount), e.getKey() + " mounts " + e.getValue());
+            // 빼면 잡는다
+            assertTrue(PolicyCheck.checkCompose(compose.replace(mount, ""), false).stream().anyMatch(x -> x.startsWith("S4 " + e.getKey())));
+        }
+        // 예전처럼 번들 안의 고정 파일을 붙이면 잡는다
+        String fixed = compose.replace("      - /opt/iiot/current/render/localbus/credentials/c03:/etc/iiot-localbus/c03:ro\n",
+                "      - ./config/localbus/credentials/c03:/etc/iiot-localbus/c03:ro\n");
+        assertNotEquals(compose, fixed);
+        assertTrue(PolicyCheck.checkCompose(fixed, false).stream().anyMatch(x -> x.startsWith("S4 uplink")));
+        String dirMount = compose.replace("      - /opt/iiot/current/render/localbus:/etc/iiot-localbus-render:ro\n",
+                "      - /opt/iiot/current/render/localbus:/etc/iiot-localbus-render:ro\n      - ./config/localbus/credentials:/etc/iiot-localbus:ro\n");
+        assertNotEquals(compose, dirMount);
+        assertTrue(PolicyCheck.checkCompose(dirMount, false).stream().anyMatch(x -> x.startsWith("S4 localbus")));
+        // 남의 계정(또는 계정 디렉터리 전체)을 붙이면 잡는다
+        String other = compose.replace("      - /opt/iiot/current/render/localbus/credentials/c05:/etc/iiot-localbus/c05:ro\n",
+                "      - /opt/iiot/current/render/localbus/credentials/c05:/etc/iiot-localbus/c05:ro\n"
+                        + "      - /opt/iiot/current/render/localbus/credentials:/etc/iiot-localbus/all:ro\n");
+        assertNotEquals(compose, other);
+        assertTrue(PolicyCheck.checkCompose(other, false).stream().anyMatch(x -> x.startsWith("S4 health: may mount only its own account")));
+        // 계정을 렌더링하지 않는 에이전트(2.0.x)에서 돌면 계정이 하나도 없다: minAgentVer 2.1.0 이상
+        String bundle = Files.readString(BUNDLE.resolve("bundle.yaml"));
+        assertTrue(PolicyCheck.checkBundleYaml(bundle.replace("minAgentVer: 2.1.0", "minAgentVer: 2.0.0")).stream().anyMatch(x -> x.startsWith("B4")));
+        // 업링크는 저널 커밋 간격을 .env에서 받는다 (점검 B-05)
+        assertTrue(compose.contains("      IIOT_JOURNAL_COMMIT_MS: ${IIOT_JOURNAL_COMMIT_MS:-1000}\n"));
+    }
+
     // ---------------------------------------------------------------- 번들 3.0.0 (B16-4, INTERFACES-v2.3 §2, R13)
 
     @Test
     void bundle3HasCmdLinkTemplateAndNoWritePath() throws Exception {
         String bundle = Files.readString(BUNDLE.resolve("bundle.yaml"));
-        assertTrue(bundle.contains("version: 3.0.0") && bundle.contains("contractVer: \"2.0\"") && bundle.contains("minAgentVer: 2.0.0"));
+        assertTrue(bundle.contains("version: 3.1.0") && bundle.contains("contractVer: \"2.0\"") && bundle.contains("minAgentVer: 2.1.0"));
         assertTrue(PolicyCheck.checkBundleYaml(bundle.replace("apiVersion: iiot/v2", "apiVersion: iiot/v1")).stream().anyMatch(x -> x.startsWith("B1")));
         assertTrue(PolicyCheck.checkBundleYaml(bundle.replace("cmdLinkTemplate: config/cmd-links.tmpl.yaml", "")).stream().anyMatch(x -> x.startsWith("B9")));
         String tmpl = Files.readString(BUNDLE.resolve(PolicyCheck.CMDLINK_TEMPLATE));
@@ -94,8 +170,8 @@ class TestkitTest {
         // R13: compose.yaml에 링크 마운트를 직접 넣으면 (cmd 아닌 서비스든 형식 위반이든) 잡힌다
         String compose = Files.readString(BUNDLE.resolve("compose.yaml"));
         assertFalse(compose.lines().filter(l -> !l.trim().startsWith("#")).anyMatch(l -> l.contains("/opt/iiot/cmdlinks")), "명령 링크는 덧씌움으로만 붙인다");
-        String toHealth = compose.replace("      - ./config/localbus/credentials/c05:/etc/iiot-localbus/c05:ro\n",
-                "      - ./config/localbus/credentials/c05:/etc/iiot-localbus/c05:ro\n      - /opt/iiot/cmdlinks/opcua/" + "ab".repeat(32) + ":/opt/iiot/cmdlinks/opcua:ro\n");
+        String toHealth = compose.replace("      - /opt/iiot/current/render/localbus/credentials/c05:/etc/iiot-localbus/c05:ro\n",
+                "      - /opt/iiot/current/render/localbus/credentials/c05:/etc/iiot-localbus/c05:ro\n      - /opt/iiot/cmdlinks/opcua/" + "ab".repeat(32) + ":/opt/iiot/cmdlinks/opcua:ro\n");
         assertNotEquals(compose, toHealth);
         assertTrue(PolicyCheck.checkCompose(toHealth, false).stream().anyMatch(x -> x.startsWith("R13 health")));
         // 수집 드라이버 템플릿에 쓰기 허용 흔적이 없다

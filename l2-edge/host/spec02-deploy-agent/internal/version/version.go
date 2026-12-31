@@ -7,8 +7,9 @@ import (
 	"strings"
 )
 
-// Version 은 빌드 때 -ldflags "-X .../version.Version=1.0.0" 으로 바꿀 수 있다.
-var Version = "2.0.0"
+// Version 은 에이전트 버전이다. 빌드 스크립트(Dockerfile, packaging/build-deb.sh)는 이 줄에서 기본 버전을 읽는다 (감사 B-01).
+// 빌드 때 -ldflags "-X .../version.Version=2.1.1" 으로 바꿀 수 있다. 형식을 바꾸지 않는다: `var Version = "x.y.z"`.
+var Version = "2.1.0"
 
 func parse(v string) ([3]int, error) {
 	var out [3]int

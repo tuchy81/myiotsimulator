@@ -1,4 +1,4 @@
-# 허브 서비스 단독 실행 (구현 사양서 B09). Kafka 영역(스펙 05, 네트워크 iiot-kafka_it)이 떠 있고 카탈로그가 적용돼 있어야 한다.
+# 허브 서비스 단독 실행 (구현 사양서 B09). Kafka 영역(스펙 05, 네트워크 iiot-it)이 떠 있고 카탈로그가 적용돼 있어야 한다.
 #   docker compose -f shared/dev-pki/compose.yaml run --rm pki-init          # 인증서 (c09-ingest c11-registry c12-state c13-registry c14-sink)
 #   docker compose -f l4-it/hub-services/deploy/compose.yaml up -d --build
 # 포트: 3004 C13 · 3005 C09 · 3006 C11 · 3007 C12 · 3008 C14 (API, 컨테이너 8080). DB 는 호스트에 열지 않는다.
@@ -129,5 +129,5 @@ volumes:
 
 networks:
   it:
-    name: ${IT_NETWORK:-iiot-kafka_it}
+    name: ${IT_NETWORK:-iiot-it}
     external: true

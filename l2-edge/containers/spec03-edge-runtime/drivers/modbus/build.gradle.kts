@@ -1,7 +1,7 @@
 // B05 공식 드라이버 팩 modbus (j2mod, 폴링형). build/driver/driver.tar.gz
 plugins { `java-library` }
 
-version = "2.0.0"
+version = "2.0.1"
 
 base { archivesName.set("iiot-driver-modbus") }
 

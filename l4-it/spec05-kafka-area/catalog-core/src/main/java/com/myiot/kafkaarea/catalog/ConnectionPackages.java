@@ -13,8 +13,8 @@ public final class ConnectionPackages {
     /**
      * 브리지 토픽 = 계약(스펙 00 §6.5)의 목록 + B03 리더 선출 토픽 iiot.bridge.leader.{site} (쓰기·읽기)
      * + 스탠바이의 BIRTH 캐시용 iiot.device.birth.{site} 읽기.
-     * 계약 1.1의 ConnectionPackage.bridgeTopics 에는 리더 토픽이 없다 (계약에 올릴 후보). 브리지·사이트 콘솔의 패키지 검사는
-     * "계약 목록이 모두 들어 있는가"만 보므로 더 들어 있어도 N-1 브리지가 받아들인다.
+     * 계약 2.0의 ConnectionPackage.bridgeTopics 에는 리더 토픽이 없다 (계약에 올릴 후보). 브리지·사이트 콘솔의 패키지 검사는
+     * "계약 목록이 모두 들어 있는가"만 보므로 더 들어 있어도 받아들인다.
      */
     public static ConnectionPackage.TopicSet bridgeTopics(String site) {
         ConnectionPackage.TopicSet c = ConnectionPackage.bridgeTopics(site);

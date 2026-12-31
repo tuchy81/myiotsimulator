@@ -1,5 +1,7 @@
 # v2.3 구현 인터페이스 합의 (B16: 계약 2.0, 수집기 일반화, 명령 링크)
 
+> **이력 문서 (현재 기준 아님).** v2.3(B16, 계약 2.0) 파트 간 결합점 합의. 번들 3.0.0·에이전트 2.0.0 기준이다. **§2·§6의 로컬 버스 계정(번들 고정 `c01`·`c03`–`c05` 비밀번호)은 번들 3.1.0·에이전트 2.1.0에서 엣지별 계정으로 바뀌었다** ([점검 보고서 §5.1](../specs-v2.3/AUDIT-2026-12-31.md), 아키텍처 §11.5). 현재 기준은 [아키텍처 v2.5](../specs-v2.3/iiot-platform-architecture.md)와 [구현 사양서 v2.4](../specs-v2.3/iiot-implementation-spec.md)(계약 2.0)이다.
+
 `INTERFACES-v2.2.md`를 이 문서가 고친다. 여기에 없는 항목은 v2.2 그대로다. 사양: `B16-collector-generalization.md` (결정 D-1–D-8).
 계약 코드는 `shared/spec00-contract`에 이미 들어가 있다 (계약 `2.0`). **파트는 `shared/`를 고치지 않는다.** 빠진 게 있으면 보고한다.
 
@@ -31,8 +33,8 @@
 | C15 `iiot-agent` | `2.0.0` |
 | 수집 호스트 이미지 `iiot/collector-host` | `3.0.0` (수집 SPI `"2"`만 올림) |
 | cmd 이미지 `iiot/cmd-agent` | `3.0.0` (명령 링크 SPI `"1"`) |
-| 공식 수집 드라이버 팩 `opcua`·`modbus`·`lora`·`demo` | `2.0.0` (`minHostVer: 3.0.0`) |
-| 공식 명령 링크 팩 `opcua`·`modbus`·`demo` | `2.0.0` (`minCmdVer: 3.0.0`) |
+| 공식 수집 드라이버 팩 `opcua`·`modbus`·`lora`·`demo` | `2.0.1` (`minHostVer: 3.0.0`). 2.0.0과 코드는 같고 재현 가능 빌드로 다시 낸 판 |
+| 공식 명령 링크 팩 `opcua`·`modbus`·`demo` | `2.0.1` (`minCmdVer: 3.0.0`) |
 
 ## 2. 공통 번들 3.0.0 (P3 `bundle/`)
 

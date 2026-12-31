@@ -23,11 +23,15 @@ import org.eclipse.tahu.protobuf.SparkplugBProto.Payload.Metric;
  * C09 처리 규칙 (구현 사양서 B09, 아키텍처 §5.1 T3 → T4). Kafka 와 분리해 단위 시험한다.
  * <ol>
  *   <li>alias 는 birth 토픽(과 raw 의 DBIRTH)으로 이름으로 되돌린다.</li>
- *   <li>계약 검증: 위반만 iiot.dlq.{site} (헤더 dlqReason·dlqDetail·dlqTs·sourceTopic·sourcePartition·sourceOffset[·sourceMetric]).</li>
+ *   <li>계약 검증: 위반만 iiot.dlq.{site} (헤더 dlqReason·dlqDetail·dlqTs·sourceTopic·sourcePartition·sourceOffset). raw 레코드 1건에 DLQ 는 1건이다:
+ *       메트릭 단위 위반이 여럿이어도 원본을 한 번만 보내고, 위반 메트릭 이름은 sourceMetric(쉼표), 수는 dlqMetricCount, 메트릭별 사유는 dlqDetail 에 적는다.
+ *       dlqReason 은 첫 위반의 사유다. 헤더 contractVer 가 없는 레코드는 통과시킨다 (있는데 지원 밖일 때만 E_CONTRACT_VER).</li>
  *   <li>바인딩은 메트릭 ts 시점의 유효 행 (valid_from ≤ ts &lt; valid_to).</li>
  *   <li>바인딩이 없거나 BIRTH 를 아직 못 본 메트릭은 iiot.unmapped.{site} (이름을 채운 Sparkplug 로 다시 담음, 원본 키·헤더 유지).</li>
  *   <li>나머지는 iiot.std.{site} 에 Protobuf StdRecord, key = asset_id, 헤더 contentType (INTERFACES-v2.2 §6).</li>
  *   <li>is_historical 값은 현재값 캐시를 갱신하지 않는다.</li>
+ *   <li>DBIRTH 의 값 없는 메트릭(is_null·값 미설정)은 정의일 뿐이라 std·unmapped 로 내지 않는다 (시계열 첫 값이 null 이 되지 않게).</li>
+ *   <li>NO_BIRTH 로 보낸 장치를 기억했다가 그 장치의 DBIRTH 가 오면 알린다 (재처리는 IngestService).</li>
  * </ol>
  */
 public final class IngestProcessor {
@@ -49,38 +53,73 @@ public final class IngestProcessor {
     public static final class Result {
         public final List<ProducerRecord<String, byte[]>> out = new ArrayList<>();
         public final List<StdRecord> std = new ArrayList<>();
+        /** DLQ 로 보낸 레코드의 사유 (raw 1건에 많아야 1개). */
         public final List<String> dlqReasons = new ArrayList<>();
+        /** 계약을 어긴 메트릭 수 (메트릭 단위 위반). */
+        public int dlqMetrics;
         public int unmappedMetrics;
         public String site;
+        /** DBIRTH 였고 그 장치의 NO_BIRTH 미매핑이 남아 있으면 그 처음 시각 (재처리 시작점). 아니면 null. */
+        public Long noBirthSince;
     }
+
+    /** DLQ 헤더 길이 한도 (메트릭이 아주 많은 레코드). */
+    static final int DLQ_HEADER_MAX = 2000;
+
+    private record Violation(String reason, String detail, String metric) {}
 
     private final AliasTable aliases;
     private final BindingIndex bindings;
     private final LatestCache latest;
     private final LongSupplier clock;
+    private final NoBirthTracker noBirth;
+    /** birth 토픽에서 장치별로 마지막에 반영한 레코드의 {파티션, 시각}. 파티션 수가 바뀌어 같은 키가 두 파티션에 있을 때 옛것이 새것을 덮지 않게 한다. */
+    private final java.util.Map<String, long[]> birthApplied = new java.util.concurrent.ConcurrentHashMap<>();
 
     public IngestProcessor(AliasTable aliases, BindingIndex bindings, LatestCache latest, LongSupplier clock) {
+        this(aliases, bindings, latest, clock, new NoBirthTracker());
+    }
+
+    public IngestProcessor(AliasTable aliases, BindingIndex bindings, LatestCache latest, LongSupplier clock, NoBirthTracker noBirth) {
         this.aliases = aliases;
         this.bindings = bindings;
         this.latest = latest;
         this.clock = clock;
+        this.noBirth = noBirth;
     }
+
+    public NoBirthTracker noBirth() { return noBirth; }
 
     public int aliasDevices() { return aliases.devices(); }
 
     /** iiot.device.birth.{site} 레코드 (compact, key = edge[/device]). 장치 BIRTH 로 alias 표를 바꾼다. 빈 값(폐기 엣지 정리)은 표를 지운다. */
     public void onBirth(String topic, String key, byte[] value) {
+        onBirth(topic, 0, 0L, key, value);
+    }
+
+    /**
+     * birth 토픽 레코드 1건 (파티션·레코드 시각 포함). 같은 파티션 안에서는 오프셋 순서대로 반영한다. 다른 파티션에서 온 것은
+     * 레코드 시각이 마지막 반영분보다 오래면 버린다 (파티션 수가 늘어 같은 키가 옛 파티션과 새 파티션에 함께 남은 경우).
+     *
+     * @return 장치 DBIRTH 를 반영했고 그 장치의 NO_BIRTH 미매핑이 남아 있으면 그 처음 시각 (재처리 시작점), 아니면 null
+     */
+    public Long onBirth(String topic, int partition, long recordTs, String key, byte[] value) {
         String site = KafkaTopics.siteOf(topic);
-        if (site == null || key == null || !key.contains("/")) return;   // NBIRTH(노드)는 _sys 용이라 쓰지 않는다
+        if (site == null || key == null || !key.contains("/")) return null;   // NBIRTH(노드)는 _sys 용이라 쓰지 않는다
+        String k = AliasTable.key(site, key);
+        long[] last = birthApplied.get(k);
+        if (last != null && last[0] != partition && recordTs < last[1]) return null;
+        birthApplied.put(k, new long[] {partition, recordTs});
         if (value == null) {
             aliases.remove(site, key);
-            return;
+            return null;
         }
         try {
             aliases.applyBirth(site, key, SparkplugCodec.decode(value));
         } catch (Exception e) {
-            // birth 토픽의 깨진 값은 raw 처리에서 DLQ 로 잡힌다
+            return null;   // birth 토픽의 깨진 값은 raw 처리에서 DLQ 로 잡힌다
         }
+        return noBirth.take(site, key, clock.getAsLong());
     }
 
     /** iiot.raw.{site} 레코드 1건. */
@@ -113,11 +152,18 @@ public final class IngestProcessor {
         } catch (Exception e) {
             return dlq(res, site, topic, partition, offset, key, value, headers, E_DECODE, "Sparkplug B 로 풀 수 없음: " + e.getMessage(), null);
         }
-        if (MsgType.DBIRTH.name().equals(msgType)) aliases.applyBirth(site, key, payload);
+        boolean birth = MsgType.DBIRTH.name().equals(msgType);
+        if (birth) {
+            aliases.applyBirth(site, key, payload);
+            res.noBirthSince = this.noBirth.take(site, key, clock.getAsLong());
+        }
 
         List<Metric> unmapped = new ArrayList<>();
+        List<Violation> violations = new ArrayList<>();
         boolean noBirth = false;
         for (Metric m : payload.getMetricsList()) {
+            // DBIRTH 의 값 없는 메트릭은 정의(이름·alias·형식)만 알린다. 값으로 내지 않는다
+            if (birth && (m.getIsNull() || m.getValueCase() == Metric.ValueCase.VALUE_NOT_SET)) continue;
             AliasTable.MetricDef def = m.hasAlias() ? aliases.lookup(site, key, m.getAlias()) : null;
             String name = m.hasName() ? m.getName() : def == null ? null : def.name();
             if (name == null) {                                // BIRTH 를 아직 못 봄 → 재처리 대상
@@ -126,25 +172,25 @@ public final class IngestProcessor {
                 continue;
             }
             if (!IdRules.isMetricName(name)) {
-                dlq(res, site, topic, partition, offset, key, value, headers, E_METRIC_NAME, "메트릭 이름이 규칙(IF-1)에 맞지 않음", name);
+                violations.add(new Violation(E_METRIC_NAME, "메트릭 이름이 규칙(IF-1)에 맞지 않음", name));
                 continue;
             }
             Metric eff = m.getDatatype() == 0 && def != null ? m.toBuilder().setDatatype(def.dataType()).build() : m;
             long ts = m.hasTimestamp() ? m.getTimestamp() : payload.hasTimestamp() ? payload.getTimestamp() : -1;
             if (ts < 0) {
-                dlq(res, site, topic, partition, offset, key, value, headers, E_NO_TIMESTAMP, "메트릭·페이로드 시각 없음", name);
+                violations.add(new Violation(E_NO_TIMESTAMP, "메트릭·페이로드 시각 없음", name));
                 continue;
             }
             Object v = SparkplugCodec.getValue(eff);
             if ((v == null && !eff.getIsNull()) || v instanceof byte[]) {
-                dlq(res, site, topic, partition, offset, key, value, headers, E_VALUE, "값이 없거나 지원하지 않는 형식", name);
+                violations.add(new Violation(E_VALUE, "값이 없거나 지원하지 않는 형식", name));
                 continue;
             }
             String quality;
             try {
                 quality = SparkplugCodec.quality(eff).name();
             } catch (RuntimeException e) {
-                dlq(res, site, topic, partition, offset, key, value, headers, E_QUALITY, "Quality 속성이 정수가 아님", name);
+                violations.add(new Violation(E_QUALITY, "Quality 속성이 정수가 아님", name));
                 continue;
             }
             Binding b = bindings.find(site, edge, device, name, ts);
@@ -156,7 +202,7 @@ public final class IngestProcessor {
             try {
                 typed = coerce(v, b.dataType());
             } catch (IllegalArgumentException e) {
-                dlq(res, site, topic, partition, offset, key, value, headers, E_TYPE, e.getMessage(), name);
+                violations.add(new Violation(E_TYPE, e.getMessage(), name));
                 continue;
             }
             String unit = b.unit() != null ? b.unit() : SparkplugCodec.engUnit(eff) != null ? SparkplugCodec.engUnit(eff) : def == null ? null : def.unit();
@@ -166,8 +212,45 @@ public final class IngestProcessor {
         if (!unmapped.isEmpty()) {
             res.unmappedMetrics += unmapped.size();
             res.out.add(unmappedRecord(site, topic, partition, offset, key, payload, unmapped, headers, noBirth ? NO_BIRTH : NO_BINDING));
+            if (noBirth) this.noBirth.seen(site, key, clock.getAsLong());
         }
+        if (!violations.isEmpty()) dlqMetrics(res, site, topic, partition, offset, key, value, headers, violations);
         return res;
+    }
+
+    /** 메트릭 단위 위반: 위반이 몇 개든 원본 레코드는 DLQ 에 한 번만 보낸다 (B-12). */
+    private void dlqMetrics(Result res, String site, String topic, int partition, long offset, String key, byte[] value, Headers headers,
+                            List<Violation> violations) {
+        List<String> names = new ArrayList<>(), details = new ArrayList<>();
+        for (Violation v : violations) {
+            names.add(v.metric());
+            details.add(v.metric() + ": " + v.reason() + " " + v.detail());
+        }
+        String detail = violations.size() == 1 ? violations.get(0).detail()
+                : "위반 메트릭 " + violations.size() + "개 — " + String.join("; ", details);
+        dlq(res, site, topic, partition, offset, key, value, headers, violations.get(0).reason(), cut(detail), cut(String.join(",", names)));
+        HubHeaders.put(res.out.get(res.out.size() - 1).headers(), HubHeaders.DLQ_METRIC_COUNT, String.valueOf(violations.size()));
+        res.dlqMetrics += violations.size();
+    }
+
+    private static String cut(String s) {
+        return s.length() <= DLQ_HEADER_MAX ? s : s.substring(0, DLQ_HEADER_MAX) + "…";
+    }
+
+    /**
+     * BIRTH 가 늦게 온 미매핑의 재처리 (B-09). iiot.unmapped.{site} 레코드 가운데 unmappedReason=NO_BIRTH 이고 key 가 devices
+     * ("{site}|{edge}/{device}") 에 드는 것만, 지금의 alias 표로 이름을 풀어 바인딩이 있는 메트릭을 std 로 낸다.
+     * 같은 레코드를 다시 돌려도 같은 std(자산·메트릭·시각)가 나오므로 하류 upsert 로 중복이 흡수된다.
+     */
+    public Result reprocessNoBirth(String topic, String key, byte[] value, Headers headers, java.util.Set<String> devices) {
+        String site = topic.startsWith("iiot.unmapped.") ? KafkaTopics.siteOf(topic) : null;
+        if (site == null || key == null || !NO_BIRTH.equals(HubHeaders.get(headers, HubHeaders.UNMAPPED_REASON))
+                || !devices.contains(NoBirthTracker.key(site, key))) {
+            Result res = new Result();
+            res.site = site;
+            return res;
+        }
+        return reprocess(topic, key, value, headers, k -> true);
     }
 
     /**

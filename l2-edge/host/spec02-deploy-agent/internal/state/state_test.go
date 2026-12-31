@@ -126,3 +126,16 @@ func TestClearAppliedFailures(t *testing.T) {
 		t.Fatalf("drivers=%v links=%v", s.FailedDrivers, s.FailedCmdLinks)
 	}
 }
+
+// 통합 확인에서 찾음: minAgentVer 로 거부된 번들은 에이전트를 올린 뒤 다시 시도돼야 한다.
+func TestOnAgentVersionClearsRejections(t *testing.T) {
+	s := &State{AgentVersion: "2.0.0", Rejected: map[string]string{"sha256:cb": "bundle requires agent >= 2.1.0"}}
+	s.MarkDriverFailed("demo", "sha256:aa")
+	if !s.OnAgentVersion("2.1.0") || len(s.Rejected) != 0 || len(s.FailedDrivers) != 0 || s.AgentVersion != "2.1.0" {
+		t.Fatalf("%+v", s)
+	}
+	s.Rejected = map[string]string{"sha256:dd": "signature"}
+	if s.OnAgentVersion("2.1.0") || len(s.Rejected) != 1 {
+		t.Fatal("same version must keep records")
+	}
+}

@@ -111,6 +111,9 @@ type State struct {
 	// Pending 이 남아 있으면 적용이 끝나지 않은 것이다. 다음 기동에서 1단계부터 다시 한다 (스펙 02 §6.3).
 	Pending *Pair `json:"pending,omitempty"`
 	// 헬스 게이트에 실패한 조합. 같은 다이제스트는 다시 시도하지 않는다.
+	// AgentVersion 은 이 상태를 마지막으로 쓴 에이전트 버전이다. 버전이 바뀌면 거부·실패 기록을 지운다 (OnAgentVersion).
+	AgentVersion string `json:"agentVersion,omitempty"`
+
 	Failed []string `json:"failed,omitempty"`
 	// 서명·정책·버전 검사에서 거부한 번들 다이제스트와 이유.
 	Rejected map[string]string `json:"rejected,omitempty"`
@@ -318,4 +321,19 @@ func (s *State) ClearAppliedFailures() {
 	}
 	s.FailedDrivers = keep(s.FailedDrivers, s.Pair.Drivers)
 	s.FailedCmdLinks = keep(s.FailedCmdLinks, s.Pair.CmdLinks)
+}
+
+// OnAgentVersion 은 에이전트 버전이 바뀌었으면 거부·실패 기록을 지우고 true 를 돌려준다.
+// 번들이 minAgentVer 때문에 거부된 뒤 에이전트를 올려도 그 기록 때문에 영영 다시 시도하지 않는 것을 막는다
+// (B08: "엣지는 번들을 거부하고 에이전트 갱신을 기다림"). 실패 기록도 에이전트 결함 때문일 수 있어 함께 지운다.
+func (s *State) OnAgentVersion(v string) bool {
+	if s.AgentVersion == v {
+		return false
+	}
+	changed := s.AgentVersion != "" || len(s.Rejected) > 0 || len(s.Failed) > 0 || len(s.RejectedDrivers) > 0 ||
+		len(s.RejectedCmdLinks) > 0 || len(s.FailedDrivers) > 0 || len(s.FailedCmdLinks) > 0
+	s.AgentVersion = v
+	s.Rejected, s.RejectedDrivers, s.RejectedCmdLinks = nil, nil, nil
+	s.Failed, s.FailedDrivers, s.FailedCmdLinks = nil, nil, nil
+	return changed
 }

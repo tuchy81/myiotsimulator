@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "등록 꾸러미 (B14 (2), IF-5, 계약 1.1)",
+  "title": "등록 꾸러미 (B14 (2), IF-5, 계약 1.1 도입, 2.0 유지)",
   "type": "object",
   "required": [
     "v",

@@ -1,7 +1,7 @@
 # 스펙 01. 설비 영역 시뮬레이터 (P1)
 
 실제 PLC와 센서 없이 엣지 런타임(C01 수집, C04 명령)을 개발·시험할 수 있게 설비 영역(L0–L1)을 소프트웨어로 대신한다.
-기준 문서: `docs/specs-v1.0/iiot-spec-01-equipment-simulator-v1.0.md`, 스펙 00 §3 (IF-1).
+기준 문서: `docs/specs-v2.3/iiot-implementation-spec.md`(구현 사양서 v2.4) §3·§2.2 (IF-1), `docs/specs-v2.3/iiot-platform-architecture.md`(아키텍처 v2.5) §6.5·§10.1. 이력: `docs/specs-v1.0/iiot-spec-01-equipment-simulator-v1.0.md`, 스펙 00 v1.0 §3.
 개발·시험 환경 전용이다. 인증이 없고 컨테이너가 root로 돈다. 운영 망에 두지 않는다.
 
 ## 1. 구성
@@ -17,7 +17,7 @@ l1-equipment/spec01-equipment-simulator/
 │       ├── engine/            SignalEngine, VirtualPlc, Tag, Model (신호 모델 8종)
 │       ├── expr/              Expr (formula 모델과 인터록 조건의 수식 평가기)
 │       ├── command/           CommandProcessor (명령 영역 핸드셰이크·인터록), CmdField, CommandDriver (시험용 가상 엣지)
-│       ├── fault/             Fault, FaultService (장애 9종)
+│       ├── fault/             Fault, FaultService (장애 10종)
 │       ├── protocol/          프로토콜 서버 SPI (B16-9): ProtocolServerFactory, ProtocolServer, ProtocolContext,
 │       │                      CommandAreaAccess, ProtocolFaults, ProtocolRegistry(ServiceLoader), ProtocolHost
 │       │   └── demo/          예제 프로토콜 서버 demo (줄 단위 TCP 텍스트)
@@ -73,6 +73,14 @@ compose 환경변수
 | `EDGE_OT_EXTERNAL` | `false` | `true`면 이미 있는 `edge-ot` 네트워크에 붙기만 한다 (엣지 스택이 먼저 만든 경우) |
 | `SIM_MQTT_ENABLED`, `SIM_MQTT_BROKER_URL` | 빈 값 | 일반 MQTT 장치 모듈. 빈 값이면 설정 파일을 따른다 (기본 꺼짐) |
 | `SIM_LNS_ENABLED`, `SIM_LNS_BROKER_URL` | 빈 값 | LoRa LNS 모듈. `--profile lns`로 `lns-broker`(mosquitto)를 같이 띄운다 |
+
+이미지 환경변수 (`deploy/compose.yaml`에는 없다. 경로를 바꿀 때만 컨테이너에 직접 준다)
+
+| 변수 | 기본값 | 뜻 |
+|---|---|---|
+| `SIM_SCENARIOS_DIR` | `/etc/sim/scenarios` | 시나리오 YAML 디렉터리 (§6) |
+| `SIM_CSV_DIR` | `/var/sim/csv` | `csvReplay` 모델이 읽는 CSV 디렉터리 (상대 경로의 기준) |
+| `SIM_RUNS_DIR` | `/tmp/sim-runs` | 시나리오 실행 결과를 쓰는 디렉터리 |
 
 20대 × 250개 부하:
 
@@ -278,7 +286,7 @@ flock /tmp/iiot-docker.lock bash l1-equipment/spec01-equipment-simulator/deploy/
 
 ## 9. 수용 기준
 
-확인 일자 2026-11-30, 개발 PC(WSL2, Docker 28.5). "단위"는 `--target test`(30건 모두 통과), "스택"은 `deploy/smoke-test.sh`와 부하 설정 기동 확인이다.
+확인 일자 2026-11-30, 개발 PC(WSL2, Docker 28.5). "단위"는 `--target test`(37건 모두 통과. 2026-11-30 확인 때는 30건이었고 B16-9 프로토콜 서버 SPI 시험 7건이 2026-12-31에 더해졌다), "스택"은 `deploy/smoke-test.sh`와 부하 설정 기동 확인이다.
 
 | # | 시험 | 구현 | 확인 | 확인한 내용 |
 |---|---|---|---|---|
@@ -408,8 +416,11 @@ SET CMD_ACK 1               → ERR 읽기 전용: CMD_ACK
 QUIT → BYE
 ```
 
+기본 포트는 **7000**이다 (`DemoProtocolFactory.defaultPort()`, PLC마다 빈 번호를 차례로. `params.demo.port`로 바꾼다). `deploy/compose.yaml`과 통합 환경은 이 포트를 호스트에 게시하지 않으므로 `edge-ot` 네트워크 안(`plc-sim:7000`)에서 붙는다. 호스트에서 보려면 compose에 `ports: ["7000:7000"]`을 더한다.
+
 ```bash
-printf 'GET "DB10"."Weld"."Current"\n' | nc -q1 localhost 17000
+# edge-ot 네트워크의 다른 컨테이너에서 (또는 포트를 게시했다면 localhost:7000)
+printf 'GET "DB10"."Weld"."Current"\n' | nc -q1 plc-sim 7000
 ```
 
 ### 시험

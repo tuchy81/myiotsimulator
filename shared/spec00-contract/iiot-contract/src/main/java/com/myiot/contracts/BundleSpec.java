@@ -13,13 +13,13 @@ public final class BundleSpec {
     public static final String CONFIG_FILE = "edge-config.yaml";
     /** .env에 쓸 수 있는 키 (스펙 00 §9). 엣지 ID는 넣지 않는다. */
     public static final List<String> ENV_KEYS = List.of("IIOT_REGISTRY", "IIOT_BROKER_URL", "COMPOSE_PROFILES",
-            "IIOT_JOURNAL_RETAIN_HOURS", "IIOT_JOURNAL_REPLAY_FACTOR", "IIOT_JOURNAL_REWIND_SECONDS", "IIOT_CONTRACT_VER");
+            "IIOT_JOURNAL_RETAIN_HOURS", "IIOT_JOURNAL_REPLAY_FACTOR", "IIOT_JOURNAL_REWIND_SECONDS", "IIOT_JOURNAL_COMMIT_MS", "IIOT_CONTRACT_VER");
     /** 계약 2.0: 수집은 drivers로만 켠다 (conn-* 프로파일 없음). 상용 SW는 vendor-* 프로파일. */
     public static final List<String> PROFILES = List.of("core", "cmd");
     /** 상용 SW가 수집을 대신하는 장치의 connector (실행 유형 B). */
     public static final String VENDOR_CONNECTOR = "vendor";
 
-    /** B05: 드라이버 팩 (계약 1.1). */
+    /** B05: 드라이버 팩 (계약 1.1 도입, 2.0 유지). */
     public static final String DRIVER_REPO_PREFIX = "iiot/edge-driver/";
     public static final String DRIVER_ARTIFACT_TYPE = "application/vnd.iiot.edge.driver.v1";
     public static final String DRIVER_LAYER_MEDIA_TYPE = "application/vnd.iiot.edge.driver.layer.v1.tar+gzip";

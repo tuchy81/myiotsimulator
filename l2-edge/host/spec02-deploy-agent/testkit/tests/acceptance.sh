@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# 스펙 02 수용 시험 (S2-01 … S2-14, B14 S2-18·21–23·25–34, B05 S3-19·20·22, B16 S0-22·S3-19(SIGHUP)·S3-33·S3-34·S3-38·S3-39) — 시험 키트 위에서 돈다.
+# 스펙 02 수용 시험 (S2-01 … S2-14, B14 S2-18·21–23·25–34, B05 S3-19·20·22, B16 S0-22·S3-19(SIGHUP)·S3-33·S3-34·S3-38·S3-39,
+# 점검 2026-12-31 A-01·A-02(S3-41)·B-01·B-04·B-05) — 시험 키트 위에서 돈다.
 # 올리기 → 확인 → down -v 까지 한 번에 한다. 반드시 잠금을 잡고 실행한다:
 #   flock /tmp/iiot-docker.lock l2-edge/host/spec02-deploy-agent/testkit/tests/acceptance.sh
 # KEEP=1 이면 끝나도 내리지 않는다 (디버깅용).
+# 통합 스택이 iiot/edge-host:dev·iiot/bundlectl:dev 를 쓰는 중이면 KIT_TAG=kit 로 돌린다 (그 이미지를 덮어쓰지 않는다).
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 KIT=$HERE/../kit.sh
@@ -68,7 +70,9 @@ check "S2-01 인증서 CN" eq "$(E sh -c 'openssl x509 -in /etc/iiot/certs/edge.
 check "S2-01 컨테이너 2개 healthy" wait_for 30 '[ "$(st "sorted((c[\"name\"],c[\"health\"]) for c in d[\"containers\"])")" = "[('"'uplink', 'healthy'), ('vendor-hello', 'healthy')"']" ]'
 check "S2-01 5분 이내 ($((T1 - T0))초)" test $((T1 - T0)) -lt 300
 check "S2-01 .env 에 허용된 키만, 엣지 ID 없음" eq "$(E sh -c "cut -d= -f1 /opt/iiot/current/render/.env | tr '\n' ' '; grep -c $EDGE /opt/iiot/current/render/.env")" \
-  "IIOT_REGISTRY IIOT_BROKER_URL COMPOSE_PROFILES IIOT_JOURNAL_RETAIN_HOURS IIOT_JOURNAL_REPLAY_FACTOR IIOT_JOURNAL_REWIND_SECONDS IIOT_CONTRACT_VER 0"
+  "IIOT_REGISTRY IIOT_BROKER_URL COMPOSE_PROFILES IIOT_JOURNAL_RETAIN_HOURS IIOT_JOURNAL_REPLAY_FACTOR IIOT_JOURNAL_REWIND_SECONDS IIOT_JOURNAL_COMMIT_MS IIOT_CONTRACT_VER 0"
+check "B-05 journal.commitMs 기본값 → IIOT_JOURNAL_COMMIT_MS=1000" E grep -qx "IIOT_JOURNAL_COMMIT_MS=1000" /opt/iiot/current/render/.env
+check "B-01 에이전트 버전 = 코드의 버전 상수 = 2.1.0 (build-deb.sh 기본값이 읽는 줄)" eq "$(E iiot-agent version) $(sed -n 's/^var Version = "\(.*\)"$/\1/p' "$HERE/../../internal/version/version.go")" "2.1.0 2.1.0"
 check "S2-01 커넥터 파일" eq "$(E sh -c 'ls /opt/iiot/current/render/connectors')" "PLC-03.yaml"
 check "S2-01 컨테이너가 커넥터 파일을 본다" eq "$(E docker exec iiot-edge-uplink-1 ls /connectors)" "PLC-03.yaml"
 check "S2-01 enroll 재실행은 상태만 보여준다 (0)" eq "$(enroll $EDGE whatever)" 0
@@ -267,6 +271,10 @@ check "status --json 확장 (cert, lastSync, cmdSwitch)" eq "$(st '",".join(k fo
 echo "== B14 (3) 관리 명령 =="
 check "S2-22 원격 세션 cmd-switch on → 32" eq "$(rc_of docker exec -e SSH_CONNECTION='10.0.0.9 5555 10.0.0.1 22' "$CT" iiot-agent local cmd-switch on)" 32
 check "S2-22 스위치 그대로 (disabled)" eq "$(E iiot-agent local cmd-switch show)" disabled
+# sudo(env_reset) 처럼 SSH_* 가 지워져도 부모 프로세스 사슬의 sshd 로 잡는다. 이름이 sshd 인 스크립트가 부모 노릇을 한다
+E sh -c 'printf "%s\n" "#!/bin/sh" "env -i PATH=\$PATH iiot-agent --dev local cmd-switch on" "echo rc=\$?" > /tmp/sshd && chmod +x /tmp/sshd'
+check "S2-22b SSH_* 없이도 부모가 sshd 면 → 32" eq "$(E /tmp/sshd 2>/dev/null)" "rc=32"
+check "S2-22b 스위치 그대로 (disabled)" eq "$(E iiot-agent local cmd-switch show)" disabled
 check "콘솔 세션 cmd-switch on/off" eq "$(E iiot-agent local cmd-switch on) $(E iiot-agent local cmd-switch off)" "enabled disabled"
 AY0=$(E md5sum /etc/iiot/agent.yaml)
 check "S2-23 endpoint set 잘못된 주소 → 31" eq "$(rc_of agent endpoint set --registry nowhere.p03.local:5000)" 31
@@ -301,11 +309,11 @@ check "migrate-config 결과에 commandLinks·addr" eq "$(grep -c -e '^commandLi
 check "S0-22 iiot/v1 설정 게시 거부 (bundlectl 종료 1)" eq "$(rc_of "$KIT" push-config v1/edge-config-v1.yaml)" 1
 check "S0-22 사유: migrator 안내" grep -q "convert it with the migrator" /tmp/s2-out.txt
 
-echo "== B05 수집 드라이버 팩 (공통 번들 3.0.0) =="
+echo "== B05 수집 드라이버 팩 (공통 번들 3.1.0 형식: 번들에 로컬 버스 계정 없음) =="
 "$KIT" push hello2 >/dev/null 2>&1
 "$KIT" push-driver opcua 2.0.0 >/dev/null 2>&1
 "$KIT" push-config edge-config-drivers.yaml >/dev/null 2>&1
-check "번들 3.0.0 + 드라이버 opcua → sync 0" eq "$(sync_rc)" 0
+check "번들 3.1.0 (minAgentVer 2.1.0) + 드라이버 opcua → sync 0" eq "$(sync_rc)" 0
 tail -n 4 /tmp/s2-out.txt | sed 's/^/    /'
 check "collector-opcua 가 드라이버 팩에서 healthy" wait_for 30 '[ "$(E docker inspect --format "{{.State.Health.Status}}" "$(cid collector-opcua)")" = healthy ]'
 check "compose.drivers.yaml, compose.cmd.yaml, ACL, uplink.yaml 렌더링" eq "$(E sh -c 'ls /opt/iiot/current/render/compose.drivers.yaml /opt/iiot/current/render/compose.cmd.yaml /opt/iiot/current/render/localbus/acl.drivers /opt/iiot/current/render/uplink.yaml | wc -l')" 4
@@ -320,6 +328,25 @@ check "S3-19 번들 다이제스트 그대로" eq "$(st 'd["deployRev"]')" "$B2"
 check "S3-19 다른 컨테이너 재시작 0 (uplink, collector-opcua, localbus)" eq "$(started uplink) $(started collector-opcua) $(started localbus)" "$UP0 $OP0 $LB0"
 check "S3-19 localbus 는 SIGHUP 으로 새 계정 c01-xgt 를 읽었다" wait_for 10 'E docker logs "$(cid localbus)" 2>&1 | grep -q "localbus loaded: c01-opcua c01-xgt"'
 check "S3-19 SIGHUP 대체 재시작 경고 없음" eq "$(E grep -c "SIGHUP 재적재를 확인하지 못했다" /var/log/iiot-agent.log)" 0
+
+echo "== S3-41 로컬 버스 계정 (점검 A-02): 번들에 없음, 엣지마다 무작위, 보관 0600 · 렌더링 0644 =="
+LBS=/var/lib/iiot/agent/localbus
+check "S3-41 번들(릴리스)에 credentials 가 없다" eq "$(E sh -c 'find /opt/iiot/current/ -path "*/render" -prune -o -name credentials -print | wc -l')" 0
+check "S3-41 보관소 0700, 계정 파일 0600" eq "$(E sh -c "stat -c '%a %n' $LBS $LBS/* | tr '\n' ' '")" \
+  "700 $LBS 600 $LBS/c01-opcua 600 $LBS/c01-xgt 600 $LBS/c03 600 $LBS/c04 600 $LBS/c05 "
+check "S3-41 렌더링 0644, 보관소와 같은 값, 고정 계정 c01 없음" eq "$(E sh -c "cd /opt/iiot/current/render/localbus/credentials && ls | tr '\n' ' '; stat -c %a * | sort -u | tr '\n' ' '; for f in *; do cmp -s \$f $LBS/\$f || echo DIFF; done")" \
+  "c01-opcua c01-xgt c03 c04 c05 644 "
+check "S3-41 계정마다 다른 무작위 값 (hex 48자)" eq "$(E sh -c "cat $LBS/* | sort -u | wc -l; cat $LBS/* | grep -c -E '^[0-9a-f]{48}\$'" | tr '\n' ' ')" "5 5 "
+P_OP=$(E cat $LBS/c01-opcua); P_C3=$(E cat $LBS/c03)
+LB() { E docker exec "$(cid localbus)" mosquitto_sub -h 127.0.0.1 -u "$1" -P "$2" -t 'local/v1/raw/#' -C 1 -W 1 >/dev/null 2>&1; echo $?; }
+check "S3-41 uplink 는 렌더링된 c03 을 읽는다" eq "$(E docker exec "$(cid uplink)" cat /etc/iiot-localbus/c03)" "$P_C3"
+check "S3-41 드라이버 컨테이너(uid 1001)에는 자기 계정 파일만 있다" eq "$(E docker exec "$(cid collector-opcua)" sh -c 'id -u; ls /etc/iiot-localbus; cat /etc/iiot-localbus/c01' | tr '\n' ' ')" "1001 c01 $P_OP "
+check "S3-41 자기 계정 접속 (c01-opcua, c03) → 27" eq "$(LB c01-opcua "$P_OP") $(LB c03 "$P_C3")" "27 27"
+check "S3-41 고정 계정 c01 로는 인증 실패 (5)" eq "$(LB c01 "$P_OP") $(LB c01 c01-dev-secret)" "5 5"
+check "S3-41 남의 드라이버 계정으로는 인증 실패 (5)" eq "$(LB c01-xgt "$P_OP")" 5
+check "B-05 journal.commitMs: 250 → IIOT_JOURNAL_COMMIT_MS=250" E grep -qx "IIOT_JOURNAL_COMMIT_MS=250" /opt/iiot/current/render/.env
+check "config show --rendered 에 계정 비밀번호가 없다" eq "$(E iiot-agent config show --rendered | grep -c -e "$P_OP" -e "$P_C3")" 0
+
 check "driver ls → opcua, xgt" eq "$(E iiot-agent driver ls --json | python3 -c 'import sys,json; print(",".join(d["name"] for d in json.load(sys.stdin)))')" "opcua,xgt"
 OPD=$(st 'd["drivers"]["opcua"]')
 "$KIT" push-driver opcua 2.0.1 unsigned >/dev/null 2>&1
@@ -367,10 +394,11 @@ check "cmdlink ls → demo (2인 검수)" eq "$(E iiot-agent cmdlink ls --json |
 "$KIT" push-cmdlink demo 2.0.1 bundlekey >/dev/null 2>&1
 check "S3-38 번들 키로 서명한 링크 → 20" eq "$(sync_rc)" 20
 check "S3-38 사유: signature" grep -q "signature" /tmp/s2-out.txt
-"$KIT" push-cmdlink demo 2.0.2 reviewers1 >/dev/null 2>&1
-check "S3-38 bundlectl 은 1인 검수 링크 게시를 거부 (1)" eq "$(rc_of "$KIT" bundlectl push-cmdlink --dir /work/lnk-demo-2.0.2 --registry "$REG" --plain-http --no-sign)" 1
-check "S3-38 1인 검수 링크 → 20" eq "$(sync_rc)" 20
-check "S3-38 사유: review.reviewers" grep -q "review.reviewers must be >= 2 for a command link" /tmp/s2-out.txt
+# 1인 검수 링크는 bundlectl 이 --no-validate 로도 게시하지 않는다 (점검 2026-12-31). C15 의 거부는 단위 시험이 본다 (cmdlinks_test.go)
+check "S3-38 bundlectl 은 1인 검수 링크 게시를 --no-validate 로도 거부 (1)" eq "$(rc_of "$KIT" push-cmdlink demo 2.0.2 reviewers1)" 1
+check "S3-38 사유: review.reviewers, --no-validate 로도 불가" eq "$(grep -c -e "review.reviewers must be >= 2 for a command link" -e "no-validate 로도 게시할 수 없다" /tmp/s2-out.txt)" 2
+check "S3-38 미러에 올라가지 않았다 (태그 2.0.2 없음)" eq "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:5001/v2/iiot/edge-cmdlink/demo/manifests/2.0.2)" 404
+check "S3-38 --no-validate 없이도 거부 (1)" eq "$(rc_of "$KIT" bundlectl push-cmdlink --dir /work/lnk-demo-2.0.2 --registry "$REG" --plain-http --no-sign)" 1
 check "S3-38 기존 링크 유지, 풀지 않음" eq "$(st 'd["cmdlinks"]["demo"]') $(E sh -c 'ls /opt/iiot/cmdlinks/demo | wc -l')" "$LKD 1"
 OP2=$(started collector-opcua); XG2=$(started collector-xgt)
 "$KIT" push-cmdlink demo 2.0.3 broken >/dev/null 2>&1
@@ -391,6 +419,25 @@ check "운영 모드(--dev 없음)는 dev 등록을 거부" eq "$(E sh -c 'IIOT_
 echo
 echo "== 최종 상태 =="
 agent status | sed 's/^/    /'
+
+echo "== A-01 설치물의 로컬 명령 스위치 기본값 (deb postinst, 골든 이미지 레시피) =="
+PKGDIR=$(cd "$HERE/../../packaging" && pwd)
+check "A-01 postinst: 처음 설치 disabled, 이미 있는 파일은 그대로" eq "$(docker run --rm -v "$PKGDIR/deb/postinst:/postinst:ro" busybox:1.36.1 sh -c \
+  'sh /postinst && cat /etc/iiot/local/cmd-switch && echo enabled > /etc/iiot/local/cmd-switch && sh /postinst && cat /etc/iiot/local/cmd-switch' 2>&1 | tr '\n' ' ')" "disabled enabled "
+check "A-01 골든 이미지 레시피: enabled 를 쓰지 않고, 있는 파일은 덮어쓰지 않는다" eq \
+  "$(grep -c 'echo enabled' "$PKGDIR/golden-image/build-golden-image.sh" "$PKGDIR/deb/postinst" | tr '\n' ' ')$(grep -c '^\[ -e /etc/iiot/local/cmd-switch \] || echo disabled > /etc/iiot/local/cmd-switch$' "$PKGDIR/golden-image/build-golden-image.sh")" \
+  "$PKGDIR/golden-image/build-golden-image.sh:0 $PKGDIR/deb/postinst:0 1"
+
+echo "== B-04 unenroll --purge: 명령 링크·드라이버·C04 상태·로컬 버스 계정 삭제, 명령 스위치 disabled =="
+E sh -c 'mkdir -p /var/lib/iiot/cmd && echo x > /var/lib/iiot/cmd/nonce.db'
+check "B-04 준비: 스위치 enabled, 팩·보관소 있음" eq "$(E iiot-agent local cmd-switch on) $(E sh -c 'ls -d /opt/iiot/cmdlinks/demo /opt/iiot/drivers/opcua /var/lib/iiot/agent/localbus /var/lib/iiot/cmd | wc -l')" "enabled 4"
+check "B-04 unenroll --purge --yes → 0" eq "$(rc_of agent unenroll --purge --yes)" 0
+check "B-04 남은 것 없음 (cmdlinks, drivers, cmd, localbus 보관소, releases, edge-config, 인증서)" eq \
+  "$(E sh -c 'ls -d /opt/iiot/cmdlinks /opt/iiot/drivers /var/lib/iiot/cmd /var/lib/iiot/agent/localbus /opt/iiot/releases /opt/iiot/edge-config /opt/iiot/current /etc/iiot/certs/edge.crt 2>/dev/null | wc -l')" 0
+check "B-04 명령 스위치 disabled" eq "$(E cat /etc/iiot/local/cmd-switch)" disabled
+check "B-04 컨테이너·프로젝트 볼륨 0" eq "$(E sh -c 'docker ps -aq --filter label=com.docker.compose.project=iiot-edge | wc -l; docker volume ls -q --filter label=com.docker.compose.project=iiot-edge | wc -l' | tr '\n' ' ')" "0 0 "
+check "B-04 신뢰 앵커·감사 기록은 남는다" eq "$(E sh -c 'ls /etc/iiot/trust/cosign.pub /var/log/iiot-agent-audit.log | wc -l')" 2
+check "B-04 상태 UNENROLLED" eq "$(st 'd["state"]')" UNENROLLED
 echo
 echo "== 결과: PASS $PASS, FAIL $FAIL =="
 printf '%s\n' "${RESULTS[@]}" | grep '^FAIL' || true

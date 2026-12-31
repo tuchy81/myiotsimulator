@@ -19,14 +19,17 @@ import org.springframework.web.filter.OncePerRequestFilter;
  * 감사 기록 (스펙 04 §8.2 MUST: 변경 동작은 모두 누가·언제·무엇을 남긴다).
  * 빠뜨리는 일이 없게 필터가 /api/** 의 GET이 아닌 요청을 모두 기록한다(역할 부족으로 거부된 시도도 FAIL로 남는다).
  * 컨트롤러는 detail()로 대상과 내용을 덧붙인다.
+ * 예외는 둘이다 (점검 B-20): {@code POST …/config/validate}는 상태를 바꾸지 않는 검사라 기록하지 않는다. {@code /api/auth/**}는 필터가 아니라
+ * {@link AuthController}가 LOGIN·LOGOUT으로 직접 기록한다(로그아웃은 세션을 지우기 전에 사용자를 읽어야 한다).
+ * {@code …/config/import-csv}는 저장하지 않지만 설정 초안을 만드는 동작이라 기록한다.
  */
 @Component
 public class AuditService extends OncePerRequestFilter {
     private static final Logger log = LoggerFactory.getLogger(AuditService.class);
     static final String ATTR_TARGET = "audit.target";
     static final String ATTR_DETAIL = "audit.detail";
-    /** 저장하지 않는 조회성 POST. */
-    private static final Set<String> SKIP_SUFFIX = Set.of("/config/validate", "/config/import-csv");
+    /** 기록하지 않는 POST: 상태를 바꾸지 않는 검사뿐이다. */
+    static final Set<String> SKIP_SUFFIX = Set.of("/config/validate");
 
     private final Db db;
 

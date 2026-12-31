@@ -77,8 +77,12 @@ func (p Paths) CmdLinkDir(name, digest string) string {
 	return filepath.Join(p.CmdLinksDir(), name, strings.TrimPrefix(digest, "sha256:"))
 }
 
-// LocalbusSecretsDir: 드라이버별 로컬 버스 비밀번호 보관 (처음 한 번 만들고 계속 같은 값).
+// LocalbusSecretsDir: 로컬 버스 계정(c03·c04·c05, c01-{name}) 비밀번호 보관소 (0700, 파일 0600).
+// 처음 한 번 만들고 계속 같은 값. unenroll --purge 가 지운다 (감사 A-02·B-04).
 func (p Paths) LocalbusSecretsDir() string { return p.j("var/lib/iiot/agent/localbus") }
+
+// CmdStateDir: C04(cmd) 상태 디렉터리. unenroll --purge 가 지운다 (감사 B-04).
+func (p Paths) CmdStateDir() string { return p.j("var/lib/iiot/cmd") }
 
 // ValidDigest 는 디렉터리 이름으로 쓰기 전에 다이제스트 형식을 확인한다.
 func ValidDigest(d string) bool {

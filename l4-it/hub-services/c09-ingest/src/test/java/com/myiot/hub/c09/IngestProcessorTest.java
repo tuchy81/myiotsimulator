@@ -25,7 +25,7 @@ import org.eclipse.tahu.protobuf.SparkplugBProto.Payload;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-/** C09 규칙 단위 시험 (B09): alias 복원, ts 시점 바인딩, unmapped·DLQ 분기, 등록 이벤트 재처리, is_historical 캐시 제외. */
+/** C09 규칙 단위 시험 (B09): alias 복원, ts 시점 바인딩, unmapped·DLQ 분기(레코드당 DLQ 1건), 등록 이벤트·늦은 BIRTH 재처리, is_historical 캐시 제외. */
 class IngestProcessorTest {
     static final String SITE = "HHI-D01-P03", EDGE = "WELD-EDGE-012", DEV = "PLC-03", KEY = EDGE + "/" + DEV;
     static final String RAW = "iiot.raw." + SITE, BIRTH = "iiot.device.birth." + SITE, UNMAPPED = "iiot.unmapped." + SITE;
@@ -169,15 +169,16 @@ class IngestProcessorTest {
         HubHeaders.put(v9, KafkaHeaderNames.CONTRACT_VER, "9.0");
         assertEquals(IngestProcessor.E_CONTRACT_VER, h(proc.onRaw(RAW, 0, 1, KEY, dbirth(), v9).out.get(0), KafkaHeaderNames.DLQ_REASON));
 
-        // 메트릭 단위 위반: 그 메트릭만 DLQ(sourceMetric 헤더), 나머지는 정상 처리
+        // 메트릭 단위 위반: 원본은 DLQ 에 한 번(sourceMetric 헤더), 나머지 메트릭은 정상 처리
         var badName = Payload.Metric.newBuilder().setName("Weld Current!").setTimestamp(1000);
         var good = Payload.Metric.newBuilder().setName("weld/current").setTimestamp(1000);
         byte[] mixed = Payload.newBuilder().setTimestamp(1000).addMetrics(SparkplugCodec.setValue(badName, DataType.Float, 1f))
                 .addMetrics(SparkplugCodec.setValue(good, DataType.Float, 2f)).build().toByteArray();
         IngestProcessor.Result mr = proc.onRaw(RAW, 0, 9, KEY, mixed, headers("DDATA"));
-        assertEquals(List.of("iiot.dlq." + SITE, "iiot.std." + SITE), topics(mr));
-        assertEquals(IngestProcessor.E_METRIC_NAME, h(mr.out.get(0), KafkaHeaderNames.DLQ_REASON));
-        assertEquals("Weld Current!", h(mr.out.get(0), KafkaHeaderNames.SOURCE_METRIC));
+        assertEquals(List.of("iiot.std." + SITE, "iiot.dlq." + SITE), topics(mr));
+        assertEquals(IngestProcessor.E_METRIC_NAME, h(mr.out.get(1), KafkaHeaderNames.DLQ_REASON));
+        assertEquals("Weld Current!", h(mr.out.get(1), KafkaHeaderNames.SOURCE_METRIC));
+        assertEquals("1", h(mr.out.get(1), HubHeaders.DLQ_METRIC_COUNT));
 
         // 표준 메트릭 형식과 안 맞는 값 → E_TYPE
         var str = Payload.Metric.newBuilder().setName("weld/current").setTimestamp(1000);
@@ -187,6 +188,54 @@ class IngestProcessorTest {
         var nots = Payload.Metric.newBuilder().setName("weld/current");
         byte[] n = Payload.newBuilder().addMetrics(SparkplugCodec.setValue(nots, DataType.Float, 1f)).build().toByteArray();
         assertEquals(IngestProcessor.E_NO_TIMESTAMP, h(proc.onRaw(RAW, 0, 1, KEY, n, headers("DDATA")).out.get(0), KafkaHeaderNames.DLQ_REASON));
+    }
+
+    /** B-12: 위반 메트릭이 여럿이어도 raw 레코드 1건에 DLQ 1건. 헤더에 위반 메트릭 목록과 사유. 헤더 contractVer 없음은 통과. */
+    @Test
+    void oneDlqRecordPerRawRecordListsEveryViolatingMetric() {
+        var badName = Payload.Metric.newBuilder().setName("Weld Current!").setTimestamp(1000);
+        var badType = Payload.Metric.newBuilder().setName("weld/current").setTimestamp(1000);
+        var noTs = Payload.Metric.newBuilder().setName("weld/voltage");
+        var good = Payload.Metric.newBuilder().setName("weld/current").setTimestamp(2000);
+        byte[] raw = Payload.newBuilder()
+                .addMetrics(SparkplugCodec.setValue(badName, DataType.Float, 1f))
+                .addMetrics(SparkplugCodec.setValue(badType, DataType.String, "abc"))
+                .addMetrics(SparkplugCodec.setValue(noTs, DataType.Float, 3f))
+                .addMetrics(SparkplugCodec.setValue(good, DataType.Float, 2f)).build().toByteArray();
+        Headers noVer = headers("DDATA");
+        noVer.remove(KafkaHeaderNames.CONTRACT_VER);                 // 헤더가 없으면 계약 버전 검사를 건너뛴다
+        IngestProcessor.Result r = proc.onRaw(RAW, 1, 42, KEY, raw, noVer);
+        assertEquals(List.of("iiot.std." + SITE, "iiot.dlq." + SITE), topics(r), "위반 3개여도 DLQ 는 1건");
+        assertEquals(List.of(IngestProcessor.E_METRIC_NAME), r.dlqReasons, "건수는 레코드 단위");
+        assertEquals(3, r.dlqMetrics);
+        ProducerRecord<String, byte[]> d = r.out.get(1);
+        assertArrayEquals(raw, d.value(), "원본 바이트는 한 번만");
+        assertEquals(IngestProcessor.E_METRIC_NAME, h(d, KafkaHeaderNames.DLQ_REASON), "첫 위반의 사유");
+        assertEquals("Weld Current!,weld/current,weld/voltage", h(d, KafkaHeaderNames.SOURCE_METRIC));
+        assertEquals("3", h(d, HubHeaders.DLQ_METRIC_COUNT));
+        String detail = h(d, KafkaHeaderNames.DLQ_DETAIL);
+        assertTrue(detail.contains("weld/current: E_TYPE") && detail.contains("weld/voltage: E_NO_TIMESTAMP")
+                && detail.contains("Weld Current!: E_METRIC_NAME"), detail);
+        assertEquals("42", h(d, KafkaHeaderNames.SOURCE_OFFSET));
+        assertEquals(1, r.std.size(), "위반이 아닌 메트릭은 그대로 std");
+    }
+
+    /** C14 시계열 첫 값이 null 이던 원인: DBIRTH 의 값 없는 메트릭은 정의일 뿐이라 값으로 내지 않는다. */
+    @Test
+    void nullValuedBirthMetricsAreDefinitionsOnly() {
+        var m1 = Payload.Metric.newBuilder().setName("weld/current").setAlias(1).setTimestamp(1000).setDatatype(DataType.Float.getNumber()).setIsNull(true);
+        var m2 = Payload.Metric.newBuilder().setName("weld/voltage").setAlias(2).setTimestamp(1000).setDatatype(DataType.Float.getNumber());
+        byte[] birth = Payload.newBuilder().setSeq(0).setTimestamp(1000).addMetrics(m1).addMetrics(m2).build().toByteArray();
+        IngestProcessor.Result r = proc.onRaw(RAW, 0, 1, KEY, birth, headers("DBIRTH"));
+        assertTrue(r.out.isEmpty(), "std·unmapped·dlq 어디에도 내지 않는다: " + topics(r));
+        assertTrue(aliases.hasDevice(SITE, KEY), "alias 표는 만든다");
+        assertNull(latest.get("AST-000731", "WELD_CURRENT"));
+        // 이어지는 DDATA 는 BIRTH 의 형식으로 정상 처리
+        assertEquals(245.0, stdOf(proc.onRaw(RAW, 0, 2, KEY, ddata(1, 2000, 245f, false), headers("DDATA"))).getD(), 1e-6);
+        // DDATA 의 null 은 "값이 null" 이라는 보고이므로 그대로 std 로 간다
+        var dn = Payload.Metric.newBuilder().setAlias(1).setTimestamp(3000).setIsNull(true);
+        StdRecord n = stdOf(proc.onRaw(RAW, 0, 3, KEY, Payload.newBuilder().addMetrics(dn).build().toByteArray(), headers("DDATA")));
+        assertEquals(StdRecord.ValueCase.VALUE_NOT_SET, n.getValueCase());
     }
 
     @Test
@@ -268,6 +317,96 @@ class IngestProcessorTest {
         assertEquals(1, triggered.size());
         assertTrue(triggered.get(0).test(BindingIndex.key(SITE, EDGE, DEV, "weld/voltage")));
         assertFalse(triggered.get(0).test(BindingIndex.key(SITE, EDGE, DEV, "weld/current")));
+    }
+
+    // ---------- B-09: BIRTH 가 늦게 온 미매핑(NO_BIRTH) 재처리 ----------
+
+    @Test
+    void lateBirthReprocessesOnlyThatDevicesNoBirthRecords() {
+        // BIRTH 를 못 본 채 DDATA 가 먼저 왔다 → NO_BIRTH 미매핑, 장치를 기억한다
+        IngestProcessor.Result first = proc.onRaw(RAW, 0, 1, KEY, ddata(1, 2000, 245f, false), headers("DDATA"));
+        ProducerRecord<String, byte[]> u = first.out.get(0);
+        assertEquals(IngestProcessor.NO_BIRTH, h(u, HubHeaders.UNMAPPED_REASON));
+        assertEquals(1, proc.noBirth().size());
+        assertNull(first.noBirthSince);
+
+        // 다른 장치의 BIRTH 는 건드리지 않는다
+        assertNull(proc.onBirth(BIRTH, 0, 10, EDGE + "/PLC-99", dbirth()));
+        // 그 장치의 DBIRTH (birth 토픽) → 재처리 시작점(NO_BIRTH 를 처음 낸 시각)을 돌려주고 기억을 지운다
+        assertEquals(Long.valueOf(NOW), proc.onBirth(BIRTH, 0, 11, KEY, dbirth()));
+        assertEquals(0, proc.noBirth().size());
+        assertNull(proc.onBirth(BIRTH, 0, 12, KEY, dbirth()), "같은 BIRTH 가 또 와도 다시 돌지 않는다 (NO_BIRTH 가 새로 나오기 전에는)");
+
+        String dev = NoBirthTracker.key(SITE, KEY);
+        // 다른 장치 키·NO_BINDING 레코드는 대상이 아니다
+        assertTrue(proc.reprocessNoBirth(UNMAPPED, u.key(), u.value(), u.headers(), java.util.Set.of(NoBirthTracker.key(SITE, "X/Y"))).out.isEmpty());
+        IngestProcessor.Result nb = proc.onRaw(RAW, 0, 2, KEY, ddata(2, 2000, 21f, false), headers("DDATA"));   // weld/voltage: 바인딩 없음
+        assertEquals(IngestProcessor.NO_BINDING, h(nb.out.get(0), HubHeaders.UNMAPPED_REASON));
+        assertTrue(proc.reprocessNoBirth(UNMAPPED, KEY, nb.out.get(0).value(), nb.out.get(0).headers(), java.util.Set.of(dev)).out.isEmpty());
+
+        // 대상 레코드: 지금의 alias 표로 이름을 풀어 std 로 (원래 시각, reprocessed 표시). 다시 돌려도 같은 std → 하류 upsert 가 흡수
+        IngestProcessor.Result re = proc.reprocessNoBirth(UNMAPPED, u.key(), u.value(), u.headers(), java.util.Set.of(dev));
+        assertEquals(List.of("iiot.std." + SITE), topics(re));
+        assertEquals("true", h(re.out.get(0), HubHeaders.REPROCESSED));
+        assertEquals("weld/current", re.std.get(0).getSourceMetric());
+        assertEquals(2000, re.std.get(0).getTsMs());
+        assertEquals(245.0, re.std.get(0).getD(), 1e-6, "DDATA 에 형식이 없어도 BIRTH 의 Float 로 푼다");
+        IngestProcessor.Result again = proc.reprocessNoBirth(UNMAPPED, u.key(), u.value(), u.headers(), java.util.Set.of(dev));
+        assertEquals(re.std, again.std, "멱등: 같은 자산·메트릭·시각·값");
+    }
+
+    @Test
+    void dbirthOnRawAlsoReportsPendingNoBirthAndTrackerIsBounded() {
+        proc.onRaw(RAW, 0, 1, KEY, ddata(1, 2000, 245f, false), headers("DDATA"));
+        IngestProcessor.Result b = proc.onRaw(RAW, 0, 2, KEY, dbirth(), headers("DBIRTH"));
+        assertEquals(Long.valueOf(NOW), b.noBirthSince, "raw 의 DBIRTH 도 재처리를 건다");
+        assertNull(proc.onRaw(RAW, 0, 3, KEY, dbirth(), headers("DBIRTH")).noBirthSince);
+
+        // 한도: 장치 수와 시간 창
+        NoBirthTracker t = new NoBirthTracker(1000, 2);
+        t.seen(SITE, "E/A", 0);
+        t.seen(SITE, "E/A", 500);
+        t.seen(SITE, "E/B", 100);
+        t.seen(SITE, "E/C", 200);
+        assertEquals(2, t.size(), "장치 한도를 넘으면 더 기억하지 않는다");
+        assertNull(t.take(SITE, "E/C", 300));
+        assertEquals(Long.valueOf(0), t.take(SITE, "E/A", 900), "처음 낸 시각");
+        assertNull(t.take(SITE, "E/A", 900), "한 번만");
+        assertNull(t.take(SITE, "E/B", 5000), "시간 창을 넘긴 것은 자동 재처리하지 않는다");
+        t.seen(SITE, "E/D", 5000);
+        t.seen(SITE, "E/E", 9000);
+        t.seen(SITE, "E/F", 9000);
+        assertNotNull(t.take(SITE, "E/F", 9001), "한도에 닿으면 창을 넘긴 것부터 비운다");
+    }
+
+    @Test
+    void serviceSchedulesNoBirthReprocessOnLateBirthFromEitherTopic() {
+        List<String> scheduled = new ArrayList<>();
+        IngestService svc = new IngestService(null, proc, index, null, new SimpleMeterRegistry(), "t") {
+            @Override protected void scheduleNoBirthReprocess(String device, long since) {
+                scheduled.add(device + "@" + since);
+            }
+        };
+        svc.onBirthRecord(BIRTH, 0, 1, KEY, dbirth());
+        assertTrue(scheduled.isEmpty(), "NO_BIRTH 가 없던 장치의 BIRTH (기동 때 birth 토픽을 처음부터 읽을 때 포함) 는 재처리를 걸지 않는다");
+        proc.onBirth(BIRTH, KEY, null);
+        proc.onRaw(RAW, 0, 1, KEY, ddata(1, 2000, 245f, false), headers("DDATA"));
+        svc.onBirthRecord(BIRTH, 0, 2, KEY, dbirth());
+        assertEquals(List.of(SITE + "|" + KEY + "@" + NOW), scheduled);
+    }
+
+    /** B-07: 파티션 수가 바뀌어 같은 키가 두 파티션에 남아도 옛 BIRTH 가 새 BIRTH 를 덮지 않는다. */
+    @Test
+    void staleBirthFromAnotherPartitionDoesNotOverrideNewerOne() {
+        byte[] renamed = Payload.newBuilder().setSeq(0).setTimestamp(1000).addMetrics(SparkplugCodec.setValue(
+                Payload.Metric.newBuilder().setName("weld/voltage").setAlias(1).setTimestamp(1000), DataType.Float, 1f)).build().toByteArray();
+        proc.onBirth(BIRTH, 4, 2000, KEY, dbirth());       // 새 파티션의 최신 BIRTH (alias 1 = weld/current)
+        proc.onBirth(BIRTH, 1, 1000, KEY, renamed);        // 옛 파티션에 남은 이전 BIRTH 를 나중에 읽음 → 버린다
+        assertEquals("weld/current", aliases.lookup(SITE, KEY, 1).name());
+        proc.onBirth(BIRTH, 4, 1500, KEY, renamed);        // 같은 파티션은 오프셋 순서가 기준
+        assertEquals("weld/voltage", aliases.lookup(SITE, KEY, 1).name());
+        proc.onBirth(BIRTH, 1, 3000, KEY, dbirth());       // 다른 파티션이라도 더 새것이면 반영
+        assertEquals("weld/current", aliases.lookup(SITE, KEY, 1).name());
     }
 
     @Test

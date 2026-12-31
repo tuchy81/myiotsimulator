@@ -2,6 +2,7 @@
 
 엣지 PC를 설치·등록하고, 매일 상태를 보고, 동기화·갱신·드라이버·명령 스위치를 다루고, 장애를 진단하는 방법을 정리했다.
 화면은 2026-12-31 개발 통합 스택에서 DinD 엣지 쌍 `WELD-EDGE-013`(에이전트 2.0.0 개발 빌드, 공통 번들 3.0.0, 계약 2.0)을 띄워 실제로 실행하고 찍었다.
+현재 버전은 에이전트 2.1.0·공통 번들 3.1.0이다. 화면의 버전 표기(2.0.0, 3.0.0)와 아래 "2.1.0에서 바뀐 것" 말고는 화면·출력이 같다.
 엣지 안의 시각은 UTC다. 시뮬레이터 화면은 브라우저가 있는 PC의 현지 시각(KST)으로 나온다.
 
 | 읽는 사람 | 먼저 볼 장 |
@@ -12,6 +13,18 @@
 | 개발자 | 9, 그리고 [수집 드라이버 개발 안내서](../guides/driver-developer-guide.md)·[명령 링크 개발 안내서](../guides/cmdlink-developer-guide.md) |
 
 근거 문서: `l2-edge/host/spec02-deploy-agent/README.md`(C15), `l2-edge/containers/spec03-edge-runtime/README.md`(C01–C05), `integration/edges.sh`, 아키텍처 `docs/specs-v2.3/iiot-platform-architecture.md` §5.3·§6·§9·§12.7. 사이트 콘솔 쪽 조작은 [사이트 브로커 매뉴얼](site-broker-manual.md)을 본다.
+
+2.1.0·3.1.0에서 바뀐 것 (2026-12-31 점검 반영)
+
+| 바뀐 것 | 내용 | 볼 곳 |
+|---|---|---|
+| 로컬 버스 계정 | 번들에 고정 계정이 없다. 에이전트가 엣지마다 `c03`·`c04`·`c05`·`c01-{드라이버}` 비밀번호를 만들어 `/var/lib/iiot/agent/localbus/`에 보관한다. 공용 계정 `c01`은 없다 | 1장 경로 표 |
+| 올리는 순서 | 에이전트 2.1.0을 먼저, 번들 3.1.0을 나중에. 2.0.0 에이전트는 3.1.0 번들을 종료 20(`minAgentVer`)으로 거부한다 | 8.3 |
+| 로컬 명령 스위치 | 설치물(deb, 골든 이미지)이 `disabled`로 만든다. 이미 있는 파일은 건드리지 않는다 | 6.2 |
+| `unenroll --purge` | 풀어 둔 드라이버·명령 링크 팩, 명령 이력, 로컬 버스 계정 보관소까지 지우고 스위치를 `disabled`로 되돌린다 | 2.5 |
+| 실패 개수 | 재시도로 성공한 드라이버·명령 링크의 실패 기록은 적용 성공 때 지워진다 | 3.1 |
+| 수집 컨테이너가 죽었을 때 | 장치가 `끊김`으로 바뀐다 (종료 때 수집 호스트가, 강제 종료면 15초 뒤 `health`가 대신 알림) | 8.3 |
+| 명령 결과 | 앞 명령의 PLC 응답이 정리되지 않으면 쓰지 않고 `E_PLC_TIMEOUT`(PLC 미실행) | 6.3 |
 
 > 이 매뉴얼에 나오는 명령 예는 모두 `sudo`(root)로 실행한다고 본다. 개발 엣지 쌍에서는 앞에 `docker exec iiot-edge-host-weld-edge-013` 또는 `integration/edges.sh exec WELD-EDGE-013 --`를 붙인다.
 
@@ -30,7 +43,7 @@
   C15 iiot-agent (systemd. 호스트에 설치하는 유일한 소프트웨어)
     - enroll, sync, renew, rollback, 헬스 감시, 지표 파일, 대시보드 ui
     - Docker 소켓으로 Compose 프로젝트 iiot-edge 를 관리
-  컨테이너 (공통 번들 3.0.0 + 엣지 설정)
+  컨테이너 (공통 번들 3.1.0 + 엣지 설정)
     localbus             C02 Mosquitto. 서비스 사이 로컬 버스 local/v1/...
     uplink               C03 저널 -> Sparkplug B -> 사이트 브로커
     health               C05 _sys 지표, 상태 파일 edge-status.json (5초)
@@ -67,10 +80,11 @@
 | `/etc/iiot/agent.yaml` | 엣지 ID, 레지스트리, RA, 간격 (enroll 때 기록) |
 | `/etc/iiot/certs/` | `edge.crt`, `edge.key`(개발 빌드), 운영은 TPM |
 | `/etc/iiot/trust/` | `cosign.pub`, `ca-roots.pem`(골든 이미지가 넣음), `cmd-sign-*.pub`(번들이 넣음) |
-| `/etc/iiot/local/cmd-switch` | 로컬 명령 스위치 (`enabled`/`disabled`) |
+| `/etc/iiot/local/cmd-switch` | 로컬 명령 스위치 (`enabled`/`disabled`). 설치 직후는 `disabled` |
 | `/opt/iiot/releases/{digest}/`, `/opt/iiot/current` | 번들 릴리스와 현재 링크. `current/render/`에 렌더링 결과 |
 | `/opt/iiot/drivers/{이름}/{hex}/`, `/opt/iiot/cmdlinks/{이름}/{hex}/` | 풀어 둔 드라이버·명령 링크 팩 |
 | `/var/lib/iiot/agent/state.json` | 적용 조합, 실패·거부 기록, 동기화·갱신 이력 |
+| `/var/lib/iiot/agent/localbus/` | 로컬 버스 계정 보관소 (`c03`, `c04`, `c05`, `c01-{드라이버}`, 0600). 엣지마다 다른 값이고 번들에는 없다. 손으로 고치지 않는다 |
 | `/var/lib/iiot/buffer/` | 업링크 저널 (전용 파티션 권장) |
 | `/run/iiot/host-metrics.json` | C15가 20초마다 쓰는 지표 (C05가 읽음) |
 | `/run/iiot/status/edge-status.json` | C05가 5초마다 쓰는 상태 (C15 `ui`·`status`가 읽음) |
@@ -169,7 +183,7 @@ sudo iiot-agent enroll --pack /media/usb/WELD-EDGE-013.pack.json   # 파일 (성
 | 명령 | 언제 | 동작 | 종료 코드 |
 |---|---|---|---|
 | `reenroll --pack -\|FILE` | 디스크 교체·인증서 분실·키 유출 의심 (콘솔에서 `재발급`한 꾸러미로) | 같은 ID로 새 키·새 인증서. 저널·릴리스 유지 | 10 / 11 / 12 |
-| `unenroll [--purge] [--yes]` | 엣지 PC 철거 | 컨테이너 중지, 인증서·키·상태 삭제. `--purge`는 저널·릴리스·드라이버까지. 엣지 ID를 그대로 쳐야 진행 (`--yes`는 스크립트용) | 33 확인 문구 불일치 |
+| `unenroll [--purge] [--yes]` | 엣지 PC 철거 | 컨테이너 중지, 인증서·키·상태 삭제 → 상태 `UNENROLLED`. `--purge`는 저널·릴리스에 더해 풀어 둔 드라이버·명령 링크 팩(`/opt/iiot/drivers`, `/opt/iiot/cmdlinks`), 명령 이력(`/var/lib/iiot/cmd`), 로컬 버스 계정 보관소, `iiot-edge` 프로젝트의 Docker 볼륨까지 지우고 명령 스위치를 `disabled`로 되돌린다 (신뢰 앵커와 감사 기록은 남긴다). 엣지 ID를 그대로 쳐야 진행 (`--yes`는 스크립트용) | 33 확인 문구 불일치 |
 | `endpoint set [--registry H] [--ra URL]` | 사이트 주소 변경 | 새 주소를 검증한 뒤 `agent.yaml`을 바꾼다 | 31 검증 실패 (`agent.yaml` 그대로) |
 
 ![unenroll --help](img/edge/cli-help-unenroll.png)
@@ -190,7 +204,7 @@ sudo iiot-agent status --watch    # 계속 갱신
 
 | 줄 | 읽는 법 |
 |---|---|
-| `state` | `RUNNING` 정상, `DEGRADED`(unhealthy·정지 컨테이너가 있거나 인증서 잔여 7일 이하), `SYNCING`, `ROLLED_BACK`, `ENROLLED`(첫 적용 전·실패) |
+| `state` | 아래 상태 표 |
 | `deployRev` / `configRev` / `ring` | 적용 중인 공통 번들·엣지 설정 다이제스트, 링 |
 | `certificate` | 잔여일, 만료 시각, 자동 갱신 실패 횟수 |
 | `container …` | Compose 서비스마다 상태·헬스·재시작 횟수 |
@@ -202,7 +216,19 @@ sudo iiot-agent status --watch    # 계속 갱신
 | `device …` | 장치별 드라이버, 연결, 태그 GOOD/전체, 초당 건수, 오류 수 |
 | `lastLocalOp` | 마지막 변경 명령 (시각·계정·명령·결과) |
 
-> 화면의 `failed 실패 1`은 `state.json`의 `failedDrivers`에 `demo` 드라이버의 옛 실패 기록이 남아 있어서다. 그 다이제스트가 지금 정상으로 돌고 있어도 기록은 지워지지 않고 개수에 들어간다(에이전트는 지금 쓰는 다이제스트를 실패로 보지 않으므로 동기화는 막히지 않는다). `ui` 동기화 상세의 `실패 드라이버` 줄로 어느 것인지 확인한다.
+상태 (`state`)
+
+| 상태 | 뜻 | 할 일 |
+|---|---|---|
+| `UNENROLLED` | 등록 전이거나 `unenroll` 뒤. 인증서가 없고 데몬은 대기만 한다 | `preflight` → `enroll --pack` (2장) |
+| `ENROLLED` | 인증서는 받았으나 첫 적용 전이거나 첫 적용이 실패 | `sync`, 실패면 `logs` |
+| `SYNCING` | 동기화·적용 중 | 기다린다 (잠금 23) |
+| `RUNNING` | 정상 | — |
+| `DEGRADED` | unhealthy·정지 컨테이너가 있거나, 인증서 잔여 7일 이하이거나, 로컬 버스 재적재에 실패 | `container` 줄, `cert show`, `logs` |
+| `ROLLED_BACK` | 적용이 헬스 게이트에서 실패해 직전 조합으로 되돌림 | `logs`로 원인 → 고친 뒤 `sync --retry-failed` 또는 새 버전 게시 |
+| `CONFIG_INVALID` | 받은 엣지 설정이 검사(구조·공통·팩 스키마)에 걸려 적용하지 않음. **기존 조합으로 계속 돈다** | `sync` 출력의 장치·경로별 사유 → 콘솔 D4에서 고쳐 다시 게시 (8.3) |
+
+> 화면의 `failed 실패 1`은 찍을 때(에이전트 2.0.0) `state.json`의 `failedDrivers`에 `demo` 드라이버의 옛 실패 기록이 남아 있던 것이다. 이 결함은 고쳤다: 2.0.0 후속 수정부터 그 다이제스트의 적용이 성공하면 실패 기록을 지우므로, 재시도로 성공한 뒤에는 개수가 0으로 돌아간다. 실패 개수가 남아 있으면 실제로 실패한 조합·팩이 있다는 뜻이다. `ui` 동기화 상세의 `실패 드라이버` 줄로 어느 것인지 확인한다.
 
 > `remainH=9999.0`(ui의 `잔여 9999.0h`)은 상한값이다. C03은 "남은 디스크(파티션 95%까지) ÷ 최근 저널 쓰기 속도 × 1.5"로 시간을 어림하고 9999에서 자른다. 쓰기가 0이거나 디스크가 넓으면(개발 PC는 여유 800GiB 이상) 늘 9999.0이 된다. "9999시간 이상"으로 읽는다. 보존 기간(`retainHours` 72)은 이 값에 들어가지 않는다.
 
@@ -267,7 +293,7 @@ iiot-agent ui --once        # 홈 화면을 색 없이 한 번 출력 (터미널
 
 ![인증서 상세](img/edge/ui-cert.png)
 
-동기화 영역에서 Enter: 현재 조합(번들·설정·드라이버·명령 링크 다이제스트), 실패 드라이버·명령 링크, 최근 10회 결과.
+동기화 영역에서 Enter: 현재 조합(번들·설정·드라이버 다이제스트), 대기 중인 조합, 실패·거부 드라이버, 거부 번들, 최근 10회 결과. **명령 링크는 이 화면에 나오지 않는다.** 적용된 명령 링크 다이제스트와 실패·거부 기록은 `cmdlink ls`·`cmdlink show NAME`·`status`(`cmdlinks`, `failed` 줄)로 본다.
 
 ![동기화 상세 (최근 10회와 실패 드라이버 기록)](img/edge/ui-sync.png)
 
@@ -415,6 +441,7 @@ sudo iiot-agent cmdlink install --file /tmp/mylink.tar.gz --dev    # 무서명 �
 | 드라이버 갱신 뒤 헬스 게이트에서 **바뀐 드라이버 서비스만** 실패 | 그 드라이버만 직전 다이제스트로 되돌리고(새 드라이버면 뺌) `failedDrivers`에 기록. 다른 컨테이너 무중단, `lastApply.result=partial` | 21 | `logs collector-{이름}` |
 | 명령 링크 갱신 뒤 **`cmd`만** 실패 | 이번에 바뀐 링크를 직전 다이제스트로 되돌리고 `failedCmdLinks`. 수집 무중단 | 21 | `logs cmd` |
 | 번들·설정 변경 뒤 헬스 게이트 실패 | 직전 릴리스로 롤백, `ROLLED_BACK` (첫 적용이면 ENROLLED) | 21 | `logs`, `status` |
+| 로컬 버스 재적재 실패 (SIGHUP도, 대체 재시작도 안 됨) | 헬스 게이트 실패와 같이 실패 기록을 남기고 직전 조합으로 롤백. 되돌릴 조합이 없으면 `DEGRADED` | 21 | `logs localbus`, 에이전트 로그 |
 
 헬스 게이트 시간은 `agent.yaml`의 `healthGateSeconds`(enroll `--health-gate`, 기본 120초, 개발 엣지 쌍은 240초)다.
 
@@ -426,7 +453,7 @@ sudo iiot-agent cmdlink install --file /tmp/mylink.tar.gz --dev    # 무서명 �
 
 요청 시스템 → (C10 명령 서비스, 1차에는 없음) → Kafka `iiot.cmd.request.{site}` → 브리지 C07 → 사이트 브로커 `iiot/v1/{G}/{E}/cmd/req` → 엣지 C03 → `local/v1/cmd/req` → **C04 G4 검증** → 명령 링크 팩 → PLC 명령 영역 핸드셰이크 → ACK가 거꾸로 올라간다. 명령·ACK는 저널을 거치지 않고, 늦게 온 명령은 TTL로 버린다.
 
-C04 단계: `RECEIVED` → G4 검증 → 핸드셰이크(ACK·NAK 대기 2초) → `EXECUTED` → 대상 태그 재읽기 → `VERIFIED` 또는 `E_READBACK`. 장치마다 한 번에 한 명령만 실행하고, 기다리다 TTL이 지나면 `EXPIRED`.
+C04 단계: `RECEIVED` → G4 검증 → 핸드셰이크(ACK·NAK 대기 2초 → DONE 대기 10초) → `EXECUTED`(PLC가 DONE을 올린 뒤) → 대상 태그 재읽기 → `VERIFIED` 또는 `E_READBACK`. 앞 명령의 ACK·NAK·DONE이 ACK 대기 시간(`ackTimeoutMs`, 기본 2초) 안에 내려가지 않으면 새 명령을 PLC에 쓰지 않고 `E_PLC_TIMEOUT`으로 끝낸다 (이 경우 PLC는 실행하지 않았다). 장치마다 한 번에 한 명령만 실행하고, 기다리다 TTL이 지나면 `EXPIRED`.
 
 | G4 # | 검사 | 실패 사유 코드 |
 |---|---|---|
@@ -447,14 +474,16 @@ G4에서 걸린 명령은 PLC에 쓰지 않는다.
 
 ```bash
 sudo iiot-agent local cmd-switch show    # enabled | disabled
-sudo iiot-agent local cmd-switch on      # 32 = 원격(SSH) 세션에서는 거부
+sudo iiot-agent local cmd-switch on      # 32 = 원격 세션에서는 거부 (SSH 환경변수, 부모 프로세스의 sshd, logind 원격 세션)
 sudo iiot-agent local cmd-switch off
 ```
 
 ![local cmd-switch show](img/edge/cli-cmd-switch-show.png)
 
 - `SSH_CONNECTION`·`SSH_CLIENT`·`SSH_TTY` 중 하나라도 있으면 종료 32로 거부한다. 엣지 PC의 로컬 콘솔에서 실행한다 (실제 로그인 방식이 아니라 환경변수로만 판별한다).
+- 원격 세션 판별은 세 가지를 본다: SSH 환경변수, 부모 프로세스 사슬의 `sshd`(`sudo`가 환경변수를 지워도 잡힌다), systemd-logind 세션의 `REMOTE=1`. 단위 시험으로만 확인했고 실제 SSH 세션에서 돌려 본 기록은 없다.
 - 바꾸면 감사 기록에 남고, 상태는 `status`의 `cmdSwitch`, ui 동기화 영역의 "명령 스위치", 사이트의 `_sys/cmd_local_enabled`로 보인다.
+- 설치 직후에는 꺼져 있다 (deb·골든 이미지가 `disabled`로 만든다. 다시 설치해도 이미 있는 파일은 그대로 둔다). 켜는 것은 현장 승인 뒤 엣지 PC 앞에서만 한다.
 - 개발 엣지 쌍은 꺼진 채로 띄운다 (`edges.sh up --cmd-enabled`면 켜고 시작). `integration/edges.sh cmd-switch EDGE on|off`는 파일을 직접 쓰므로 감사 기록에 남지 않는다.
 
 ### 6.3 결과 읽기 — 실제 예
@@ -561,6 +590,9 @@ sudo iiot-agent cert show [--json]
 | `sync`/`renew` 23 | 자동 동기화·갱신이 잠금을 쥐고 있음 | 30초 넘게 걸리는 적용(이미지 받기·헬스 게이트) 중이면 끝난 뒤 다시 |
 | `sync` 21, 드라이버만 되돌아감 | 새 드라이버 팩이 기동 검사에 실패 (`driver.yaml rejected`, `no CollectorDriverFactory named …` 등) | `logs collector-{이름} --tail 50`, 팩 개발자에게 |
 | 에이전트 로그 `경고: 로컬 버스 SIGHUP 재적재를 확인하지 못했다 (…). localbus 를 재시작한다` | 드라이버 계정을 바꾼 뒤 localbus가 SIGHUP으로 새 계정을 10초 안에 읽지 못함 → 대신 localbus를 재시작했다 (짧게 수집 끊김) | 한 번이면 무시. 반복되면 localbus 이미지·`render/localbus` 디렉터리 마운트 확인 (플랫폼) |
+| `sync` 20, `minAgentVer` | 번들 3.1.0을 에이전트 2.0.0이 받았다. 기존 번들로 계속 돈다 | 에이전트를 2.1.0으로 올린 뒤 `sync` ([전환 절차서](../guides/migration-1x-to-2.0.md) 부록) |
+| 수집 컨테이너가 멈췄는데 장치가 `연결`로 보임 | 2.1.0·3.1.0 전의 동작 (끊김 알림이 없었다) | 3.1.0에서는 종료 때 `collector stopped`, 강제 종료면 15초 안에 `collector unreachable`로 `끊김`이 된다 |
+| 명령 `E_PLC_TIMEOUT`, `cmd` 로그에 정리 시간 초과 | 앞 명령의 ACK·NAK·DONE이 PLC에서 내려가지 않았다. 새 명령은 쓰지 않았다 | PLC 명령 영역 상태(시뮬레이터 `명령` 화면), HB_EDGE, 6.3 |
 | 장치 `끊김`, 오류 수 증가 | 설비 통신. 드라이버는 1–30초 백오프로 다시 붙는다 | 장치 상세의 최근 오류 사유, `logs collector-{이름}`, 설비망 케이블·주소 |
 | 저널 `HOLD`, 밀린 행 증가 | 브로커 끊김 또는 STATE offline (브리지 정지 등). 저널에 쌓인다 | 브로커 연결·인증서. 복귀하면 `REPLAY`로 밀린 것을 보낸다 |
 | "상태 정보 지연" | `health`가 상태 파일을 15초 넘게 못 씀 | `health` 컨테이너 상태, `x`로 재시작 |
@@ -569,15 +601,18 @@ sudo iiot-agent cert show [--json]
 | `E_PLC_REJECT` | PLC 인터록 | 6.3 사유표 |
 | `renew` 24 | 1시간 3회 제한 | 1시간 뒤. 기존 인증서는 유효 |
 
-### 8.4 알려진 표시 문제 (2026-12-31, 에이전트 2.0.0)
+### 8.4 알려진 표시 문제 (2026-12-31)
 
 | 보이는 것 | 실제 | 비고 |
 |---|---|---|
 | 저널 `잔여 9999.0h` / `remainH=9999.0` | 상한값. 쓰기 속도가 0이거나 남은 디스크가 커서 9999시간을 넘음 | 3.1 |
-| `failed 실패 1` / `실패·거부 1`이 사라지지 않음 | `failedDrivers`의 옛 기록이 지금 정상으로 도는 다이제스트여도 개수에 들어간다 | 동작에는 영향 없음 |
+| (고침) `failed 실패 1` / `실패·거부 1`이 사라지지 않던 것 | 적용이 성공하면 그 다이제스트의 실패 기록을 지운다. 이 매뉴얼의 일부 화면에는 고치기 전의 `실패 1`이 찍혀 있다 | 아키텍처 §15 X28 ⑤ |
 | uplink 상세 `초당 전송 0.0`, `마지막 전송 -` | C03 `/internal/stats`에 `sentPerSec`·`lastSentTs`가 없어 C05가 기본값(0, null)을 쓴다 | 송신 여부는 밀린 행·미확인 수와 사이트 쪽으로 판단 |
 | `cert show`·`sync` 출력의 한글 열이 어긋남 | 열 맞춤이 글자 수 기준이라 한글(2칸) 줄이 밀린다 | 값은 정확하다 |
 | `iiot-agent --help` 종료 코드 2 | 도움말을 사용법 오류와 같이 처리 | |
+| `ui` 동기화 상세에 명령 링크가 없음 | 화면은 드라이버만 보여 준다 | `cmdlink ls`·`status`로 본다 (3.2) |
+
+위 표에서 "(고침)"이 아닌 것은 아키텍처 §15 X28 ①–④로 남아 있다.
 
 ---
 
@@ -677,7 +712,7 @@ iiot-agent [--root DIR] [--dev] <명령>
 | `/var/lib/iiot/agent/state.json` | C15 | `status`, `ui` |
 | `/run/iiot/host-metrics.json` (20초) | C15 | C05 → `_sys/*` |
 | `/run/iiot/status/edge-status.json` (5초) | C05 | `status`, `ui` |
-| `/opt/iiot/current/render/` | C15 | 컨테이너 (커넥터 파일, `.env`, `uplink.yaml`, 로컬 버스 ACL) |
+| `/opt/iiot/current/render/` | C15 | 컨테이너 (커넥터 파일, `.env`, `uplink.yaml`, 로컬 버스 계정·ACL) |
 | `/etc/iiot/local/cmd-switch` | `local cmd-switch` | C04 (명령마다) |
 | `/var/log/iiot-agent-audit.log` | 변경 명령 | 사람, `lastLocalOp` |
 

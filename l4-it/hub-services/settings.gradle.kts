@@ -1,6 +1,6 @@
 rootProject.name = "hub-services"
 
-// 스펙 00 공통 계약 라이브러리 (com.myiot:iiot-contract, 계약 1.1)
+// 스펙 00 공통 계약 라이브러리 (com.myiot:iiot-contract 1.0.0 = 계약 2.0)
 includeBuild("../../shared/spec00-contract")
 
 include(

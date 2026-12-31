@@ -1,19 +1,23 @@
 # 사이트 설정 (스펙 04 §3.2). Compose 설치와 Helm 설치가 같은 파일을 입력으로 쓴다.
 # 브로커 설정(리스너, zone, 클라이언트 속성, ACL, 한도)의 원본이다 (스펙 04 §4.4). 콘솔 D5에서 한도를 바꾸면 콘솔이 이 파일의
 # broker.* 값을 먼저 고치고 브로커에 적용한다. 브로커를 직접 고친 값은 콘솔이 "설정 어긋남"으로 보여 준다.
-#   ./iiot-site install -f site.yaml            (운영 값: ra.mode: pki)
-#   ./iiot-site install -f site.yaml --dev      (개발: ra.mode: dev 허용)
+#   ./iiot-site install -f site.yaml            (운영: ra.mode: pki + secretsFile. 비밀값이 없거나 개발 기본값이면 설치를 거부한다)
+#   ./iiot-site install -f site.yaml --dev      (개발: ra.mode: dev 허용, 개발용 비밀값·계정, 18083·8884 호스트 게시)
 apiVersion: iiot/v1
 kind: SiteConfig
 site: HHI-D01-P03
+# 운영 설치의 비밀값 파일 (권한 0600, KEY=VALUE. 상대 경로는 이 파일 기준). --dev 설치에서는 읽지 않는다.
+#   EMQX_DASHBOARD_PASSWORD, EMQX_API_SECRET, CONSOLE_DB_PASSWORD, CONSOLE_INTERNAL_TOKEN, BRIDGE_ADMIN_TOKEN  (환경변수로 줘도 된다)
+#   CONSOLE_USERS=이름:{bcrypt}해시:역할[,…]   (이 파일로만. 평문·개발 계정은 거부. README "운영 설치 거부 규칙")
+# secretsFile: /etc/iiot-site/site.secrets
 dns:
   broker: mqtt.p03.local
   ra: est.p03.local
   registry: harbor.p03.local
   console: site-console.p03.local
 broker:
-  nodes: 1
-  licenseFile: /etc/iiot-site/emqx.lic        # EMQX Enterprise 전용. 개발(오픈소스)에서는 쓰지 않는다
+  nodes: 1                                    # 예약(지금은 쓰지 않는다): Compose 설치는 늘 1노드다. 3노드는 Kubernetes 설치 범위
+  licenseFile: /etc/iiot-site/emqx.lic        # EMQX Enterprise 전용. 예약(지금은 쓰지 않는다): emqx.conf에 주석으로만 들어간다
   # 개발용 대체값 (스펙 04 §4.3 라이선스 경보 시험). 오픈소스 EMQX에는 라이선스가 없어서, 아래 값을 주면 콘솔이 그 값으로
   # "만료 30일 전"·"접속 수 80% 초과" 경보 규칙을 돌린다. 실제 라이선스(Enterprise)가 있으면 무시된다.
   # licenseOverride: { expiresAt: "2027-01-31", maxConnections: 100 }
@@ -49,4 +53,5 @@ edgeEndpoints:
 ext:
   enabled: false
 console:
-  oidcIssuer: https://sso.hd.local/realms/iiot   # 운영: Keycloak. 개발은 설정 파일 사용자 (CONVENTIONS §6)
+  # 예약(지금은 쓰지 않는다): OIDC 연동은 B07. 그때까지 콘솔 로그인은 설정 파일 사용자다 (개발: 개발 계정, 운영: secretsFile의 CONSOLE_USERS)
+  oidcIssuer: https://sso.hd.local/realms/iiot

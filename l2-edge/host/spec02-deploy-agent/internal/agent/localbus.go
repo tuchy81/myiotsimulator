@@ -10,12 +10,17 @@ import (
 
 // 로컬 버스 SIGHUP 재적재 (B16-7, D-3, INTERFACES-v2.3 §6).
 //
-// render/localbus (드라이버 ACL·계정) 가 바뀌면 localbus 를 재시작하지 않고 `docker kill -s HUP` 을 보낸다.
+// render/localbus (드라이버 ACL·계정, 기본 계정 c03·c04·c05) 가 바뀌면 localbus 를 재시작하지 않고 `docker kill -s HUP` 을 보낸다.
 // 로컬 버스 이미지의 PID 1 셸이 localbus-render 로 passwd·acl 을 다시 만들고 mosquitto 에 SIGHUP 을 넘긴다.
 // 그 뒤 10초 안에 새 드라이버 계정으로 붙어 본다:
 //   docker exec <localbus> mosquitto_sub -h 127.0.0.1 -u c01-{name} -P <비밀번호> -t 'local/v1/raw/#' -C 1 -W 2
 // 종료 코드 0(받음)·27(시간 초과 = 접속은 됐다)은 성공, 5(인증 실패) 등은 다시 시도한다.
 // 끝내 안 되면 그때만 restart localbus 로 대체하고 경고를 남긴다. S3-19: 드라이버를 추가해도 다른 컨테이너 재시작 0.
+// 재시작까지 실패하면 오류를 돌려주고, 부른 쪽(apply)이 fail() 로 실패를 기록하고 되돌린다 (감사 B-02).
+// SIGHUP 은 compose up 앞에서 보낸다: 그때 current 링크는 이미 새 릴리스를 가리킨다.
+
+// localbusAccountService 는 기본 계정을 쓰는 번들 서비스다 (감사 A-02, AUDIT-2026-12-31 §5.1).
+var localbusAccountService = map[string]string{"c03": UplinkService, "c04": "cmd", "c05": "health"}
 
 const (
 	LocalbusService    = "localbus"

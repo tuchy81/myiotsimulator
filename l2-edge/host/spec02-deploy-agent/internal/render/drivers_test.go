@@ -68,22 +68,44 @@ func TestLocalbus(t *testing.T) {
 		t.Fatalf("%s", acl)
 	}
 	dir := t.TempDir()
-	ch, err := Localbus(dir, []byte(acl), map[string]string{"xgt": "pw1"})
+	base := map[string]string{"c03": "b3", "c04": "b4", "c05": "b5"}
+	ch, err := Localbus(dir, []byte(acl), base, map[string]string{"xgt": "pw1"})
 	if err != nil || !ch.Changed || len(ch.NewAccounts) != 1 || ch.NewAccounts[0] != "xgt" {
 		t.Fatal(ch, err)
 	}
-	if ch, _ := Localbus(dir, []byte(acl), map[string]string{"xgt": "pw1"}); ch.Changed || len(ch.NewAccounts) != 0 {
+	if ch, _ := Localbus(dir, []byte(acl), base, map[string]string{"xgt": "pw1"}); ch.Changed || len(ch.NewAccounts) != 0 {
 		t.Fatal("unchanged content reported as changed")
 	}
-	if ch, _ := Localbus(dir, []byte(acl), map[string]string{"xgt": "pw1", "opcua": "pw2"}); !ch.Changed || len(ch.NewAccounts) != 1 || ch.NewAccounts[0] != "opcua" {
+	if ch, _ := Localbus(dir, []byte(acl), base, map[string]string{"xgt": "pw1", "opcua": "pw2"}); !ch.Changed || len(ch.NewAccounts) != 1 || ch.NewAccounts[0] != "opcua" {
 		t.Fatal("new account", ch)
 	}
 	os.WriteFile(filepath.Join(dir, "render", "localbus", "credentials", "c01-old"), []byte("x"), 0o644)
-	if ch, _ := Localbus(dir, []byte(acl), map[string]string{"xgt": "pw1", "opcua": "pw2"}); !ch.Changed {
+	if ch, _ := Localbus(dir, []byte(acl), base, map[string]string{"xgt": "pw1", "opcua": "pw2"}); !ch.Changed {
 		t.Fatal("stale credential removal must report change")
 	}
 	if _, err := os.Stat(filepath.Join(dir, "render", "localbus", "credentials", "c01-old")); !os.IsNotExist(err) {
 		t.Fatal("stale credential kept")
+	}
+	// 감사 A-02: 기본 계정 c03·c04·c05 도 렌더링한다 (0644, 컨테이너 uid 1001 이 읽는다). 고정 계정 c01 은 만들지 않고, 있으면 지운다
+	cd := filepath.Join(dir, "render", "localbus", "credentials")
+	for n, pw := range base {
+		b, err := os.ReadFile(filepath.Join(cd, n))
+		fi, _ := os.Stat(filepath.Join(cd, n))
+		if err != nil || string(b) != pw+"\n" || fi.Mode().Perm() != 0o644 {
+			t.Fatalf("base credential %s: %q %v", n, b, err)
+		}
+	}
+	os.WriteFile(filepath.Join(cd, "c01"), []byte("fixed"), 0o644)
+	if ch, _ := Localbus(dir, []byte(acl), base, map[string]string{"xgt": "pw1", "opcua": "pw2"}); !ch.Changed || len(ch.Rotated) != 0 {
+		t.Fatal("fixed c01 removal must report change", ch)
+	}
+	if _, err := os.Stat(filepath.Join(cd, "c01")); !os.IsNotExist(err) {
+		t.Fatal("fixed account c01 kept")
+	}
+	// 이미 있던 기본 계정 파일의 내용이 바뀌면 Rotated (그 서비스를 재시작해야 한다)
+	base["c04"] = "new4"
+	if ch, _ := Localbus(dir, []byte(acl), base, map[string]string{"xgt": "pw1", "opcua": "pw2"}); !ch.Changed || len(ch.Rotated) != 1 || ch.Rotated[0] != "c04" {
+		t.Fatal("rotated", ch)
 	}
 }
 

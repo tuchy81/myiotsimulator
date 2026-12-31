@@ -2,7 +2,7 @@
 apiVersion: iiot/v2
 kind: EdgeCommandLink
 name: opcua
-version: 2.0.0
+version: 2.0.1
 spiVersion: "1"
 minCmdVer: 3.0.0
 maker: 플랫폼 개발·운영 조직

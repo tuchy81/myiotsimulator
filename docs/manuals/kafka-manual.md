@@ -3,11 +3,13 @@
 이 매뉴얼은 사업부 IT 계층(L4)의 Kafka 영역을 운영하는 사람을 위한 것이다. Kafka 클러스터, 토픽·ACL 카탈로그, Kafka 콘솔(K1–K10), 시험 키트, `iiot-kafka` 설치 도구, 허브 서비스(C09·C11·C12·C13·C14)와 허브 stub(UNS·AAS)을 다룬다.
 
 - 읽는 사람: Kafka·플랫폼 운영 담당(operator), 관리자(admin), 상태만 보는 담당(viewer)
-- 근거: `l4-it/spec05-kafka-area/README.md`(스펙 05 v1.1 + v2.2 변경), `l4-it/hub-services/README.md`(B09), `l4-it/hub-stubs/README.md`, 아키텍처 v2.3 §8·§9, 각 모듈의 코드
+- 근거: `l4-it/spec05-kafka-area/README.md`(스펙 05 v1.1 + v2.2 변경), `l4-it/hub-services/README.md`(B09), `l4-it/hub-stubs/README.md`, 아키텍처 v2.5(`docs/specs-v2.3/iiot-platform-architecture.md`) §8·§9, 각 모듈의 코드
 - 화면과 명령 출력은 2026-12-31에 통합 스택을 올린 상태에서 찍었다. 사이트 `HHI-D01-P03`, 엣지 `WELD-EDGE-013`(살아 있음), `WELD-EDGE-012`(꺼짐). 사이트 온보딩·폐기는 시험 사이트 `HHI-D01-P99`로 했고, 찍은 뒤 폐기했다.
 - 캡처를 다시 찍는 법은 부록 D에 있다.
 
-> 이 문서는 Kafka 콘솔 역할별 매뉴얼 세 개(`kafka-console-viewer.md`, `-operator.md`, `-admin.md`)를 대신한다. 역할에 따라 다른 점은 각 절의 "역할별로 할 수 있는 것" 표에 적었다.
+> 역할(viewer·operator·admin)에 따라 다른 점은 각 절의 "역할별로 할 수 있는 것" 표에 적었다. 예전의 역할별 매뉴얼(v1.1 화면 기준)은 이 문서로 합치고 지웠다.
+>
+> 2026-12-31 점검 뒤 바뀐 것: K8 미매핑의 메트릭 이름 표시(3.8), C09의 DLQ 건수·늦은 BIRTH 재처리(8장), C12 상태 복귀(8장), `iiot-kafka` 사용법의 `jid-check`(9장). 화면은 그 전에 찍은 것이다.
 
 ---
 
@@ -208,7 +210,7 @@ admin 화면에는 중지된 사이트에 `폐기` 버튼이 더 나온다 (§5.
 | 그룹 | 누구 |
 |---|---|
 | `bridge-HHI-D01-P03` | 브리지가 명령·섀도를 받아 가는 그룹. 멤버 0이면 브리지가 Kafka에 붙어 있지 않다. **재설정 대상이 아니다** |
-| `c09-ingest`, `c09-ingest-birth`, `c09-ingest-registry-{HOSTNAME}` | C09 raw 소비, alias 복원(매번 처음부터), 레지스트리 변경 이벤트 |
+| `c09-ingest` | C09 raw 소비. alias 복원(birth 토픽, 매번 처음부터)과 레지스트리 변경 이벤트는 컨슈머 그룹 없이 읽으므로 그룹이 없다 (2026-12-31 점검 전에는 `c09-ingest-birth`, `c09-ingest-registry-{HOSTNAME}` 그룹이 있었다. 화면에 남아 있으면 옛 그룹이다) |
 | `c11-registry`, `c12-state`, `c14-sink` | 허브 서비스 |
 | `c09-ingest-stub`, `c16-uns-stub` | hub-stub. hub-services 모드에서는 `c09-ingest-stub`을 더 쓰지 않는다 |
 
@@ -283,7 +285,7 @@ key에 `WELD-EDGE-013`을 넣고 15건을 조회했다. 열: 시각, 파티션, 
 
 C09가 처리하지 못한 레코드를 사유별·엣지별로 집계한다. 위쪽에서 DLQ/미매핑, 사이트, 기간(15분–24시간)을 고른다.
 
-**DLQ** (`iiot.dlq.{site}`, 14일) — 계약을 어긴 레코드. 최근 24시간에 `E_CONTRACT_VER` 80건이 `WELD-EDGE-012`에서 나왔다.
+**DLQ** (`iiot.dlq.{site}`, 14일) — 계약을 어긴 레코드. 원본 레코드 1건이 DLQ 1건이다: 메트릭 여러 개가 어긋나도 1건이고, 헤더 `sourceMetric`은 어긋난 메트릭의 쉼표 목록, `dlqMetricCount`는 그 수, `dlqReason`은 첫 위반이다. 메트릭 수 기준 지표는 `iiot_c09_dlq_metrics_total`. 최근 24시간에 `E_CONTRACT_VER` 80건이 `WELD-EDGE-012`에서 나왔다.
 
 ![K8 DLQ (최근 24시간)](img/kafka/operator-K8-dlq.png)
 
@@ -295,7 +297,7 @@ C09가 처리하지 못한 레코드를 사유별·엣지별로 집계한다. �
 |---|---|
 | `E_HEADER` | edgeNodeId·deviceId·msgType 헤더 없음, key ≠ `edge/device` |
 | `E_MSG_TYPE` | `iiot.raw`에 DBIRTH·DDATA 외의 것 |
-| `E_CONTRACT_VER` | 헤더 `contractVer`가 C09가 받는 버전이 아님 |
+| `E_CONTRACT_VER` | 헤더 `contractVer`가 C09가 받는 버전이 아님. 헤더가 아예 없는 레코드는 통과시킨다 (1.x 브리지가 없으므로) |
 | `E_DECODE` | Sparkplug로 풀 수 없음 |
 | `E_METRIC_NAME`, `E_NO_TIMESTAMP`, `E_VALUE`, `E_QUALITY`, `E_TYPE` | 메트릭 단위 위반 (헤더 `sourceMetric`이 붙는다) |
 
@@ -306,7 +308,8 @@ C09가 처리하지 못한 레코드를 사유별·엣지별로 집계한다. �
 ![K8 미매핑 표본](img/kafka/K8-unmapped-sample.png)
 
 - 미매핑은 자산·태그 등록이 빠진 것이다. C13에 바인딩을 등록하면 C09가 그 원천(`site/edge/device/tag`)의 미매핑만 찾아 `iiot.std`로 다시 낸다(헤더 `reprocessed=true`). 데이터표준 담당에게 알린다.
-- 화면의 "메트릭별" 표와 "사유" 열은 헤더 `sourceMetric`을 본다. 허브 C09는 미매핑 레코드에 `unmappedReason`·`unmappedMetrics`(예 `demo/sine,demo/count`)를 붙이므로 지금은 모두 "(메트릭 미상)"·"-"로 나온다. 메트릭은 표본을 펼쳐 `unmappedMetrics` 헤더로 본다 (부록 C).
+- 화면의 "메트릭별" 표와 "사유" 열은 허브 C09가 미매핑 레코드에 붙이는 헤더 `unmappedMetrics`(예 `demo/sine,demo/count`)와 `unmappedReason`을 읽어 메트릭별로 묶는다 (한 레코드에 메트릭이 여럿이면 메트릭별 건수의 합이 레코드 수보다 크다). 위 화면은 고치기 전에 찍어 모두 "(메트릭 미상)"·"-"로 나와 있다 (콘솔이 `sourceMetric` 헤더를 보던 결함, 2026-12-31 점검에서 고침).
+- `NO_BIRTH`(BIRTH를 못 보고 받은 값)는 그 장치의 DBIRTH가 나중에 도착하면 C09가 자동으로 다시 처리한다. `NO_BINDING`은 C13에 바인딩이 등록돼야 다시 처리된다.
 
 **운영 조작 (admin)** — 화면 위쪽에 나온다. 둘 다 사유 필수, 영향 범위를 보여 주고 다시 확인받는다.
 
@@ -317,7 +320,7 @@ C09가 처리하지 못한 레코드를 사유별·엣지별로 집계한다. �
 | 레코드 삭제 | `iiot.dlq.*`·`iiot.unmapped.*`만, 지정 시각 이전만 (`PURGE_NOT_ALLOWED`) | 삭제 전 사유별 건수(`RECORDS_PURGE_COUNTS`) → `RECORDS_PURGE`. `kafka-console-maint`가 그 순간에만 붙는다 |
 | 폐기 엣지의 키 정리 | 그 엣지의 lifecycle에 7일 이상 사건이 없을 때만 (`EDGE_ACTIVE`, `SCAN_INCOMPLETE`) | `iiot.device.birth.{site}`에서 그 엣지의 key(`엣지`, `엣지/장치`)에 빈 값 기록. compact가 돌면 BIRTH가 사라진다 |
 
-엣지 폐기 순서: 사이트 콘솔에서 인증서 폐기 요청 → 엣지 삭제 → 7일 뒤 여기서 키 정리.
+엣지 폐기 순서: 사이트 콘솔에서 인증서 폐기 요청 → 엣지 삭제 → 7일 뒤 여기서 키 정리. 레코드 삭제와 키 정리는 둘 다 admin만 한다 (`/api/dlq/purge`·`/api/unmapped/purge`·`/api/edges/**`).
 
 ### 3.9 K9 스키마 (viewer 이상)
 
@@ -627,7 +630,7 @@ DDATA 11건(jid 1–11)이 들어갔다. 1–10을 기대하면 OK(목록 밖 1)
 
 ![C13 변경 이벤트](img/kafka/hub-c13-changes.png)
 
-바인딩 등록 예 (이 매뉴얼 작성 중에는 실행하지 않았다):
+바인딩 등록 예 (이 매뉴얼을 쓸 때는 실행하지 않았다):
 
 ```bash
 curl -u operator:operator -H 'Content-Type: application/json' -X POST localhost:3004/api/bindings \
@@ -635,7 +638,9 @@ curl -u operator:operator -H 'Content-Type: application/json' -X POST localhost:
        "assetId":"AST-000731","metricId":"WELD_CURRENT","validFrom":0}'
 ```
 
-등록하면 C09가 `iiot.registry.change`를 받아 바인딩을 다시 읽고, 그 원천의 미매핑만 `iiot.unmapped.*`에서 찾아 `iiot.std`로 다시 낸다(`reprocessed=true`, 원래 메트릭 시각). 수동 실행은 `POST localhost:3005/api/reprocess[?source=…]`.
+등록하면 C09가 `iiot.registry.change`를 받아 바인딩을 다시 읽고, 그 원천의 미매핑만 `iiot.unmapped.*`에서 찾아 `iiot.std`로 다시 낸다(`reprocessed=true`, 원래 메트릭 시각). 수동 실행은 `POST localhost:3005/api/reprocess[?source=…]`. 바인딩 캐시만 다시 읽으려면 `POST localhost:3005/api/bindings/reload`. BIRTH가 늦게 와서 `NO_BIRTH`로 간 값은 그 장치의 DBIRTH를 받을 때 자동으로 다시 처리한다. 다만 그 표시는 그 C09 인스턴스의 메모리에만 있다(장치 10,000개, 1시간): C09를 다시 띄웠거나 다른 인스턴스가 받은 것은 `POST /api/reprocess`로 수동 실행한다. 값이 없는 DBIRTH 메트릭은 std·unmapped 레코드를 만들지 않는다 (예전에는 이것이 C14 시계열의 첫 값 null로 보였다).
+
+- 여러 인스턴스로 띄워도 된다: C09는 birth 토픽과 `iiot.registry.change`를 컨슈머 그룹 없이 전 파티션에서 읽으므로 인스턴스마다 alias 표가 온전하고, 컨테이너를 다시 만들어도 고아 그룹이 남지 않는다. 다만 재처리가 인스턴스마다 돌아 `iiot.std`에 중복이 생길 수 있다 (C14 upsert가 흡수).
 
 ### 8.2 C09 수집 (3005)
 
@@ -646,6 +651,7 @@ curl -u operator:operator -H 'Content-Type: application/json' -X POST localhost:
 | `bindings`, `bindingsLoadedAt` | 캐시한 바인딩 수와 읽은 시각 |
 | `birthReady` | birth 토픽을 처음부터 끝까지 읽었는지 (그 전에는 raw를 처리하지 않는다, 최대 30초) |
 | `rawConsumed`, `stdProduced`, `unmappedMetrics`, `dlqProduced` | 기동 뒤 누계 |
+| `noBirthDevices`, `noBirthReprocessRuns` | BIRTH를 못 보고 값이 온 장치로 표시해 둔 수(메모리, 장치 10,000개·1시간 한도), DBIRTH를 받고 돌린 `NO_BIRTH` 재처리 횟수 |
 | `reprocessedStd`, `reprocessRuns`, `lastReprocess` | 미매핑 재처리 |
 | `GET /api/latest` | 현재값 캐시. `is_historical=true`는 갱신하지 않고, 더 오래된 실시간 값도 덮지 않는다 |
 
@@ -668,6 +674,7 @@ curl -u operator:operator -H 'Content-Type: application/json' -X POST localhost:
 | `/api/edges` (GET·POST·PUT) | 엣지 등록·조회·수정 |
 | `POST /api/edges/{e}/tokens` | 1회용 등록 토큰(24시간, 해시만 저장) |
 | `POST /api/certs/{serial}/revoke`, `GET /api/audit` | 인증서 폐기, 감사 |
+| `GET /api/edges/{e}/shadow`, `GET /api/shadows` | 엣지 하나의 섀도 / 전체 섀도 목록 (desired·reported·`inSync`) |
 | `PUT /api/edges/{e}/shadow/desired` | 섀도 desired (`scanIntervalMs`·`logLevel`만). version을 1씩 올려 `iiot.device.shadow.desired.{site}`로 낸다. reported를 받아 `inSync`·`rejected` 표시 |
 | `/api/registry/…` | C20 `Registry` 인터페이스 모양의 REST (C20 이전용) |
 
@@ -677,7 +684,7 @@ curl -u operator:operator -H 'Content-Type: application/json' -X POST localhost:
 
 | 상태 | 조건 |
 |---|---|
-| `ONLINE` | NBIRTH(엣지), DBIRTH(장치), 무수신 OFFLINE 뒤 헬스 재수신 |
+| `ONLINE` | NBIRTH(엣지), DBIRTH(장치), 무수신 OFFLINE 뒤 헬스 재수신. 엣지가 `DEGRADED`로 돌아오더라도 헬스가 다시 오면 장치의 무수신 사유(`HEALTH_TIMEOUT`)는 풀린다 |
 | `OFFLINE` | 현재 bdSeq의 NDEATH, 또는 헬스·생애주기 180초 무수신. 엣지가 OFFLINE이면 장치도 |
 | `DEGRADED` | 헬스의 `plc_conn/*` false, `unhealthy_cnt>0`, `journal_state=CONGESTED`, `buffer_full_warn`, `uplink_mode≠S0`, `cert_days_left<7` |
 | `MAINTENANCE` | `PUT /api/state/{site}/{edge}/maintenance {"on":true,"reason":"…"}` (operator). 바탕 상태는 계속 계산한다 |
@@ -723,8 +730,9 @@ hub-services와 같이 쓸 때는 `STUB_HUB_SERVICES=true`, `STUB_C13_URL=http:/
 | `testkit <명령>` | 시험 키트 (raw-gen, cmd-pub, catalog-check, jid-check) | 명령에 따라 |
 | `status`, `logs [서비스]` | 컨테이너 상태, 로그 | 아니오 |
 | `down [-v]` | 내린다 (`-v`: 볼륨까지) | 예 |
+| `help` | 사용법 | 아니오 |
 
-- 사용법 문구에는 `testkit`의 명령으로 `raw-gen, cmd-pub, catalog-check`만 적혀 있지만 `jid-check`도 된다.
+- `testkit`의 명령은 `raw-gen`, `cmd-pub`, `catalog-check`, `jid-check`다 (사용법 문구에 `jid-check`가 빠져 있던 것은 고쳤다).
 - 사이트 폐기·중지 명령은 없다 (콘솔 K4 또는 API).
 - 환경변수: `CONSOLE_URL`, `CONSOLE_USER`/`CONSOLE_PASSWORD`(기본 admin/admin), 설치 때 `IIOT_CATALOG_DIR_HOST`, `IIOT_KAFKA_SUBNET`, 시험용 주기(`DRIFT_INTERVAL_S` 등).
 
@@ -737,7 +745,7 @@ hub-services와 같이 쓸 때는 `STUB_HUB_SERVICES=true`, `STUB_C13_URL=http:/
 | `pkiDir` | `../../../shared/dev-pki/out` | PKI 위치 |
 | `kafkaHeapMb` | 384 | 브로커 힙 |
 | `consoleUiPort` | 3002 | 콘솔 화면 포트 |
-| `devOverlay` | true | `acls.dev.yaml` 합침. **운영은 false** |
+| `devOverlay` | false (키가 없을 때). 저장소의 개발용 `kafka-area.yaml`·`kafka-area.3node.yaml`은 `true`로 적어 두었다 | `acls.dev.yaml` 합침. **운영은 false** (또는 키를 지운다) |
 | `plaintextListener` | false | `127.0.0.1:19092` PLAINTEXT (읽기 전용 ANONYMOUS) |
 | `schemaRegistry` | false | Apicurio 함께 띄움 |
 
@@ -813,19 +821,19 @@ hub-services와 같이 쓸 때는 `STUB_HUB_SERVICES=true`, `STUB_C13_URL=http:/
 
 ## 부록 C. 확인한 화면 결함과 한계
 
-캡처하면서 본 것이다. 동작을 막는 것은 없다.
+캡처하면서 본 것이다. 동작을 막는 것은 없다. "(고침)"은 2026-12-31 점검에서 고친 것이다 (단위 시험으로 확인했고 화면은 다시 찍지 않았다). 남은 것은 표 잘림(K2·K4·K7)이다 (아키텍처 §15 X30 ④).
 
 | 위치 | 내용 |
 |---|---|
-| K8 미매핑 | "메트릭별" 표와 "사유" 열이 헤더 `sourceMetric`을 보는데, 허브 C09는 `unmappedReason`·`unmappedMetrics`를 붙인다. 그래서 모두 "(메트릭 미상)"·"-"로 나온다 |
-| K10 / 경보 규칙 | `UNMAPPED_RATIO`가 100%를 넘게 나온 기록이 있다 ("200.0% (5분, 198/99건)"). 미매핑 메트릭 수와 raw 레코드 수를 서로 다른 단위로 나눈 것으로 보인다 |
-| K10 / K1 | 경보 문구 안의 시각(예 "마지막 2026-12-31 05:10:40.549")은 UTC이고, 화면의 다른 시각은 브라우저 시간대(KST, 14:10:40)다 |
+| (고침) K8 미매핑 | "메트릭별" 표와 "사유" 열이 헤더 `sourceMetric`을 봐서 모두 "(메트릭 미상)"·"-"로 나오던 것 → C09의 `unmappedMetrics`·`unmappedReason` 헤더를 읽는다. 이 매뉴얼의 K8 미매핑 화면은 고치기 전 것이다 |
+| K10 / 경보 규칙 | `UNMAPPED_RATIO`가 100%를 넘게 나온 기록이 있다 ("200.0% (5분, 198/99건)"). 원인은 계산 단위가 아니라 **쓰는 쪽이 둘이었던 것**이다: 허브 stub을 단독 모드로 C09 옆에 같이 띄워 같은 raw에 대해 미매핑 레코드를 stub과 C09가 각각 썼다. hub-services와 같이 쓸 때는 stub을 `STUB_HUB_SERVICES=true`로 띄운다 (8.6) |
+| (고침) K10 / K1 | 경보 문구 안의 시각이 UTC로 나오던 것 → `yyyy-MM-dd HH:mm:ss KST`. 고치기 전에 생긴 경보의 문구는 그대로 UTC다 |
 | K2 | 1440px 화면에서 "컨슈머 랙 상위 5개" 표의 마지막 열(랙 초)이 오른쪽에서 잘린다 |
 | K4, K7 | 표가 넓어 "브리지 인증서 만료"·"추가"(K4), "수집 지연"·"형식"·"크기"(K7) 열이 가로 스크롤 뒤에 있다 |
-| K4 | 목록의 토픽 기대 수가 비어 있으면 화면이 `7`로 대신 표시한다 (v2.2부터 8개) |
-| K9 | `iiot.std`의 실제 형식인 Protobuf `hd.iiot.std.v1.StdRecord`가 목록에 없고(JSON StdRecord만), `schemas/test-vectors/*` 시험 파일이 스키마처럼 나온다 |
-| `iiot-kafka` | 사용법의 testkit 명령 목록에 `jid-check`가 빠져 있다. 사이트 폐기 명령이 없다 |
-| C14 | 각 시계열의 첫 행 `value`가 `null`로 나온다 (`/api/series`) |
+| (고침) K4 | 목록의 토픽 기대 수가 비어 있을 때 화면이 `7`로 대신 표시하던 것 → 8 |
+| (고침) K9 | Protobuf `hd.iiot.std.v1.StdRecord`가 목록에 없고 시험 벡터 파일이 스키마처럼 나오던 것 → "StdRecord (JSON)"·"StdRecord (Protobuf)"가 나오고 `schemas/test-vectors/*`는 숨긴다. 3.9의 화면은 고치기 전 것이다 |
+| `iiot-kafka` | 사이트 폐기·중지 명령은 두지 않았다 (콘솔 K4 또는 API로만). 사용법의 `jid-check` 누락은 고쳤고 `iiot-kafka help`가 생겼다 |
+| (고침) C14 | 각 시계열의 첫 행 `value`가 `null`로 나오던 것 → 원인은 C09가 값 없는 DBIRTH 메트릭으로 std 레코드를 만든 것이었다. 이미 적재된 null 행은 남아 있다 |
 
 이 매뉴얼에서 보여 주지 않은 것: K3 파티션 증가·카탈로그 밖 토픽 삭제, K5 차이 적용, K1 카탈로그 적용·되돌리기, K6 재설정 실행, K8 레코드 삭제·키 정리 실행, K4 재개·브리지 인증서 등록, C13 바인딩 등록과 자동 재처리, C11 섀도·C12 점검 변경 — 운영 데이터를 바꾸므로 실행하지 않았다. 스키마 레지스트리(Apicurio)는 설치되어 있지 않아 동기화 화면은 꺼진 상태만 보인다.
 

@@ -18,7 +18,7 @@ import (
 
 // EnvKeys 는 .env 에 쓸 수 있는 키 전부다 (스펙 00 §9, BundleSpec.ENV_KEYS). 엣지 ID 는 넣지 않는다.
 var EnvKeys = []string{"IIOT_REGISTRY", "IIOT_BROKER_URL", "COMPOSE_PROFILES", "IIOT_JOURNAL_RETAIN_HOURS",
-	"IIOT_JOURNAL_REPLAY_FACTOR", "IIOT_JOURNAL_REWIND_SECONDS", "IIOT_CONTRACT_VER"}
+	"IIOT_JOURNAL_REPLAY_FACTOR", "IIOT_JOURNAL_REWIND_SECONDS", "IIOT_JOURNAL_COMMIT_MS", "IIOT_CONTRACT_VER"}
 
 type Input struct {
 	Registry    string
@@ -36,6 +36,7 @@ func Env(in Input) []byte {
 		"IIOT_JOURNAL_RETAIN_HOURS":   strconv.Itoa(c.Journal.Retain()),
 		"IIOT_JOURNAL_REPLAY_FACTOR":  strconv.Itoa(c.Journal.Replay()),
 		"IIOT_JOURNAL_REWIND_SECONDS": strconv.Itoa(c.Journal.Rewind()),
+		"IIOT_JOURNAL_COMMIT_MS":      strconv.Itoa(c.Journal.Commit()), // journal.commitMs, 기본 1000 (감사 B-05)
 		"IIOT_CONTRACT_VER":           in.ContractVer,
 	}
 	var b bytes.Buffer

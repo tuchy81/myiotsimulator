@@ -34,7 +34,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * K9 스키마. 개발 환경에서는 스키마 레지스트리(Apicurio)가 선택 사항이다.
- * - 묶음 스키마: 계약 라이브러리의 페이로드 구조(자동 추출)와 schemas 디렉터리의 파일.
+ * - 묶음 스키마: 계약 라이브러리의 페이로드 구조(자동 추출), Protobuf 디스크립터(Sparkplug B, StdRecord), schemas 디렉터리의 스키마 파일
+ *   (시험 벡터·설명 문서 제외).
  * - 레지스트리가 설정돼 있으면(IIOT_SCHEMA_REGISTRY_URL) 연결 상태를 보여주고, '동기화 재시도'로 묶음 스키마를 올린다.
  */
 @RestController
@@ -45,7 +46,7 @@ public class SchemaController {
     static {
         TYPES.put("Lifecycle", new Object[] {Lifecycle.class, "iiot.device.lifecycle"});
         TYPES.put("Health", new Object[] {Health.class, "iiot.device.health"});
-        TYPES.put("StdRecord", new Object[] {StdRecord.class, "iiot.std.{site}"});
+        TYPES.put("StdRecord (JSON)", new Object[] {StdRecord.class, "iiot.std.{site} — 1차 JSON (허브 stub C09). 허브 C09 는 Protobuf StdRecord 를 쓴다"});
         TYPES.put("CommandClaims", new Object[] {CommandClaims.class, "iiot.cmd.request.{site} (JWS 페이로드)"});
         TYPES.put("CmdAck", new Object[] {CmdAck.class, "iiot.cmd.result"});
         TYPES.put("ConnectionPackage", new Object[] {ConnectionPackage.class, "접속 패키지 (스펙 00 §6.5)"});
@@ -169,10 +170,18 @@ public class SchemaController {
         sp.put("format", "protobuf");
         sp.put("content", org.eclipse.tahu.protobuf.SparkplugBProto.getDescriptor().toProto().toString());
         out.add(sp);
+        Map<String, Object> std = new LinkedHashMap<>();
+        std.put("name", "StdRecord (Protobuf)");
+        std.put("contractVer", ContractVersion.CURRENT);
+        std.put("source", "계약 라이브러리 (std_record.proto, hd.iiot.std.v1.StdRecord)");
+        std.put("usedBy", "iiot.std.{site} (헤더 contentType=application/x-protobuf;type=hd.iiot.std.v1.StdRecord)");
+        std.put("format", "protobuf");
+        std.put("content", com.myiot.contracts.std.StdRecord.getDescriptor().getFile().toProto().toString());
+        out.add(std);
         Path dir = Path.of(props.schemaDir());
         if (Files.isDirectory(dir)) {
             try (Stream<Path> files = Files.walk(dir, 3)) {
-                files.filter(Files::isRegularFile).sorted().limit(200).forEach(f -> {
+                files.filter(Files::isRegularFile).filter(f -> isSchemaFile(dir, f)).sorted().limit(200).forEach(f -> {
                     try {
                         Map<String, Object> m = new LinkedHashMap<>();
                         m.put("name", dir.relativize(f).toString());
@@ -192,6 +201,19 @@ public class SchemaController {
             }
         }
         return out;
+    }
+
+    /**
+     * schemas 디렉터리에서 스키마로 보여줄 파일인가. 스키마 정의(*.schema.json, *.proto, *.avsc)만 보여 준다.
+     * 시험 벡터(test-vectors/ 아래의 예제 JSON)와 설명 문서(*.md)는 스키마가 아니다.
+     */
+    public static boolean isSchemaFile(Path dir, Path f) {
+        Path rel = dir.relativize(f);
+        for (int i = 0; i < rel.getNameCount() - 1; i++) {
+            if (rel.getName(i).toString().equals("test-vectors")) return false;
+        }
+        String n = f.getFileName().toString().toLowerCase();
+        return n.endsWith(".schema.json") || n.endsWith(".proto") || n.endsWith(".avsc");
     }
 
     /** 레코드 구조를 JSON Schema 비슷한 형태로. */

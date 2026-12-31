@@ -191,13 +191,30 @@ func (a *Agent) renderDrivers(dir string, meta *BundleMeta, ec *edgeconfig.EdgeC
 		}
 		pw[n] = p
 	}
-	return render.Localbus(dir, render.LocalbusACL(ec, names), pw)
+	// 기본 계정 c03·c04·c05 도 엣지마다 무작위 값이다 (감사 A-02, AUDIT-2026-12-31 §5.1). 매 적용 때 렌더링한다.
+	// 번들 3.0.0 (고정 계정 파일이 번들에 있음) 은 이 파일을 쓰지 않는다: 그 localbus-render 는 c01-{name} 만 읽는다.
+	base := map[string]string{}
+	for _, acct := range render.LocalbusBaseAccounts {
+		p, err := a.localbusSecret(acct)
+		if err != nil {
+			return render.LocalbusResult{}, err
+		}
+		base[acct] = p
+	}
+	return render.Localbus(dir, render.LocalbusACL(ec, names), base, pw)
 }
 
-// localbusPassword 는 드라이버 계정 c01-{name} 의 비밀번호다. 처음 한 번 무작위로 만들고 계속 같은 값을 쓴다 (INTERFACES §1.3).
-func (a *Agent) localbusPassword(name string) (string, error) {
-	p := filepath.Join(a.P.LocalbusSecretsDir(), "c01-"+name)
+// localbusPassword 는 드라이버 계정 c01-{name} 의 비밀번호다 (INTERFACES §1.3).
+func (a *Agent) localbusPassword(name string) (string, error) { return a.localbusSecret("c01-" + name) }
+
+// localbusSecret 은 로컬 버스 계정(c03, c04, c05, c01-{name}) 의 비밀번호다. 처음 한 번 무작위(24바이트, hex 48자)로 만들어
+// /var/lib/iiot/agent/localbus/{계정} (0600, 디렉터리 0700) 에 두고 계속 같은 값을 쓴다. 엣지마다 값이 다르다 (S3-41).
+// unenroll --purge 가 보관소를 지운다.
+func (a *Agent) localbusSecret(account string) (string, error) {
+	dir := a.P.LocalbusSecretsDir()
+	p := filepath.Join(dir, account)
 	if b, err := os.ReadFile(p); err == nil && len(strings.TrimSpace(string(b))) >= 16 {
+		os.Chmod(p, 0o600)
 		return strings.TrimSpace(string(b)), nil
 	}
 	buf := make([]byte, 24)
@@ -205,9 +222,10 @@ func (a *Agent) localbusPassword(name string) (string, error) {
 		return "", err
 	}
 	pw := hex.EncodeToString(buf)
-	if err := os.MkdirAll(a.P.LocalbusSecretsDir(), 0o700); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
+	os.Chmod(dir, 0o700)
 	return pw, config.WriteFileAtomic(p, []byte(pw+"\n"), 0o600)
 }
 
@@ -280,7 +298,7 @@ func (a *Agent) packRollback(ctx context.Context, cfg *config.Agent, st *state.S
 	// SIGHUP 을 up 앞에서 보낸다 (up --wait 뒤에 보내면 새 collector 가 영영 접속하지 못해 헬스 게이트에서 롤백된다).
 	if rr.Localbus.Changed {
 		if err := a.reloadLocalbus(ctx, cfg, start, rr.Localbus.NewAccounts); err != nil {
-			return nil, nil, err
+			return nil, nil, fmt.Errorf("localbus reload: %v", err)
 		}
 	}
 	if err := a.Docker.ComposeUp(ctx, a.project(), cfg.HealthGateSeconds); err != nil {

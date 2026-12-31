@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
 # 스펙 02 시험 키트 도우미.
-#   kit.sh build                이미지 빌드 (iiot/bundlectl:dev, iiot/mock-est:dev, iiot/edge-host:dev)
+#   kit.sh build                이미지 빌드 (iiot/bundlectl, iiot/mock-est, iiot/edge-host — 태그는 KIT_TAG, 기본 dev)
 #   kit.sh up                   레지스트리 + 모의 EST + 엣지 호스트 기동, hello 이미지와 번들·설정 게시
 #   kit.sh push <이름> [ring]   번들 게시: hello | hello-v2 | hello-v3 | … | bad-unsigned | bad-ports | bad-health | bad-foreign
 #   kit.sh push-config <파일>   엣지 설정 게시 (configs/ 아래 파일 이름 또는 경로). 서명 없이: NO_SIGN=1
-#   kit.sh push hello2 [ring]   공통 번들 3.0.0 (드라이버·명령 링크 템플릿, localbus·cmd 흉내, B05·B16)
+#   kit.sh push hello2 [ring]   공통 번들 3.1.0 형식 (드라이버·명령 링크 템플릿, localbus·cmd 흉내, 번들에 로컬 버스 계정 없음. B05·B16, 감사 A-02)
 #   kit.sh push-driver <이름> <버전> [signed|unsigned|bundlekey|broken|native|noschema|spi1]   수집 드라이버 팩 게시 (ring-25 태그도 옮긴다)
 #   kit.sh push-cmdlink <이름> <버전> [signed|bundlekey|broken|reviewers1|noschema]           명령 링크 팩 게시 (B16-4)
 #   kit.sh est-admin <경로?질의>  모의 EST 관리 API (예: ratelimit?reset=WELD-EDGE-012)
 #   kit.sh token <토큰> [엣지] [ttl초] [유효일수]   모의 EST 에 1회용 토큰 추가
 #   kit.sh edge <명령…>         엣지 호스트 안에서 실행 (예: kit.sh edge iiot-agent status)
-#   kit.sh bundlectl <인자…>    iiot/bundlectl:dev 를 키트 네트워크에서 실행
+#   kit.sh bundlectl <인자…>    iiot/bundlectl:$KIT_TAG 를 키트 네트워크에서 실행
 #   kit.sh down                 모두 내리고 볼륨 삭제
+# KIT_TAG (기본 dev): 키트가 만들고 쓰는 이미지 태그 (iiot/bundlectl, iiot/mock-est, iiot/edge-host).
+#   통합 스택이 :dev 이미지를 쓰는 중이면 KIT_TAG=kit 처럼 다른 태그로 돌려 그 이미지를 덮어쓰지 않는다.
 # docker build / up 은 무겁다. 밖에서 잠금을 잡고 부른다: flock /tmp/iiot-docker.lock testkit/kit.sh up
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -23,21 +25,22 @@ REG=${KIT_REGISTRY:-harbor.p03.local:5000}        # 키트 네트워크 안에�
 EDGE_ID=${IIOT_EDGE_ID:-WELD-EDGE-012}
 DC=(docker compose -f "$HERE/compose.yaml")
 EDGE_CT=iiot-agent-kit-edge-host-1
+export KIT_TAG=${KIT_TAG:-dev}
 
 edge() { docker exec -i "$EDGE_CT" "$@"; }
 
 bundlectl() {
   docker run --rm --network "$NET" -v "$WORK:/work" -v "$HERE/configs:/configs:ro" -v "$PKI/cosign:/keys:ro" \
-    -v "$PKI/driver-sign:/dkeys:ro" iiot/bundlectl:dev "$@"
+    -v "$PKI/driver-sign:/dkeys:ro" "iiot/bundlectl:$KIT_TAG" "$@"
 }
 
 est_admin() { curl -fsS --cacert "$PKI/ca.crt" -X POST "https://localhost:8444/admin/$1" >/dev/null; }
 
 build() {
   local df=$ROOT/l2-edge/host/spec02-deploy-agent/Dockerfile
-  docker build -q -f "$df" --target bundlectl -t iiot/bundlectl:dev "$ROOT" >/dev/null
-  docker build -q -f "$df" --target mock-est -t iiot/mock-est:dev "$ROOT" >/dev/null
-  docker build -q -f "$df" --target edge-host -t iiot/edge-host:dev "$ROOT" >/dev/null
+  docker build -q -f "$df" --target bundlectl -t "iiot/bundlectl:$KIT_TAG" "$ROOT" >/dev/null
+  docker build -q -f "$df" --target mock-est -t "iiot/mock-est:$KIT_TAG" "$ROOT" >/dev/null
+  docker build -q -f "$df" --target edge-host -t "iiot/edge-host:$KIT_TAG" "$ROOT" >/dev/null
   echo "[kit] images built"
 }
 
@@ -165,7 +168,7 @@ YAML
   case $mode in
     bundlekey) flags=(--plain-http --ring ring-25 --key /keys/cosign.key) ;;   # S3-38: 번들 키 서명 → 거부
     broken) echo broken > "$dir/broken" ;;                                     # S3-39: cmd 헬스 게이트 미통과
-    reviewers1) flags+=(--no-validate) ;;                                      # S3-38: 1인 검수 (bundlectl 은 거부)
+    reviewers1) flags+=(--no-validate) ;;                                      # S3-38: 1인 검수. --no-validate 로도 게시되지 않는다 (종료 1)
     noschema) rm -rf "$dir/schema"; flags+=(--no-validate) ;;
   esac
   bundlectl push-cmdlink --dir "/work/lnk-$name-$ver" --registry "$REG" "${flags[@]}"
@@ -201,5 +204,5 @@ case ${1:-} in
   edge) shift; edge "$@" ;;
   bundlectl) shift; bundlectl "$@" ;;
   down) "${DC[@]}" down -v --remove-orphans ;;
-  *) sed -n '2,16p' "$0"; exit 2 ;;
+  *) sed -n '2,18p' "$0"; exit 2 ;;
 esac

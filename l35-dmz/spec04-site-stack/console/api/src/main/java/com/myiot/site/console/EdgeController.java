@@ -104,6 +104,8 @@ public class EdgeController {
         edges.require(edge);
         String yaml = EdgeConfigs.importCsv(b.yaml(), b.csv());
         EdgeConfigs.Validation v = edges.validateConfig(yaml, edge);
+        // 저장은 하지 않는다(편집기에 초안을 돌려준다). 감사 기록에는 남긴다 (점검 B-20)
+        AuditService.detail(edge, "config import-csv (저장 안 함) csvLines=" + (b.csv() == null ? 0 : b.csv().lines().count()) + " valid=" + v.valid());
         return Map.of("yaml", yaml, "valid", v.valid(), "errors", v.errors(), "issues", v.issues(), "needsMigration", v.needsMigration());
     }
 

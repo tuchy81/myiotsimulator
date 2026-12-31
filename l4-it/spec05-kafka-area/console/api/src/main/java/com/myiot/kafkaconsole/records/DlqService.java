@@ -27,6 +27,24 @@ public class DlqService {
     static final int MAX_SCAN = 20_000;
     static final int SAMPLES = 20;
     static final long BUCKET_MS = 5 * 60_000L;
+    /** 허브 C09 가 iiot.unmapped.{site} 에 붙이는 헤더: 그 레코드에 담긴 원천 메트릭 이름 목록 (쉼표). hub-common HubHeaders.UNMAPPED_METRICS 와 같은 이름이어야 한다. */
+    public static final String UNMAPPED_METRICS = "unmappedMetrics";
+    public static final String NO_METRIC = "(메트릭 미상)";
+    public static final String NO_REASON = "(사유 없음)";
+
+    /**
+     * 레코드 1건을 묶을 이름들. DLQ 는 사유(dlqReason) 하나. 미매핑은 C09 의 unmappedMetrics 헤더에 적힌 메트릭마다 하나씩
+     * (레코드 하나에 미매핑 메트릭이 여럿일 수 있다). 헤더가 없는 옛 레코드는 sourceMetric, 그것도 없으면 "(메트릭 미상)".
+     */
+    public static List<String> groupKeys(String kind, Map<String, String> h) {
+        if ("dlq".equals(kind)) return List.of(h.getOrDefault(KafkaHeaderNames.DLQ_REASON, NO_REASON));
+        String names = h.get(UNMAPPED_METRICS);
+        if (names == null || names.isBlank()) names = h.get(KafkaHeaderNames.SOURCE_METRIC);
+        if (names == null || names.isBlank()) return List.of(NO_METRIC);
+        List<String> out = new ArrayList<>();
+        for (String n : names.split(",")) if (!n.isBlank() && !out.contains(n.trim())) out.add(n.trim());
+        return out.isEmpty() ? List.of(NO_METRIC) : out;
+    }
 
     private final KafkaClients clients;
     private final SiteRepository sites;
@@ -75,11 +93,9 @@ public class DlqService {
                             if (r.offset() >= end.get(new TopicPartition(r.topic(), r.partition()))) continue;
                             total++;
                             Map<String, String> h = RecordService.headers(r);
-                            String reason = "dlq".equals(kind) ? h.getOrDefault(KafkaHeaderNames.DLQ_REASON, "(사유 없음)")
-                                    : h.getOrDefault(KafkaHeaderNames.SOURCE_METRIC, "(메트릭 미상)");
                             String edge = h.get(KafkaHeaderNames.EDGE_NODE_ID);
                             if (edge == null && r.key() != null) edge = r.key().split("/")[0];
-                            byReason.merge(reason, 1L, Long::sum);
+                            for (String g : groupKeys(kind, h)) byReason.merge(g, 1L, Long::sum);   // 미매핑은 메트릭별 (합이 total 보다 클 수 있다)
                             byEdge.merge(edge == null ? "(엣지 미상)" : edge, 1L, Long::sum);
                             bySite.merge(s, 1L, Long::sum);
                             trend.merge(r.timestamp() / BUCKET_MS * BUCKET_MS, 1L, Long::sum);

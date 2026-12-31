@@ -19,4 +19,10 @@ subprojects {
         options.compilerArgs.add("-parameters")
     }
     tasks.withType<Test>().configureEach { useJUnitPlatform() }
+    // 재현 가능한 산출물: 같은 소스면 jar·팩(tar.gz)의 바이트가 같아야 한다.
+    // 팩의 버전 태그는 불변이라, 빌드할 때마다 다이제스트가 달라지면 CI 재실행이 "tag already points to …"로 멈춘다.
+    tasks.withType<AbstractArchiveTask>().configureEach {
+        isPreserveFileTimestamps = false
+        isReproducibleFileOrder = true
+    }
 }

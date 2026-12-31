@@ -1,0 +1,12 @@
+# 개발 설치(./iiot-site install --dev)에서만 iiot-site가 덧붙이는 파일 (점검 A-04, AUDIT-2026-12-31 §5.3).
+# 운영 설치에는 아래 세 가지가 없다: EMQX 대시보드·관리 API(18083)와 브리지 리스너(8884)의 호스트 게시, C20의 개발 CA 키.
+services:
+  site-broker:
+    ports:
+      - "${HOST_PORT_BRIDGE:-8884}:8884"       # bridge (같은 호스트 밖의 어댑터·시험용)
+      # EMQX 자체 대시보드·관리 API (스펙 04 §4.5). 호스트로 내놓는 것은 개발 환경뿐이다. 개발 기본 계정 admin/dev-emqx-admin
+      - "${HOST_PORT_DASHBOARD:-18083}:18083"
+  est-proxy:
+    volumes:
+      # ra.mode: dev(내장 개발 CA)가 발급에 쓰는 CA 키
+      - ${IIOT_PKI_DIR}/ca.key:/certs/ca/ca.key:ro

@@ -275,7 +275,7 @@ class CommandLinkPathTest {
             assertEquals(List.of("demo"), List.copyOf(reg.loaded().keySet()));
             assertTrue(reg.failed().containsKey("missing"));
             LinkRegistry.Entry e = reg.get("demo");
-            assertEquals("2.0.0", e.version());
+            assertEquals("2.0.1", e.version());
             assertNotSame(getClass().getClassLoader(), e.factory().getClass().getClassLoader());
             assertSame(CommandLinkFactory.class, e.loader().loadClass(CommandLinkFactory.class.getName()), "SPI는 C04 것을 쓴다");
             assertThrows(ClassNotFoundException.class, () -> e.loader().loadClass("com.myiot.contracts.Json"), "계약·호스트 라이브러리는 안 보인다");

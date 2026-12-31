@@ -1,8 +1,9 @@
 apiVersion: iiot/v2
 kind: EdgeBundle
-version: 3.0.0
+# 3.1.0 형식 (감사 A-02, AUDIT-2026-12-31 §5.1): config/localbus/credentials 가 없다. 계정은 C15 2.1.0 이 엣지마다 만든다
+version: 3.1.0
 contractVer: "2.0"
-minAgentVer: 2.0.0
+minAgentVer: 2.1.0
 services: [uplink, localbus, cmd]
 # 수집은 드라이버 팩으로만 돈다 (B05, INTERFACES-v2.3 §2). 시험 키트는 수집 호스트·C04 대신 hello(busybox) 이미지를 쓴다
 collectorHost:

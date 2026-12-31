@@ -24,17 +24,17 @@ integration/down.sh            # 내리기 (-v: 데이터까지 지움). 엣지 
 
 | 환경변수 | 기본 | 뜻 |
 |---|---|---|
-| `IIOT_BRIDGE_INSTANCES` | `1` | `2`면 브리지 이중화(B03): `bridge` + `bridge-b`, Kafka 컨슈머 그룹 리더 선출. 사이트 콘솔은 아직 `bridge` 하나만 보므로 `bridge`가 스탠바이면 D6에 스탠바이 상태가 보인다 |
+| `IIOT_BRIDGE_INSTANCES` | `1` | `2`면 브리지 이중화(B03): `bridge` + `bridge-b`, Kafka 컨슈머 그룹 리더 선출. `up.sh`를 다시 실행할 때마다 `.run/site.yaml`의 `bridge.instances` 한 줄만 이 값으로 맞춘다(나머지 줄, 곧 콘솔이 바꾼 한도 값은 그대로). 값을 주지 않으면 `1`로 되돌아간다. 사이트 콘솔은 아직 `bridge` 하나만 보므로 `bridge`가 스탠바이면 D6에 스탠바이 상태가 보인다 |
 | `IIOT_HUB_SERVICES` | `1` | `1`이면 허브 서비스(C09·C11·C12·C13·C14)를 띄우고 stub의 C09·C14를 끈다. `0`이면 1차처럼 stub만 |
 
 `up.sh`가 하는 일:
 
 1. 개발 PKI 생성 (`shared/dev-pki/out`, 드라이버 서명 키·허브 클라이언트 인증서 포함).
 2. Kafka 영역 설치 → 토픽 카탈로그 적용 → 사이트 `HHI-D01-P03` 온보딩(사이트별 토픽 8개, 리더 토픽 포함) → 접속 패키지(`contractVer 2.0`)를 `integration/.run/bridge-conn.json`에 받음.
-3. DMZ 사이트 스택 설치 (`.run/site.yaml`, 브리지 수 = `IIOT_BRIDGE_INSTANCES`). 브리지만 IT망 `iiot-it`에 연결한다.
+3. DMZ 사이트 스택 설치 (`.run/site.yaml`, 브리지 수 = `IIOT_BRIDGE_INSTANCES`). `.run/site.yaml`이 없으면 `integration/site.yaml`에서 만들고, 있으면 `bridge.instances`만 고친다. 개발 설치(`--dev`)라서 EMQX 대시보드 18083과 브리지 리스너 8884가 호스트에 게시된다(운영 설치에서는 게시하지 않는다). 브리지만 IT망 `iiot-it`에 연결한다.
 4. 시뮬레이터와 엣지 런타임을 개발 모드로 올린다 (C15 없이, 개발 CA의 파일 인증서, [edge.env](edge.env): 계약 2.0, 수집 `opcua`, C04 명령 링크 `DEV_CMD_LINKS=opcua`). 사이트 브로커를 엣지 업링크 망에 `mqtt.p03.local` 이름으로 연결한다.
 5. 허브: 허브 서비스(`l4-it/hub-services`, 프로젝트 `iiot-hub`) + stub(`STUB_HUB_SERVICES=true STUB_C13_URL=http://c13-registry:8080`).
-6. 사이트 콘솔의 간이 레지스트리에 엣지 `WELD-EDGE-012`를 등록한다.
+6. 사이트 콘솔 API의 헬스 엔드포인트(`console-api` 컨테이너의 `/actuator/health`)가 200을 줄 때까지 기다린 뒤(최대 120초, 준비돼 있으면 바로 넘어간다) 간이 레지스트리에 엣지 `WELD-EDGE-012`를 등록한다. 이미 등록돼 있으면 콘솔이 409를 주고 그대로 넘어간다.
 
 `check.sh [--cmd]`가 보는 것: ① 시뮬레이터 PLC, ② 엣지 온라인·브리지 STATE online·Kafka mTLS, ③ Kafka 콘솔의 사이트 "수신 중"·카탈로그 차이 0, ④ stub의 raw·std·UNS 현재값·AAS Shell, ⑤ `--cmd`: 서명한 시험 명령 → `iiot.cmd.result`에 `VERIFIED`.
 

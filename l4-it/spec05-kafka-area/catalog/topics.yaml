@@ -18,4 +18,4 @@ perSite:                               # 사이트마다 1개, {site}를 치환
   - { name: "iiot.dlq.{site}",                   partitions: 3,  retention: 14d, cleanup: delete }
   - { name: "iiot.cmd.request.{site}",           partitions: 3,  retention: 1d,  cleanup: delete }
   - { name: "iiot.device.shadow.desired.{site}", partitions: 3,  cleanup: compact }
-  - { name: "iiot.bridge.leader.{site}",         partitions: 1,  retention: 1h,  cleanup: delete }   # B03 브리지 이중화 리더 선출 (계약 1.1)
+  - { name: "iiot.bridge.leader.{site}",         partitions: 1,  retention: 1h,  cleanup: delete }   # B03 브리지 이중화 리더 선출 (계약 2.0)

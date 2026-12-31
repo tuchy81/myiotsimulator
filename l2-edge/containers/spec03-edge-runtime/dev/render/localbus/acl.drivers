@@ -1,0 +1,22 @@
+# 개발 모드 드라이버 ACL (C15 없음). 운영에서는 C15가 엣지 설정으로 render/localbus/acl.drivers를 만든다 (INTERFACES-v2.3 §6).
+# 개발 커넥터 설정(dev/render*, dev/render-demo)의 장치와 맞춘다. PLC-03은 dev/render에서는 opcua, dev/render-fakeplc에서는 modbus라 둘 다에 있다.
+# 장치를 더하면 여기에 줄을 더하고 로컬 버스에 SIGHUP을 보낸다: docker kill -s HUP iiot-edge-localbus-1
+user c01-opcua
+topic write local/v1/raw/PLC-03
+topic write local/v1/birth/PLC-03
+topic write local/v1/conn/PLC-03
+
+user c01-modbus
+topic write local/v1/raw/PLC-03
+topic write local/v1/birth/PLC-03
+topic write local/v1/conn/PLC-03
+
+user c01-lora
+topic write local/v1/raw/A84041000181C061
+topic write local/v1/birth/A84041000181C061
+topic write local/v1/conn/A84041000181C061
+
+user c01-demo
+topic write local/v1/raw/DEMO-01
+topic write local/v1/birth/DEMO-01
+topic write local/v1/conn/DEMO-01

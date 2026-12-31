@@ -2,11 +2,12 @@
 
 | 항목 | 내용 |
 |---|---|
-| 문서 버전 | v2.3 (최종 구현 반영) |
+| 문서 버전 | v2.4 (점검 반영) |
 | 작성일 | 2026-12-31 |
 | 작성 조직 | 시스템아키텍처팀 |
 | 기준 코드 | `github.com/tuchy81/myiotsimulator` `main` `ba12698` (`f0e201b` v1.0 1차 → `4c34ae3` v2.2 1.5차 + B09 허브 → `ce5ed08` B16 계약 2.0) |
-| 상위 문서 | `iiot-platform-architecture.md` (아키텍처 v2.4, 같은 폴더) |
+| 상위 문서 | `iiot-platform-architecture.md` (아키텍처 v2.5, 같은 폴더) |
+| 점검 | `AUDIT-2026-12-31.md` (같은 폴더). 그 보고서의 수정 설계 §1·§2·§5를 이 문서에 반영했다. 항목별 조치 결과는 보고서 §6 |
 | 대체 문서 | 구현 사양서 v2.2 (`../specs-v2.2/iiot-implementation-spec.md`), `INTERFACES-v2.2.md`·`INTERFACES-v2.3.md`, `B16-collector-generalization.md` (모두 이력으로 남김) |
 | 계약 버전 | `contract_ver = 2.0` (`ContractVersion.SUPPORTED = [2.0]`, N-1 없음 — B16 D-1a) |
 | 상태 | 검토용. 수치는 기본값 제안이며 파일럿 실측 후 확정 |
@@ -20,7 +21,9 @@
 - 상태 표기 **[구현]**·**[부분]**·**[설계]**·**[제안]**, 요구 수준 MUST·SHOULD·MAY는 아키텍처 문서 §0과 같다.
 - 수용 기준의 "확인" 열: **확인** = 파트 시험 스크립트·실기에서 기대대로 동작, **부분** = 일부 조건(짧은 시간, 소규모, 단위 시험만, 개발 대체)으로만 확인, **미확인** = 돌리지 않음. 근거는 파트 README의 수용 기준 표, `integration/` 실기, 커밋 메시지다.
 - 근거: 로컬 저장소의 파트 README·코드·스크립트를 직접 읽었다. 성능·장시간·TCK(B01)는 실행하지 않았으므로 해당 목표치는 모두 미검증이다.
-- 문서 간 우선순위: 계약 라이브러리 `shared/spec00-contract`(코드·스키마·시험 벡터) → 본 문서 → 파트 README → `build-support/CONVENTIONS.md`. 스펙 00–05 v1.x(`docs/specs-v1.0/`)는 이력이다.
+- 문서 간 우선순위: 계약 라이브러리 `shared/spec00-contract`(코드·스키마·시험 벡터) → 본 문서 → 파트 README → `build-support/CONVENTIONS.md`. 스펙 00–05 v1.x(`docs/specs-v1.0/`)와 `docs/specs-v2.2/`는 이력이다.
+- 용어는 `docs/glossary.md`의 표준 표기를 쓴다 (수집 드라이버 팩, 명령 링크 팩, 배포 에이전트, 레지스트리 미러, 간이 레지스트리). 버전별 변경은 저장소 루트 `CHANGELOG.md`.
+- 자동 시험 건수는 점검 조치 뒤 값이다 (C15 수용 202/0, P4 격리 e2e 52/0, 단위 시험). 연기 스크립트와 통합 실기(§9.3)는 점검 뒤 다시 돌리지 않았으므로 점검 전 값이다. 무엇을 돌렸고 무엇을 돌리지 않았는지는 점검 보고서 §6.1에 있다.
 
 ---
 
@@ -32,18 +35,19 @@
 
 | 경로 | 스펙 | 내용 | 언어 |
 |---|---|---|---|
-| `shared/spec00-contract/` | 00 (계약 2.0) | 계약 라이브러리 `iiot-contract`, 수집 SPI `iiot-collector-spi`(SPI `"2"`), 명령 링크 SPI `iiot-cmdlink-spi`(SPI `"1"`), `schemas/`(JSON 스키마 9종, 커넥터 스키마 프로파일 v1, 공용 시험 벡터) | Java |
+| `shared/spec00-contract/` | 00 (계약 2.0) | 계약 라이브러리 `iiot-contract`, 수집 SPI `iiot-collector-spi`(SPI `"2"`), 명령 링크 SPI `iiot-cmdlink-spi`(SPI `"1"`), `schemas/`(JSON 스키마 8종, 커넥터 스키마 프로파일 v1, 공용 시험 벡터) | Java |
 | `shared/dev-pki/` | — | 개발용 CA·인증서·서명 키 3종 (`out/`은 git 제외) | bash |
 | `l1-equipment/spec01-equipment-simulator/` | 01 (P1) | 설비 시뮬레이터, 프로토콜 서버 SPI | Java + Vue |
-| `l2-edge/host/spec02-deploy-agent/` | 02 (P2) | C15 `iiot-agent` 2.0.0, `bundlectl`, 모의 EST, 시험 키트, deb·골든 이미지 레시피 | Go |
-| `l2-edge/containers/spec03-edge-runtime/` | 03 (P3) | C01 수집 호스트·드라이버 팩, C02–C05, 명령 링크 팩, SDK 2종, 공통 배포 번들 3.0.0, 시험 키트 | Java |
+| `l2-edge/host/spec02-deploy-agent/` | 02 (P2) | C15 `iiot-agent` 2.1.0, `bundlectl`, 모의 EST, 시험 키트, deb·골든 이미지 레시피 | Go |
+| `l2-edge/containers/spec03-edge-runtime/` | 03 (P3) | C01 수집 호스트·드라이버 팩, C02–C05, 명령 링크 팩, SDK 2종, 공통 배포 번들 3.1.0, 시험 키트 | Java |
 | `l35-dmz/spec04-site-stack/` | 04 (P4) | 브로커 설정, C07, C08, C20, 사이트 콘솔(D1–D11), `iiot-site`, 엣지 스텁 | Java + Vue + Python |
 | `l4-it/spec05-kafka-area/` | 05 (P5) | Kafka, 토픽·ACL 카탈로그, Kafka 콘솔(K1–K10), `iiot-kafka`, 시험 키트 | Java + Vue |
 | `l4-it/hub-services/` | B09 | 허브 C09·C11·C12·C13·C14, `hub-common` | Java |
 | `l4-it/hub-stubs/` | — | C16(UNS)·C18(AAS) 자리 stub (허브 서비스 없이 쓰면 C09·C14 자리까지) | Java |
 | `integration/` | — | 전체 기동·확인, C15 경로, DinD 엣지 쌍 (`edges.sh`) | bash |
 | `build-support/` | — | 공용 Dockerfile(java, vue), 규약 | — |
-| `docs/` | — | 현재 문서 `specs-v2.3/`, 이력 `specs-v2.2/`·`specs-v1.0/`, 안내서 `guides/`, 매뉴얼 `manuals/` (`docs/README.md` 색인) | — |
+| `docs/` | — | 현재 문서 `specs-v2.3/`, 이력 `specs-v2.2/`·`specs-v1.0/`, 안내서 `guides/`(개발자 안내서 2종, 전환 절차서, 온보딩, 백업·복구, 문제 해결 색인), 매뉴얼 `manuals/`, 용어집 `glossary.md` (`docs/README.md` 색인) | — |
+| `CHANGELOG.md` | — | 버전별 변경 이력 | — |
 | `legacy/` | — | v0.2 MVP. 빌드하지 않음 | — |
 
 ### 1.2 빌드 규칙
@@ -67,10 +71,10 @@
 
 | 파트 | 포트 |
 |---|---|
-| P1 시뮬레이터 | 8090 (화면·API), 4840–4859 (OPC UA), 1502–1521 → 502–521 (Modbus), demo 프로토콜 서버 17000 (설정할 때) |
+| P1 시뮬레이터 | 8090 (화면·API), 4840–4859 (OPC UA), 1502–1521 → 502–521 (Modbus), demo 프로토콜 서버 7000부터 (컨테이너 안. `params.demo.port`로 켤 때만 열리고, 통합 스택에서는 호스트에 게시하지 않는다) |
 | P2 시험 키트 | 5001 (레지스트리), 8444 (모의 EST) |
 | P3 개발 모드 | 18883 (사이트 스텁 브로커), 8181 uplink · 8182 health · 8183 cmd · 8184 collector-opcua · 8185 사이트 스텁 |
-| P4 | 8883·8884·8885 (EMQX), 18083 (대시보드), 8443 (C20), 5000 (레지스트리), 3001 (사이트 콘솔) |
+| P4 | 8883·8885 (EMQX), 8443 (C20), 5000 (레지스트리), 3001 (사이트 콘솔). 개발 설치(`--dev`)에서만: 8884 (EMQX bridge 리스너), 18083 (EMQX 대시보드) |
 | P5 | 9093 (Kafka mTLS), 19092 (개발 PLAINTEXT, 기본 꺼짐), 3002 (Kafka 콘솔) |
 | 허브 stub | 3003 |
 | 허브 서비스 | 3004 C13 · 3005 C09 · 3006 C11 · 3007 C12 · 3008 C14 |
@@ -122,13 +126,18 @@
 | 대상 | 버전 |
 |---|---|
 | 계약 | `2.0` |
-| 공통 배포 번들 | `3.0.0` (`contractVer: "2.0"`, `minAgentVer: 2.0.0`) |
-| C15 `iiot-agent` | `2.0.0` |
+| 공통 배포 번들 | `3.1.0` (`contractVer: "2.0"`, `minAgentVer: 2.1.0`). 3.0.0과의 차이는 로컬 버스 계정뿐이다 (§2.3) |
+| C15 `iiot-agent` | `2.1.0` (3.0.0 번들도 받는다) |
 | 수집 호스트 `iiot/collector-host` | `3.0.0` (수집 SPI `"2"`만) |
 | C04 `iiot/cmd-agent` | `3.0.0` (명령 링크 SPI `"1"`) |
-| 공식 수집 드라이버 팩 `opcua`·`modbus`·`lora`·`demo` | `2.0.0` (`minHostVer: 3.0.0`) |
-| 공식 명령 링크 팩 `opcua`·`modbus`·`demo` | `2.0.0` (`minCmdVer: 3.0.0`) |
+| 공식 수집 드라이버 팩 `opcua`·`modbus`·`lora`·`demo` | `2.0.1` (`minHostVer: 3.0.0`). 2.0.0과 코드는 같고 재현 가능 빌드로 다시 낸 판 |
+| 공식 명령 링크 팩 `opcua`·`modbus`·`demo` | `2.0.1` (`minCmdVer: 3.0.0`) |
 | 다른 엣지 서비스 `agentVersion` (`EdgeVersion`) | `1.0.0` (그대로) |
+| P4 사이트 스택 모듈 (브리지, C20, C08, 콘솔) | `2.0.0` (콘솔 D1 구성요소 버전은 빌드 정보에서 읽는다) |
+| 라이브러리 Maven 좌표 `com.myiot:iiot-contract`·`iiot-collector-spi`·`iiot-cmdlink-spi` | `1.0.0` (고정) |
+
+- Maven 좌표의 `1.0.0`은 `includeBuild`로 묶기 위한 빌드 내부 좌표다. 외부 저장소에 게시하지 않으므로 올리지 않았고, **계약 버전(2.0)·SPI 버전(`"2"`, `"1"`)과 무관하다**. 호환성은 `ContractVersion.CURRENT`, 팩 매니페스트의 `spiVersion`, 번들의 `contractVer`·`minAgentVer`로만 판단한다. 라이브러리를 저장소 밖에 게시하게 되면 좌표를 계약 버전에 맞춘다 (2부 B06).
+- 올리는 순서 (MUST): 에이전트 2.1.0 → 번들 3.1.0. 3.1.0 번들은 2.0.0 에이전트가 `minAgentVer`로 거부한다 (종료 20).
 
 ---
 
@@ -186,14 +195,17 @@
 |---|---|---|---|
 | `local/v1/raw/{deviceId}` | C01 (`c01-{이름}`) | C03, C04(사전조건) | 배열 `[{tag, ts, value, quality}]` (변경분만) |
 | `local/v1/birth/{deviceId}` | C01 | C03 | `{deviceId, connector, tags:[{tag, type, engUnit}]}` |
-| `local/v1/conn/{deviceId}` | C01 | C03, C05 | `{deviceId, connected, ts, reason}` |
+| `local/v1/conn/{deviceId}` | C01 (수집 서비스가 응답하지 않으면 C05가 `connected=false`를 대신 발행) | C03, C05 | `{deviceId, connected, ts, reason}` |
 | `local/v1/sys` | C05 | C03 | `{ts, metrics:{…}}` |
 | `local/v1/cmd/req` | C03 | C04 | `cmd/req` 원문 (JWS) |
 | `local/v1/cmd/ack` | C04 | C03 | ACK JSON |
 | `local/v1/shadow/desired` | C03 | C05 | `shadow/desired` 원문 |
 | `local/v1/shadow/reported` | C05 | C03 | `shadow/reported` |
 
-- 계정: 번들 고정 `c01`(개발용), `c03`, `c04`, `c05` (`config/localbus/credentials/`, 모든 엣지 같은 값) + 드라이버마다 `c01-{이름}`(C15가 처음 한 번 만든 비밀번호를 `/var/lib/iiot/agent/localbus/`에 보관하고 `render/localbus/credentials/`에 씀).
+- 계정 (번들 3.1.0, 에이전트 2.1.0): `c03`(uplink), `c04`(cmd), `c05`(health)와 드라이버마다 `c01-{이름}`. **번들에는 계정 파일이 없다.** C15가 엣지마다 무작위 비밀번호를 처음 한 번 만들어 `/var/lib/iiot/agent/localbus/{계정}`(0600)에 보관하고, 적용 때마다 `render/localbus/credentials/{계정}`(0644, 컨테이너 uid 1001이 읽음)으로 쓴다. 고정 계정 `c01`은 없앴다 (MUST, 아키텍처 §11.5).
+- `localbus-render`는 `/etc/iiot-localbus-render/credentials/`의 파일만 계정으로 등록한다. 허용 이름은 `c03`, `c04`, `c05`, `c01-{name}`뿐이다.
+- 3.0.0 번들(고정 계정 파일 `config/localbus/credentials/c01`·`c03`–`c05`가 번들에 있음)은 에이전트 2.1.0에서도 그대로 돈다. 서비스가 번들의 파일을 쓰고, 에이전트는 렌더링만 더 한다.
+- 개발 모드(C15 없음)는 `dev/render/localbus/credentials/`의 개발용 고정 파일(`c03`·`c04`·`c05`·`c01-opcua` 등)과 `acl.drivers`를 같은 경로로 붙인다.
 - 드라이버 ACL (`render/localbus/acl.drivers`, C15 렌더링, 쓰기 줄 없음 — MUST):
 
 ```
@@ -203,7 +215,8 @@ topic write local/v1/birth/{deviceId}
 topic write local/v1/conn/{deviceId}
 ```
 
-- 기본 ACL `c04`: `read local/v1/cmd/req`, `write local/v1/cmd/ack`, `read local/v1/raw/+`. v2.2의 `cmd/write`·`cmd/result`·`cmd/alive`는 계약 2.0에서 없앴다.
+- 기본 ACL(로컬 버스 이미지 안, `c03`·`c04`·`c05` 블록만): `c04`는 `read local/v1/cmd/req`, `write local/v1/cmd/ack`, `read local/v1/raw/+`. `c05`는 `write local/v1/sys`·`shadow/reported`, `read conn/+`·`shadow/desired`에 더해 `write local/v1/conn/+`(대리 발행용). v2.2의 `cmd/write`·`cmd/result`·`cmd/alive`는 계약 2.0에서 없앴다.
+- `conn`의 끊김 보장: 수집 호스트는 종료 훅에서 모든 장치에 `connected=false, reason="collector stopped"`를 발행한다. 강제 종료처럼 훅이 돌지 못한 경우에는 C05가 그 수집 서비스의 `/internal/stats` 무응답 3회(15초)를 보고 그 드라이버의 장치를 `connected=false, reason="collector unreachable"`로 발행한다. 로컬 버스 Will은 계정 하나에 하나뿐이라 장치별로 쓰지 못한다.
 - 로컬 버스 이미지는 `localbus-render`로 passwd·acl을 만들고, SIGHUP을 받으면 다시 만든 뒤 Mosquitto에 SIGHUP을 넘긴다 (재시작 없음, B16-7). `localbus-render`는 `acl.drivers`의 허용 줄만 붙인다 (와일드카드·`pattern`·`cmd/*` 줄은 버림).
 - 큐 한도 10,000건. C03은 영속 세션(3,600초)으로 구독하고 PUBACK을 저널 커밋 뒤에 보낸다 (manual ack, Receive Maximum 1,000).
 
@@ -263,10 +276,11 @@ ACK: `commandId`, `stage`, `reasonCode`, `readbackValue`, `edgeTs`, `plcTs`, `ag
 |---|---|
 | `RECEIVED` | 수신 즉시 |
 | `REJECTED` | G4 또는 PLC 거부 |
-| `EXECUTED` | `CMD_DONE` 확인 |
+| `EXECUTED` | 핸드셰이크가 `CMD_DONE`까지 끝난 뒤 (ACK만 받은 시점이 아니다). `readbackValue`에 `CMD_RESULT`를 싣는다. 그다음이 재읽기다 |
 | `VERIFIED` | 재읽기 값과 `CMD_RESULT`가 허용오차 이내 |
 | `EXPIRED` | TTL 경과 |
 
+- 핸드셰이크 결과 규칙: 앞 요청의 `ACK`·`NAK`·`DONE`이 `ackTimeout` 안에 내려가지 않으면 새 요청을 쓰지 않고 `E_PLC_TIMEOUT`으로 끝낸다 (PLC 미실행 확정). 끝난 뒤 `CMD_REQ`를 내리다 난 오류는 이미 얻은 결과(`DONE`·`NAK`)를 바꾸지 않고 경고만 남긴다.
 - `reasonCode`: `E_SIG`, `E_TARGET`, `E_EXPIRED`, `E_DUP`, `E_WHITELIST`, `E_PRECONDITION`, `E_LOCAL_DISABLED`, `E_PLC_REJECT`, `E_PLC_TIMEOUT`, `E_READBACK`
 
 헬스 메트릭 (`NDATA _sys/*`, 60초, `SysMetrics`)
@@ -295,6 +309,7 @@ ACK: `commandId`, `stage`, `reasonCode`, `readbackValue`, `edgeTs`, `plcTs`, `ag
 | 하향 | `iiot.device.shadow.desired.{site}` | → `…/shadow/desired` (retain) | — | JSON 원본 |
 | 브리지 내부 | 리더 선출 | `iiot.bridge.leader.{site}` (파티션 1, 보존 1시간) | — | `ACQUIRED` 기록 (관찰용) |
 | 허브 | C09 | `iiot.std.{site}` | `asset_id` | Protobuf `hd.iiot.std.v1.StdRecord` |
+| 허브 | C12 | `iiot.device.state` (compact) | `{site}/{edgeNodeId}[/{deviceId}]` | JSON `StateRecord` (`kind`, `state`, `baseState`, `reason`, `bdSeq`, `maintenance`, `since`, …) |
 
 - 공통 헤더 9종: `site`, `groupId`, `edgeNodeId`, `deviceId`, `msgType`, `seq`, `brokerRecvTs`, `bridgeId`, `contractVer`. B02 헤더 `jid`·`tier`는 `iiot.raw`의 DDATA에만.
 - `iiot.std` 헤더: `contentType=application/x-protobuf;type=hd.iiot.std.v1.StdRecord`, `site`, `edgeNodeId`, `deviceId`, `contractVer` (+ 재처리분 `reprocessed=true`). 헤더가 없으면 1차 JSON `StdRecord`로 읽는다.
@@ -325,15 +340,17 @@ message StdRecord {
   "auth": "mtls",
   "topics": {
     "write": ["iiot.raw.HHI-D01-P03", "iiot.device.birth.HHI-D01-P03", "iiot.device.lifecycle",
-              "iiot.device.health", "iiot.cmd.result", "iiot.device.shadow.reported"],
-    "read": ["iiot.cmd.request.HHI-D01-P03", "iiot.device.shadow.desired.HHI-D01-P03"]
+              "iiot.device.health", "iiot.cmd.result", "iiot.device.shadow.reported",
+              "iiot.bridge.leader.HHI-D01-P03"],
+    "read": ["iiot.cmd.request.HHI-D01-P03", "iiot.device.shadow.desired.HHI-D01-P03",
+             "iiot.bridge.leader.HHI-D01-P03", "iiot.device.birth.HHI-D01-P03"]
   },
   "caCert": "-----BEGIN CERTIFICATE-----…",
   "contractVer": "2.0"
 }
 ```
 
-- 리더 토픽은 패키지 `topics`에 없고 카탈로그 ACL로만 준다 (계약 후보 `ConnectionPackage.bridgeTopics`).
+- Kafka 콘솔이 내보내는 패키지에는 계약 목록(`ConnectionPackage.bridgeTopics`: 쓰기 6, 읽기 2)에 더해 리더 토픽 `iiot.bridge.leader.{site}`(쓰기·읽기)와 스탠바이 BIRTH 캐시용 `iiot.device.birth.{site}`(읽기)가 **들어 있다** (P5 `ConnectionPackages.bridgeTopics`). 브리지와 사이트 콘솔은 이 둘이 없는 옛 패키지를 "쓰기 토픽 없음"·"읽기 토픽 없음"으로 거부한다. 계약 라이브러리의 목록에 올리는 것은 남은 후보다 (2부 B06).
 
 ### 2.6 IF-5 인증서 (EST, RFC 7030)와 등록 꾸러미
 
@@ -344,7 +361,7 @@ message StdRecord {
 | SAN | `URI:urn:iiot:{group_id}:{edge_node_id}` |
 | 키 | ECDSA P-256, clientAuth |
 | 유효기간 | 365일, 만료 30일 전 갱신 시도 |
-| 오류 | 401 토큰, 403 ID 불일치·폐기, 409 유효 인증서 있음, 429 갱신 횟수 초과(1시간 3회, `Retry-After`), 503 PKI 불가(`Retry-After: 300`, 토큰 미소모) |
+| 오류 | 401 토큰, 403 ID 불일치·폐기된 인증서·접속 금지 중인 엣지의 갱신, 409 유효 인증서 있음, 429 갱신 횟수 초과(1시간 3회, `Retry-After`), 503 PKI 불가(`Retry-After: 300`, 토큰 미소모) |
 
 등록 꾸러미 (`EnrollPack`, 스키마 `enroll-pack.schema.json`)
 
@@ -379,14 +396,14 @@ OCI 형식 공통
 - 서명: 같은 저장소의 `sha256-<hex>.sig` 태그, layer `application/vnd.dev.cosign.simplesigning.v1+json`, annotation `dev.cosignproject.cosign/signature` = base64(ECDSA P-256 / SHA-256 DER). payload의 digest가 대상과 같고 키로 서명이 맞으면 통과. 서명 layer가 여럿이면 하나만 통과해도 됨 (키 교체). payload의 `docker-reference`는 보지 않는다 (미러 주소가 다를 수 있음).
 - 종류 경계 (같은 드라이버 키로 서명하므로 MUST): 드라이버 저장소에 명령 링크 artifactType·layer·`cmdlink.yaml`·`kind: EdgeCommandLink`가 있거나 그 반대면 거부.
 
-`bundle.yaml` (3.0.0)
+`bundle.yaml` (3.1.0)
 
 ```yaml
 apiVersion: iiot/v2
 kind: EdgeBundle
-version: 3.0.0
+version: 3.1.0
 contractVer: "2.0"
-minAgentVer: 2.0.0
+minAgentVer: 2.1.0                                  # 로컬 버스 계정을 C15가 만든다 (3.0.0 은 2.0.0)
 services: [localbus, uplink, health, cmd]          # 정적 서비스만. collector-* 는 C15가 드라이버마다 만든다
 collectorHost:
   image: ${IIOT_REGISTRY}/iiot/collector-host@sha256:<CI가 채움>
@@ -397,8 +414,9 @@ driverTemplate: config/driver-service.tmpl.yaml
 cmdLinkTemplate: config/cmd-links.tmpl.yaml
 ```
 
-- 번들 디렉터리: `bundle.yaml`, `compose.yaml`(정적 4개, 이미지 다이제스트 고정), `config/`(`driver-service.tmpl.yaml`, `cmd-links.tmpl.yaml`, `driver-denylist.yaml`, `localbus/credentials/`), `trust/`(`cmd-sign-*.pub`, `driver-sign-*.pub` 각각 최대 2개).
+- 번들 디렉터리: `bundle.yaml`, `compose.yaml`(정적 4개, 이미지 다이제스트 고정), `config/`(`driver-service.tmpl.yaml`, `cmd-links.tmpl.yaml`, `driver-denylist.yaml` — 3.1.0부터 `localbus/credentials/` 없음, 번들에 비밀값 없음), `trust/`(`cmd-sign-*.pub`, `driver-sign-*.pub` 각각 최대 2개).
 - 드라이버 템플릿 (Go `text/template`, 변수 `Name Version Digest HostImage Cpus Memory`)이 만드는 서비스 (R12): 이미지 `{{.HostImage}}`, `networks: [edge-internal, edge-ot-{{.Name}}]`, `read_only: true`, `tmpfs: [/tmp]`, `user: "1001:1001"`, `oom_score_adj: 0`, `cpus`/`mem_limit` = 팩 값, 환경 `COLLECTOR_DRIVER`, `COLLECTOR_DRIVER_DIR=/opt/iiot/driver`, `COLLECTOR_CONFIG_DIR`, `LOCAL_BUS_USER=c01-{{.Name}}`, 볼륨 3개만(드라이버 디렉터리 ro, 커넥터 설정 ro, 비밀번호 파일 ro), 헬스체크·`depends_on: localbus`.
+- 정적 서비스의 계정 파일 마운트 (3.1.0): `uplink` ← `/opt/iiot/current/render/localbus/credentials/c03:/etc/iiot-localbus/c03:ro`, `cmd` ← `c04`, `health` ← `c05`. `localbus`는 `/opt/iiot/current/render/localbus:/etc/iiot-localbus-render:ro`만 붙인다.
 - 명령 링크 템플릿 (변수 `.Links = [{Name, Version, Digest}]`): 링크가 있으면 `cmd` 서비스의 `environment.CMD_LINKS`와 `volumes`(`/opt/iiot/cmdlinks/{name}/{hex}:/opt/iiot/cmdlinks/{name}:ro`)만 덧씌우고, 없으면 `services: {}` (R13).
 
 `edge-config.yaml` (`iiot/v2`, 스키마 `edge-config.schema.json`)
@@ -410,8 +428,8 @@ edgeNodeId: WELD-EDGE-012          # 인증서 CN과 같아야 함
 groupId: HHI-D01-P03
 ring: ring-25
 brokerUrl: mqtts://mqtt.p03.local:8883
-profiles: [core, cmd]              # core, cmd 만 (conn-* 거부)
-journal: { retainHours: 72, replayFactor: 5, rewindSeconds: 10, commitMs: 1000 }
+profiles: [core, cmd]              # core, cmd (+ 상용 SW용 vendor-*). conn-* 는 거부
+journal: { retainHours: 72, replayFactor: 5, rewindSeconds: 10, commitMs: 1000 }   # commitMs → .env IIOT_JOURNAL_COMMIT_MS
 drivers:      [ { name: opcua } ]  # version 을 비우면 엣지 ring 태그
 commandLinks: [ { name: opcua } ]
 uplink: { subscribeCmd: true, tagGroups: [] }   # 선택 (B02)
@@ -437,7 +455,7 @@ devices:
 | 단계 | 내용 | 실패 시 |
 |---|---|---|
 | 구조 `structure` | `iiot/v1`, 1.x 필드(`nodeId`, `address`, `words`, `field`, `allowWrite`…), 알 수 없는 필드, `conn-*` 프로파일 | 필드별 사유 (예 `field nodeId is not allowed in iiot/v2; use addr`), 변환 안내 |
-| 공통 `check` | ID·중복·태그 이름·`type`, `connector` ∈ `drivers` ∪ {`vendor`}, `command.link` ∈ `commandLinks`, `command.base` 필수, 화이트리스트, `commandLinks`는 `cmd` 프로파일과 명령 있는 장치 필요. **프로토콜 이름을 모른다** | 거부 |
+| 공통 `check` | ID·중복·태그 이름·`type`, `connector` ∈ `drivers` ∪ {`vendor`}, `command.link` ∈ `commandLinks`, `command.base` 필수, 화이트리스트(항목마다 `commandCode`·`tag`·`min`·`max` 필수 — 스키마 `required`에도 있음), 프로파일 ∈ {`core`, `cmd`} ∪ `vendor-*`, `commandLinks`는 `cmd` 프로파일과 명령 있는 장치 필요. **프로토콜 이름을 모른다** | 거부 |
 | 팩 스키마 `validate(c, edge, catalog)` | 장치(`command` 제외) → 드라이버 팩 스키마, `{endpoint, base, params, deviceParams}` → 링크 팩 스키마 | 장치·경로별 사유 (`devices[PLC-07]` / `params.unitId`) |
 
 - 검사 지점: 콘솔 게시·검증(3단계 모두, catalog = D11이 미러에서 읽은 팩), C15 동기화(팩을 푼 뒤 3단계), `bundlectl push-config`(1·2단계), `driver-tck`·`cmdlink-tck`(예시 장치), `bundlectl push-driver`·`push-cmdlink`(스키마 존재·프로파일).
@@ -478,23 +496,23 @@ devices:
 |---|---|---|
 | `/etc/iiot/certs/` | 엣지 인증서·키(개발 PEM) | C15 → `uplink`(ro), `cmd`(인증서만) |
 | `/etc/iiot/trust/` | `cmd-sign-*.pub`, `cosign.pub`, `driver-sign-*.pub`, `ca-roots.pem` | 골든 이미지·C15 → `cmd`(ro), C15 |
-| `/etc/iiot/local/cmd-switch` | 로컬 명령 스위치 (`enabled`일 때만 켜짐) | 현장 조작(`iiot-agent local cmd-switch`) → `cmd`(ro) |
+| `/etc/iiot/local/cmd-switch` | 로컬 명령 스위치 (`enabled`일 때만 켜짐). 설치물(deb, 골든 이미지)은 `disabled`로 만들고 이미 있으면 건드리지 않는다 | 현장 조작(`iiot-agent local cmd-switch`) → `cmd`(ro) |
 | `/opt/iiot/releases/{번들 다이제스트}/`, `/opt/iiot/current` | 풀린 번들 + `render/` | C15 |
 | `/opt/iiot/current/render/connectors/{deviceId}.yaml` | 장치별 커넥터 설정 (= `devices[]` 원소 그대로) | C15 → `collector-*`, `cmd`(ro) |
 | `/opt/iiot/current/render/uplink.yaml` | 엣지 설정 `uplink` 블록 원문 (없으면 `{}`) | C15 → `uplink`(ro) |
 | `/opt/iiot/current/render/compose.drivers.yaml`, `compose.cmd.yaml` | 드라이버 서비스, cmd 덧씌움 | C15 → compose |
-| `/opt/iiot/current/render/localbus/{acl.drivers, credentials/c01-*}` | 드라이버 계정·ACL | C15 → `localbus`(디렉터리 ro), `collector-*`(자기 비밀번호 파일 ro) |
+| `/opt/iiot/current/render/localbus/{acl.drivers, credentials/{c03,c04,c05,c01-*}}` | 로컬 버스 계정(0644)·드라이버 ACL | C15 → `localbus`(디렉터리 ro), `uplink`·`cmd`·`health`·`collector-*`(자기 계정 파일 하나만 ro) |
 | `/opt/iiot/drivers/{name}/{hex}/`, `/opt/iiot/cmdlinks/{name}/{hex}/` | 풀린 팩 (드라이버별 현재·직전, 링크별 최근 2개) | C15 → `collector-{name}`, `cmd`(ro) |
 | `/var/lib/iiot/buffer/` | 업링크 저널 | `uplink` |
 | `/var/lib/iiot/cmd/` | 명령 이력 (24시간) | `cmd` |
-| `/var/lib/iiot/agent/` | `state.json`, 로컬 버스 비밀번호 | C15 |
+| `/var/lib/iiot/agent/` | `state.json`, 로컬 버스 계정 보관소 `localbus/{계정}`(0600, 엣지마다 다른 값) | C15 |
 | `/run/iiot/host-metrics.json` | 호스트·컨테이너 지표 (헬스 주기 20초) | C15 → `health`(ro) |
 | `/run/iiot/status/edge-status.json` | 수집·업링크·명령 상태 (5초) | `health` → C15(`ui`, `status`) |
 | `/run/iiot/agent.lock` | 동기화·적용·갱신 잠금 (flock) | C15 데몬·CLI |
 | `/var/log/iiot-agent-audit.log` | 로컬 변경 감사 기록 (JSON 한 줄 `{ts, user, op, args, result}`) | C15 |
 | `/dev/tpmrm0` | TPM | `uplink`만 (compose에서 주석 처리, 미구현) |
 
-- `.env` 키는 7개뿐이다: `IIOT_REGISTRY`, `IIOT_BROKER_URL`, `COMPOSE_PROFILES`, `IIOT_JOURNAL_RETAIN_HOURS`, `IIOT_JOURNAL_REPLAY_FACTOR`, `IIOT_JOURNAL_REWIND_SECONDS`, `IIOT_CONTRACT_VER`.
+- `.env` 키는 8개뿐이다 (`BundleSpec.ENV_KEYS`): `IIOT_REGISTRY`, `IIOT_BROKER_URL`, `COMPOSE_PROFILES`, `IIOT_JOURNAL_RETAIN_HOURS`, `IIOT_JOURNAL_REPLAY_FACTOR`, `IIOT_JOURNAL_REWIND_SECONDS`, `IIOT_JOURNAL_COMMIT_MS`(엣지 설정 `journal.commitMs`, 번들이 `uplink` 환경변수로 넘김), `IIOT_CONTRACT_VER`.
 - `host-metrics.json` 필드 (`HostMetrics`, 스키마 `host-metrics.schema.json`): `ts`, `cpuPct`, `memPct`, `disk{rootPct, bufferPct}`, `clockOffsetMs`, `dockerVer`, `deployRev`, `configRev`, `certDaysLeft`, `unhealthy`, `restarts`, `containers[{name, state, health, restarts}]`, `lastLocalOp`, `deployerVer`, `imageVer`.
 - `edge-status.json` (`EdgeStatus`, 스키마 `edge-status.schema.json`): `ts`, `edgeNodeId`, `uplink{brokerConnected, hostStateOnline, journalState, backlogRows, …B02 필드}`, `collectors[{service, driver, driverVer, devices[{deviceId, connected, reason, lastCollectTs, tags, tagsGood, ratePerSec, errCnt}]}]`, `cmd{localEnabled, received, verified, rejected, last}`, `health{lastSysTs, shadowVersion}`. `ts`가 15초보다 오래되면 C15는 "상태 정보 지연"을 표시한다 (MUST).
 - 서비스 간 HTTP (`edge-internal`, 호스트 게시 없음): `GET /internal/stats`(C05가 C03·C01·C04에서 수집), `POST /internal/settings`(섀도 적용). 수집 호스트 응답 `CollectorApi.Stats`, C04 응답 `CmdStatus`(+ `last`, 링크별 상태).
@@ -502,7 +520,7 @@ devices:
 ### 2.9 IF-8 운영 지표·콘솔
 
 - Prometheus 텍스트, `/actuator/prometheus`, 공통 라벨 `site`·`component`·`instance`, 이름 `iiot_{component}_{대상}_{단위}`.
-- 콘솔 인증은 운영 OIDC(Keycloak), 개발은 설정 파일 사용자(`admin`·`operator`·`viewer`). 역할 `viewer` < `operator` < `admin`. 변경 동작은 누가·언제·무엇을 감사 기록한다. (MUST)
+- 콘솔 인증은 운영 OIDC(Keycloak), 개발은 설정 파일 사용자(`admin`·`operator`·`viewer`). 역할 `viewer` < `operator` < `admin`. 변경 동작은 누가·언제·무엇을 감사 기록한다. (MUST) 사이트 콘솔의 범위와 예외는 §6.6.
 
 ### 2.10 계약 라이브러리 구성
 
@@ -614,7 +632,7 @@ devices:
 
 ---
 
-## 4. P2 엣지 배포 에이전트 C15 (스펙 02, `iiot-agent` 2.0.0)
+## 4. P2 엣지 배포 에이전트 C15 (스펙 02, `iiot-agent` 2.1.0)
 
 ### 4.1 패키지
 
@@ -629,8 +647,8 @@ devices:
 | `internal/policy` | R1–R13, compose 파일 합치기, cmd 덧씌움 합치기 |
 | `internal/render` | `.env`, 커넥터 파일, `uplink.yaml`, `compose.drivers.yaml`, `compose.cmd.yaml`, `localbus/`, 신뢰 키 |
 | `internal/oci`, `internal/est`, `internal/estmock`, `internal/keys`, `internal/state`, `internal/tui`, `internal/dockerx`, `internal/testvectors` | OCI 클라이언트·서명, EST 클라이언트·모의 서버, 키 공급자(TPM 자리 + PEM), 상태 기계, 대시보드, docker 실행, 공용 벡터 찾기 |
-| `packaging/` | systemd 유닛, deb, 골든 이미지 레시피(`build-golden-image.sh`, `daemon.json`, `nftables.conf` — 실행하지 않음) |
-| `testkit/` | 프로젝트 `iiot-agent-kit`: registry(5001), mock-est(8444), edge-host(DinD), `kit.sh`, 번들 `hello`·`hello2`, 설정 v2·v1, `tests/acceptance.sh` |
+| `packaging/` | systemd 유닛, deb(`build-deb.sh` — 버전 기본값은 코드의 `version.Version`), 골든 이미지 레시피(`build-golden-image.sh`, `daemon.json`, `nftables.conf` — 실행하지 않음). 설치물은 로컬 명령 스위치를 `disabled`로 만든다 |
+| `testkit/` | 프로젝트 `iiot-agent-kit`: registry(5001), mock-est(8444), edge-host(DinD), `kit.sh`(이미지 태그는 `KIT_TAG`, 기본 `dev`), 번들 `hello`·`hello2`, 설정 v2·v1, `tests/acceptance.sh` |
 
 ### 4.2 CLI
 
@@ -640,12 +658,12 @@ iiot-agent [--root DIR] [--dev] <명령>
        enroll --pack -|FILE [--plain-http] [--health-gate 120|240s] [간격 옵션] [--no-sync]   0/10/11/12/20/30
        enroll --edge <id> --registry <h:p> --ra <url> [--token -]   예전 방식
        reenroll --pack -|FILE        같은 ID, 새 키·새 인증서 (저널·릴리스 유지)
-       unenroll [--purge] [--yes]    33 = 확인 문구 불일치
+       unenroll [--purge] [--yes]    33 = 확인 문구 불일치. --purge: 인증서·상태·릴리스·저널에 더해 /opt/iiot/drivers·cmdlinks, /var/lib/iiot/cmd, 로컬 버스 계정 보관소, iiot-edge 프로젝트의 이름 있는 볼륨을 지우고 cmd-switch 를 disabled 로
 조회   status [--json] [--watch] | ui [--once] | cert show | config show [--rendered] | logs [서비스] [-f]
        driver ls|show NAME | cmdlink ls|show NAME | diag --out FILE | version
 변경   sync [--check] [--retry-failed] [--json]   0/20/21/23 (--check: 0 변경 없음, 1 변경 있음)
        rollback | renew [--if-due] [--rekey] (24 = EST 429) | endpoint set [--registry] [--ra] (31)
-       local cmd-switch on|off|show (32 = SSH 세션) | driver rollback NAME | cmdlink rollback NAME
+       local cmd-switch on|off|show (32 = 원격 세션: SSH 환경변수, 부모 프로세스 사슬의 sshd, logind REMOTE=1) | driver rollback NAME | cmdlink rollback NAME
        driver install --file PACK --dev | cmdlink install --file PACK --dev   (개발 빌드 전용)
        run                           데몬 (systemd)
 ```
@@ -667,7 +685,7 @@ iiot-agent [--root DIR] [--dev] <명령>
 
 ### 4.3 경로·상태
 
-- `/etc/iiot/agent.yaml`(레지스트리, RA, 간격, `dev`), `/var/lib/iiot/agent/state.json`(상태 `ENROLLED`·`SYNCING`·`RUNNING`·`DEGRADED`·`ROLLED_BACK`, 적용 조합 `(deployRev, configRev, drivers{}, cmdlinks{})`, `pending`, `failed`, `rejected`, `rejectedDrivers`, `rejectedCmdLinks`, `failedDrivers`, `failedCmdLinks`, `renewHistory`, `lastSyncEndTs`).
+- `/etc/iiot/agent.yaml`(레지스트리, RA, 간격, `dev`), `/var/lib/iiot/agent/state.json`(상태 `UNENROLLED`(등록 전·해제 뒤)·`ENROLLED`·`SYNCING`·`RUNNING`·`DEGRADED`·`ROLLED_BACK`·`CONFIG_INVALID`(받은 엣지 설정이 검사에 걸려 기존 조합으로 도는 중), 적용 조합 `(deployRev, configRev, drivers{}, cmdlinks{})`, `pending`, `failed`, `rejected`, `rejectedDrivers`, `rejectedCmdLinks`, `failedDrivers`, `failedCmdLinks`, `renewHistory`, `lastSyncEndTs`).
 - `--root DIR`(`IIOT_ROOT`)는 모든 절대 경로 앞에 붙는 시험용 접두어다.
 
 ### 4.4 동기화·적용
@@ -679,9 +697,9 @@ iiot-agent [--root DIR] [--dev] <명령>
 | 3 수집 드라이버 팩 | `drivers` → `version` 또는 `ring` 태그 → 다이제스트 → 번들 `trust/driver-sign-*.pub`로만 서명 검증 → 종류 → `driver.yaml` v2 → 스키마 필수 → 거부 목록 → `/opt/iiot/drivers/{name}/{hex}/` |
 | 4 명령 링크 팩 | `commandLinks`(cmd 프로파일일 때만) → 같은 순서, `cmdlink.yaml`(`reviewers ≥ 2`, `minCmdVer`) → `/opt/iiot/cmdlinks/{name}/{hex}/` |
 | 5 팩 스키마 검사 | 풀린 팩의 스키마로 엣지 설정 3단계 검사. 위반이면 20, 기존 조합 유지 (S3-33) |
-| 6 렌더링 | `.env`, 커넥터 파일, `uplink.yaml`, `compose.drivers.yaml`, `compose.cmd.yaml`, `localbus/`, 신뢰 키 |
+| 6 렌더링 | `.env`(8개 키), 커넥터 파일, `uplink.yaml`, `compose.drivers.yaml`, `compose.cmd.yaml`, `localbus/`(계정 `c03`·`c04`·`c05`·`c01-{이름}`을 보관소에서 읽거나 새로 만들어 `credentials/`에, `acl.drivers`), 신뢰 키 |
 | 7 정책 | 합친 결과(`compose.yaml` + 두 덧씌움)에 R1–R13. 같은 서비스가 두 파일에 있으면 거부 |
-| 8 로컬 버스 | `render/localbus`가 바뀌었으면 **`up` 전에** `docker kill -s HUP` → 10초 안에 새 계정으로 `mosquitto_sub` 접속 확인(27·0 성공) → 실패 때만 `restart localbus` + 경고 |
+| 8 로컬 버스 | `render/localbus`가 바뀌었으면 **`up` 전에** `docker kill -s HUP` → 10초 안에 새 계정으로 `mosquitto_sub` 접속 확인(27·0 성공) → 실패 때만 `restart localbus` + 경고. 재시작으로도 안 되면 헬스 게이트 실패와 같이 다룬다: 실패 기록(`lastApply`, `failed`)을 남기고 직전 조합으로 롤백 (`ROLLED_BACK`, 종료 21). 되돌릴 조합이 없으면 `DEGRADED` + 종료 21 |
 | 9 기동 | 이미지 레지스트리 고정 확인 → `current` 링크 교체(`up` 직전, 실패 시 되돌림) → `pull` → `up -d --wait --wait-timeout {gate} --remove-orphans` (`-f compose.yaml -f render/compose.drivers.yaml -f render/compose.cmd.yaml`) → 꺼진 프로파일 컨테이너 삭제 → `/opt/iiot` 마운트 컨테이너 중 바뀐 것 재시작 |
 | 10 헬스 게이트 | 실패한 컨테이너가 바뀐 드라이버 서비스뿐이면 그 드라이버만, `cmd`뿐이고 링크가 바뀌었으면 바뀐 링크만 직전 다이제스트로 (21). 그 밖은 직전 릴리스로 롤백 |
 
@@ -698,7 +716,7 @@ iiot-agent [--root DIR] [--dev] <명령>
 | `push-bundle --dir --ref --key [--no-policy]` | 정책 검사 뒤 서명 게시 |
 | `push-config --file --ref --key [--no-validate]` | 구조·공통 검사 뒤 서명 게시 |
 | `push-driver (--dir\|--file) --registry --key [--ring]` / `verify-driver --ref --pub [--host-ver]` | `driver.yaml` v2 + 스키마 필수 + `cmdlink.yaml` 없음 |
-| `push-cmdlink …` / `verify-cmdlink --ref --pub [--cmd-ver]` | `cmdlink.yaml`(reviewers ≥ 2) + 스키마 필수 + `driver.yaml` 없음 |
+| `push-cmdlink …` / `verify-cmdlink --ref --pub [--cmd-ver]` | `cmdlink.yaml`(reviewers ≥ 2 — `--no-validate`로도 1인 검수 링크는 게시할 수 없다) + 스키마 필수 + `driver.yaml` 없음 |
 | `migrate-config --file [-o]` | `iiot/v1` → `iiot/v2`. 0 문제 없음 / 3 고칠 곳 있음 / 1 오류 |
 | `policy`, `verify` | 정책 검사, 서명 검증 |
 
@@ -708,7 +726,7 @@ iiot-agent [--root DIR] [--dev] <명령>
 - 값의 출처: `state.json`, `host-metrics.json`, `edge-status.json`, Docker(`inspect`, `stats`), 인증서 파일. 상태는 색과 함께 글자로도 쓴다.
 - 키: ↑↓ Tab Enter Esc `s`(동기화) `r`(갱신) `x`(재시작) `l` `d` `?` `q`. 변경 키는 root(euid 0)에서만 보이고 동작하며 감사 기록에 남는다. 터미널이 아니거나 `--once`면 한 번 출력하고 0.
 
-### 4.7 수용 기준 (`testkit/tests/acceptance.sh`, **PASS 177 / FAIL 0**, 2026-12-31)
+### 4.7 수용 기준 (`testkit/tests/acceptance.sh`, **PASS 202 / FAIL 0**, 2026-12-31, 에이전트 2.1.0)
 
 확인 환경: DinD 엣지 호스트, 시험 키트 `hello`·`hello2` 번들(busybox 흉내 localbus·cmd), 간격 단축(health 5초, 게이트 30초). 운영 기본값(120초 게이트, 5분 동기화) 장시간 시험은 아님.
 
@@ -767,16 +785,16 @@ iiot-agent [--root DIR] [--dev] <명령>
 | `edge-common` | 공용 jar | `LocalBus`, `ConnectorFiles`, `ModbusCodec`, `InternalApi`, `CollectorApi`, `driver/`(`DriverLoader` 격리 로더, `DeviceContext`) |
 | `localbus` | `iiot/mosquitto` | C02. 계정·ACL, `localbus-render`, SIGHUP 재적재 진입점 |
 | `collector-host` | `iiot/collector-host` 3.0.0 | C01. 프로토콜 코드 없음. 수집 SPI `"2"` 팩 하나를 격리 클래스 로더(부모 = SPI + JDK만)로 올림 |
-| `drivers/{opcua,modbus,lora}` | 공식 수집 팩 2.0.0 | 각각 `build/driver/driver.tar.gz` (스키마 포함) |
+| `drivers/{opcua,modbus,lora}` | 공식 수집 팩 2.0.1 | 각각 `build/driver/driver.tar.gz` (스키마 포함) |
 | `driver-sdk/` | `example-driver`(`demo`), `driver-tck`, `driver-pack.gradle.kts`, `pack.sh` | 드라이버 제작 도구. 안내서 `docs/guides/driver-developer-guide.md` |
 | `uplink` | `iiot/uplink-agent` | C03. 저널, Sparkplug, B02 |
 | `cmd-agent` | `iiot/cmd-agent` 3.0.0 | C04. G4, 명령 링크 적재, 핸드셰이크(`cmdlink-host`), 이력 |
-| `cmdlinks/{opcua,modbus,demo}` | 공식 명령 링크 팩 2.0.0 | 필드 I/O만 |
+| `cmdlinks/{opcua,modbus,demo}` | 공식 명령 링크 팩 2.0.1 | 필드 I/O만 |
 | `cmdlink-sdk/` | `cmdlink-host`(로더·`LinkHandshake`·`Readback`), `cmdlink-tck`(L1–L8, 핸드셰이크 5종, 가짜 PLC), 포장 도구 | 링크 제작 도구. 안내서 `docs/guides/cmdlink-developer-guide.md` |
 | `health-agent` | `iiot/health-agent` | C05. `_sys/*`, 섀도, `edge-status.json` |
 | `testkit` | `iiot/edge-testkit` | 사이트 스텁, 명령 서명기, 저널 검사기, 정책 검사, 가짜 PLC |
-| `bundle/` | 공통 배포 번들 3.0.0 원본, `ci/build-bundle.sh` | §2.7 |
-| `dev/` | `compose.dev.yaml`, `up.sh`, `smoke.sh`, 커넥터 예 | C15 없이 실행 (개발 프로파일 `conn-opcua`·`conn-modbus`·`conn-lora`·`conn-demo`, `dev-sim`·`dev-fakeplc`·`dev-stub`) |
+| `bundle/` | 공통 배포 번들 3.1.0 원본, `ci/build-bundle.sh` | §2.7 |
+| `dev/` | `compose.dev.yaml`, `up.sh`, `smoke.sh`, 커넥터 예, `render/localbus/`(개발용 고정 계정·`acl.drivers`) | C15 없이 실행 (개발 프로파일 `conn-opcua`·`conn-modbus`·`conn-lora`·`conn-demo`, `dev-sim`·`dev-fakeplc`·`dev-stub`) |
 
 | 서비스 | 프로파일 | 네트워크 | 자원 (운영 번들) | `oom_score_adj` | `read_only` |
 |---|---|---|---|---|---|
@@ -789,7 +807,7 @@ iiot-agent [--root DIR] [--dev] <명령>
 ### 5.2 C01 수집 호스트와 드라이버 팩
 
 - 기동 검사: `COLLECTOR_DRIVER_DIR`(`/opt/iiot/driver`)의 `driver.yaml`(apiVersion `iiot/v2`, 이름, spiVersion `"2"`, minHostVer ≤ 3.0.0, native, 자원) — 실패하면 기동하지 않는다 (C15 검사의 2차 방어). SPI 1 팩토리도 거부.
-- 커넥터 파일 중 `connector == COLLECTOR_DRIVER`인 장치만, 장치마다 전용 스레드. 기동·재연결 때 `birth` → `conn(true)`, 주기마다 **변경된 태그만** `raw` 1건, 끊기면 `conn(false, reason)` 뒤 1–30초 지수 백오프. `ts`는 엣지 수신 시각(LoRa는 LNS 수신 시각). 1.x 필드·알 수 없는 필드가 있는 커넥터 파일은 읽지 않는다.
+- 커넥터 파일 중 `connector == COLLECTOR_DRIVER`인 장치만, 장치마다 전용 스레드. 기동·재연결 때 `birth` → `conn(true)`, 주기마다 **변경된 태그만** `raw` 1건, 끊기면 `conn(false, reason)` 뒤 1–30초 지수 백오프. 종료 훅에서 모든 장치에 `conn(false, "collector stopped")`를 발행한다. `ts`는 엣지 수신 시각(LoRa는 LNS 수신 시각). 1.x 필드·알 수 없는 필드가 있는 커넥터 파일은 읽지 않는다.
 - 호스트가 맡는 것: 로컬 버스 토픽·계약 JSON, 주기·백오프, 변경분 판정, 선언 타입 변환, 구독형 드라이버 값의 주기 묶음. 드라이버는 `poll()` 또는 `subscribe(sink)`로 프로토콜만 다룬다. 드라이버 예외(LinkageError 포함)는 그 장치만 재연결한다.
 - 공식 팩: `opcua`(구독형, 1g, `addr` = NodeId, `params.security ∈ [none]`), `modbus`(폴링형, 512m, `addr` = 레지스터 번호 문자열, `params.words`, `endpoint tcp://host:port` 또는 `params.host`·`port`·`unitId`), `lora`(구독형, 512m, `addr` = JSON 필드 경로, `params.brokerUrl`·`topicFilter`·`devEui`·`expectedIntervalSec`·`missFactor`), `demo`(SDK 예제, `addr` = sine·counter·toggle).
 - `/internal/stats` = `CollectorApi.Stats`(service, driver, driverVer, hostVer, devices[…], errCount).
@@ -799,7 +817,7 @@ iiot-agent [--root DIR] [--dev] <명령>
 | 항목 | 구현 |
 |---|---|
 | ID | 인증서 SAN에서 `{G}`·`{E}` |
-| 저널 | `seg-YYYYMMDDHH.db` + `cursor.db`. WAL, NORMAL, 1초 또는 500건(그리고 PUBACK 대기 50건 또는 100ms)마다 커밋. 행 id = `jid`(10,000 단위 예약, FULL). 행 상태 0–3 |
+| 저널 | `seg-YYYYMMDDHH.db` + `cursor.db`. WAL, NORMAL, `commitMs`(기본 1초, `IIOT_JOURNAL_COMMIT_MS` → `uplink.journal.commit-ms`) 또는 500건마다 커밋. PUBACK이 기다리고 있으면 50건 또는 `commitMs / 10`(기본 100ms)마다. 행 id = `jid`(10,000 단위 예약, FULL). 행 상태 0–3 |
 | 상태 | `LIVE`, `HOLD`(연결 끊김·STATE offline), `REPLAY`, `CONGESTED`(ack 방식에서 S1 이상 또는 윈도우 포화) |
 | Sparkplug | NBIRTH(seq 0, bdSeq, Rebirth, `_sys/*` 정의) → DBIRTH(alias, engUnit, Quality) → DDATA(alias, 256KB 초과 분할) → DDEATH. NCMD Rebirth면 전부 재발행. Will = NDEATH(QoS 1), 재접속 1–60초 + 지터 ±20%. NBIRTH에 없는 `_sys/*`가 나오면 BIRTH 재발행 |
 | ack / 커서 방식 | `data/ack`를 한 번이라도 받으면 ack 방식(meta에 저장). 아니면 커서 방식(되감기 `rewindSeconds`). ack 대상 송신 뒤 10분 무응답이면 커서 방식 |
@@ -813,7 +831,7 @@ iiot-agent [--root DIR] [--dev] <명령>
 ### 5.4 C04 명령 에이전트 3.0.0과 명령 링크
 
 - 시작 때 `CMD_LINKS`의 각 이름에 대해 `/opt/iiot/cmdlinks/{name}/lib/*.jar`를 전용 클래스 로더(부모 = 명령 링크 SPI + JDK)로 올리고 `ServiceLoader<CommandLinkFactory>`에서 같은 이름 하나를 찾는다. `cmdlink.yaml`을 다시 검사한다. 못 올리면 헬스 DOWN (C15가 그 링크만 롤백).
-- 처리: `RECEIVED` → G4(1 서명·kid, 2 대상, 3 만료, 4 중복, 5 로컬 스위치, 6 화이트리스트, 7 사전조건) → 프로토콜 중립 핸드셰이크(`CMD_REQ=false` 정리 → `CMD_SEQ`·`CODE`·`VALUE` 쓰기 → `CMD_REQ=true` → `ACK`/`NAK` 대기(`ackTimeoutMs`, 기본 2초) → `EXECUTED` → `DONE` 대기(10초) → `CMD_RESULT` 읽기) → `readTag` 재읽기 → `VERIFIED`(재읽기와 `CMD_RESULT` 모두 허용오차 이내) 또는 `E_READBACK`.
+- 처리: `RECEIVED` → G4(1 서명·kid, 2 대상, 3 만료, 4 중복, 5 로컬 스위치, 6 화이트리스트, 7 사전조건) → 프로토콜 중립 핸드셰이크(`CMD_REQ=false` 정리 — 앞 요청의 `ACK`·`NAK`·`DONE`이 내려갈 때까지 기다리고, `ackTimeoutMs` 안에 안 내려가면 쓰지 않고 `E_PLC_TIMEOUT` → `CMD_SEQ`·`CODE`·`VALUE` 쓰기 → `CMD_REQ=true` → `ACK`/`NAK` 대기(`ackTimeoutMs`, 기본 2초) → `DONE` 대기(10초) → `CMD_RESULT` 읽기 → `CMD_REQ=false`) → `EXECUTED` 발행 → `readTag` 재읽기 → `VERIFIED`(재읽기와 `CMD_RESULT` 모두 허용오차 이내) 또는 `E_READBACK`.
 - 장치마다 직렬 실행기(한 번에 한 명령), 기다리다 TTL이 지나면 `EXPIRED`. HB_EDGE는 명령 영역이 있는 장치마다 1초에 한 번 (C04가 멈추면 멈춘다).
 - 사전조건 현재값: 로컬 버스 `raw` 최근값 → 없거나 수집 주기 × 2보다 오래됐거나 BAD·비수치면 링크 `readTag`로 PLC에서 읽음 (B16 D-9).
 - 중복 기록: 검사 1–3을 통과한 `commandId`를 바로 이력에 남긴다 (5–7에서 거부된 것을 같은 ID로 다시 보내면 `E_DUP`). 이력 24시간 (`/var/lib/iiot/cmd`).
@@ -822,6 +840,7 @@ iiot-agent [--root DIR] [--dev] <명령>
 ### 5.5 C05 헬스·섀도
 
 - `host-metrics.json` + 각 서비스 `/internal/stats` + `local/v1/conn`을 모아 60초마다 `local/v1/sys`. 수집기 주소는 커넥터 파일의 `connector`마다 `http://collector-{connector}:8080`.
+- 수집 서비스의 `/internal/stats`가 3회 연속(15초) 응답하지 않으면 그 드라이버의 장치마다 `local/v1/conn/{deviceId}`에 `connected=false, reason="collector unreachable"`를 발행한다 (계정 `c05`의 `conn/+` 쓰기, §2.3).
 - 섀도: `scanIntervalMs`(장치별)와 `logLevel`만 적용, 나머지는 `NOT_ALLOWED`. reported `{version, ts, applied, rejected, agentVersion}`.
 - 5초마다 `edge-status.json`을 임시 파일 → rename으로 쓴다.
 
@@ -832,9 +851,9 @@ iiot-agent [--root DIR] [--dev] <명령>
 | `build` | 이미지 5종 + 시험 키트, 수집 팩 4종(driver-tck PASS 확인), 명령 링크 팩 3종(cmdlink-tck) |
 | `push` | `$REGISTRY/iiot/<name>:<version>`, 다이제스트를 `out/digests.env`에 |
 | `drivers` / `cmdlinks` | 드라이버 서명 키로 `bundlectl push-driver`·`push-cmdlink --ring $RING`, `verify-*` |
-| `assemble` | 다이제스트 고정 `bundle.yaml`·`compose.yaml`, `config/`, `trust/` |
+| `assemble` | 다이제스트 고정 `bundle.yaml`·`compose.yaml`, `config/`(계정 파일 없음), `trust/` |
 | `check` | `policy-check --final`, `bundlectl policy` |
-| `publish` | `iiot/edge-bundle:v3.0.0`·`:ring-5`에 cosign 키로 서명 게시, `verify` |
+| `publish` | `iiot/edge-bundle:v3.1.0`·`:ring-5`에 cosign 키로 서명 게시, `verify` |
 
 ### 5.7 수용 기준
 
@@ -859,8 +878,8 @@ iiot-agent [--root DIR] [--dev] <명령>
 | S3-16 | 번들 정책 위반 0 | 확인 | 단위 + CI `check` |
 | S3-17 | 시각 오차 → 지표 | 부분 | 단위 |
 | S3-18 | LoRa 100개 | 부분 | 단위·TCK만 |
-| F12–F20 (B02) | netem, 브리지 정지, `kill -9`, ack 차단, 50대 백필, 저널 100% | 부분 | 단위만 (`uplink` 47건: `JournalTest`, `AckFlowTest`, `FlowTest`, `UplinkEngineTest`). 실행 시험 미실행 |
-| S3-31 | 기존 3종을 팩으로, IF-1 재통과 | 부분 | 단위·TCK(collector-host 9, opcua 1, modbus 3, lora 3, driver-tck 9). 개발 모드 연기 미실행 |
+| F12–F20 (B02) | netem, 브리지 정지, `kill -9`, ack 차단, 50대 백필, 저널 100% | 부분 | 단위만 (`uplink` 48건: `JournalTest`, `AckFlowTest`, `FlowTest`, `UplinkEngineTest`). 실행 시험 미실행 |
+| S3-31 | 기존 3종을 팩으로, IF-1 재통과 | 부분 | 단위·TCK(collector-host 11, opcua 1, modbus 3, lora 3, driver-tck 9). 개발 모드 연기 미실행 |
 | S3-19 (재) | 드라이버 추가 → SIGHUP, 재시작 0 | 확인 | localbus + 통합(S6-07) |
 | S3-23 / S3-37 | 다른 장치·`cmd/*` 발행 → ACL 거부, SPI에 쓰기 API 없음 | 확인 | localbus (허용 밖 줄 거부 로그, c03은 raw만 받음) + driver-tck T7 |
 | S3-32 | 변환한 v2 설정으로 같은 raw·birth | 부분 | 단위 (`HostSpi2Test`, 팩 시험). 설비 대비 비교 미실행 |
@@ -869,9 +888,10 @@ iiot-agent [--root DIR] [--dev] <명령>
 | S3-36 | 수집 호스트·C04 코드에서 프로토콜 이름 0건 | 확인 | grep |
 | S3-38 / S3-39 | 링크 팩 거부, 링크만 롤백 | 확인 | P2 |
 | S3-40 | C04 강제 종료 → 3초 안 HB_EDGE 정지 | 미확인 | 구조상 C04만 HB_EDGE를 씀. 실측 없음 |
+| S3-41 | 로컬 버스 엣지별 계정 (번들 3.1.0): ① 번들 tar에 `credentials/`가 없다 ② 두 엣지의 `c03` 비밀번호가 다르다 ③ 드라이버 컨테이너가 `c01` 또는 남의 `c01-{이름}`으로 접속하면 인증 실패 | 부분 | ① P3 단위(`TestkitTest.assembledBundleHasNoLocalBusCredentials`, `Contract20FilesTest`) + 번들 CI `assemble`·`check`가 credentials를 거부 ② P2 수용 시험: 계정 5개 값이 서로 다른 무작위(hex 48자), 보관 0600·렌더링 0644. 실제 엣지 둘의 값을 비교하지는 않음 ③ localbus 이미지 실행: 금지 이름 `c01` 파일 무시, 남의 계정으로 인증 실패. 번들 3.1.0을 엣지 쌍에 적용한 실기는 미실행 (아키텍처 §11.5) |
 
 - 하지 않은 것: TPM·PKCS#11(C03은 PEM만, `/dev/tpmrm0` 주석), OPC UA 보안(None만), `vendor-*` 어댑터, B02 백필 묶음 전송(행 1개 = DDATA 1건), 섀도 `config.uplink`, 링 승격·자동 롤백, B16 이후 `dev/smoke.sh` 재실행, R9의 `uplink` 적용.
-- 파트 README의 단위 시험 표에는 v2.3에서 지운 `CommandAreaDriverTest`·`DriverWritePathTest`가 남아 있다 (아키텍처 §15 X23). 실제 C04 시험은 `CommandAgentTest`, `CommandLinkPathTest`, `CommandLinkLoaderTest`, 링크 팩 `OpcUaCommandLinkTest`·`ModbusCommandLinkTest`·`DemoCommandLinkTest`, `cmdlink-tck` `HandshakeScenariosTest`다.
+- C04 시험은 `CommandAgentTest`, `CommandLinkPathTest`, `CommandLinkLoaderTest`, 링크 팩 `OpcUaCommandLinkTest`·`ModbusCommandLinkTest`·`DemoCommandLinkTest`, `cmdlink-tck` `HandshakeScenariosTest`다.
 
 ---
 
@@ -881,17 +901,19 @@ iiot-agent [--root DIR] [--dev] <명령>
 
 | 구성요소 | 이미지 | 포트 (호스트) |
 |---|---|---|
-| C06 사이트 브로커 | `emqx/emqx:5.8.3` | 8883 edge, 8884 bridge, 8885 ext, 18083 관리 |
+| C06 사이트 브로커 | `emqx/emqx:5.8.3` | 8883 edge, 8885 ext. 8884 bridge(브리지·콘솔·예외 어댑터가 사이트 안에서 씀)와 18083 관리는 개발 설치(`--dev`)에서만 호스트에 게시 |
 | C07 브리지 (`bridge`, 선택 `bridge-b`) | `iiot/bridge:dev` | 8081 관리 (게시 안 함) |
 | C20 | `iiot/est-proxy:dev` | 8443 |
 | C08 (프로파일 `ext`) | `iiot/ext-adapter:dev` | — |
 | 콘솔 API / 화면 / DB | `iiot/site-console-api`, `iiot/site-console-ui`, `postgres:16-alpine` | 3001 (화면) |
-| 레지스트리 (Harbor 미러 대신) | `registry:2` | 5000 |
+| 레지스트리 미러 (운영은 그룹 Harbor의 복제본) | `registry:2` | 5000 |
 | 스텁 Kafka·엣지 스텁 (프로파일 `stubs`) | `apache/kafka:3.9.0`, `iiot/edge-stub:dev` | — |
 
 ### 6.2 설치 `install/iiot-site`
 
-- `site.yaml`이 설치의 유일한 입력이자 브로커 설정의 원본이다 (`render.py` → `emqx.conf`, `acl.conf`, `.env`). 명령: `install [--dev] [--stubs]`, `render`, `status`, `logs`, `down [-v]`, `compose`, `edge …`, `cmdlink …`.
+- `site.yaml`이 설치의 유일한 입력이자 브로커 설정의 원본이다 (`render.py` → `emqx.conf`, `acl.conf`, `.env`). 명령: `install -f site.yaml [--dev] [--stubs] [--no-build]`, `render -f site.yaml [--dev]`(설정만 `.render/`에 만든다), `status`(컨테이너 상태), `logs [서비스]`(최근 200줄), `down [-v]`, `compose …`, `edge …`, `cmdlink …`.
+- **운영 설치 거부 규칙** (`--dev` 없는 `install`·`render`, 아키텍처 §11.7): ① 비밀값 `EMQX_DASHBOARD_PASSWORD`·`EMQX_API_SECRET`·`CONSOLE_DB_PASSWORD`·`CONSOLE_INTERNAL_TOKEN`·`BRIDGE_ADMIN_TOKEN`을 `site.yaml`의 `secretsFile`(권한 0600, `KEY=VALUE`, 상대 경로는 `site.yaml` 기준) 또는 같은 이름의 환경변수로 받는다 (파일이 먼저). 없거나 개발 기본값과 같거나 8–128자 ASCII(공백·따옴표·역슬래시 없음)가 아니면 거부 ② 콘솔 사용자 `CONSOLE_USERS`는 `secretsFile`로만(환경변수 불가) `이름:{bcrypt}해시:역할[,…]`. 평문, 개발 계정(`admin:admin` 등), 모르는 역할, admin 없음은 거부 ③ `ra.mode: dev`와 `--stubs` 거부 ④ `ca.key`를 마운트하지 않고 18083·8884를 호스트에 게시하지 않는다 (둘 다 `compose/compose.dev.yaml`에 있고 `--dev`에서만 덧붙임). 거부 사유를 항목별로 stderr에 쓰고 종료 코드 2, `.render/`를 만들거나 고치지 않는다. 통과하면 `.render/.env`를 0600으로 쓴다. 콘솔도 `IIOT_INSTALL_PROFILE=dev`가 아니면 평문·개발 비밀번호 사용자로 기동하지 않는다. 규칙 시험 16건 (실제 운영 설치 기동은 미실행).
+- 환경변수: `IIOT_PKI_DIR`, `IIOT_REPO_ROOT`, `IIOT_DOCKER_LOCK`, `HOST_PORT_EDGE`·`EXT`·`EST`·`REGISTRY`·`CONSOLE`(+ `--dev`에서 `HOST_PORT_BRIDGE`·`DASHBOARD`), `IIOT_SITE_SUBNET`, `IIOT_SITE_RENDER_DIR`, 시험용 `CONSOLE_DRIFT_INTERVAL_MS`·`BRIDGE_TRACE_TTL_MS`.
 - `bridge.instances: 2` → `BRIDGE_HA_MODE=kafka` + 프로파일 `bridge-ha`(`bridge-b`). `edgeEndpoints.{registry, ra, hosts}` → 등록 꾸러미 값.
 - 마법사 6단계: 사전 점검 → 브로커 적용 → Kafka 연결(접속 패키지) → PKI 연결 → Harbor 미러 → 사후 점검(콘솔 안 스텁 엣지 `CHECK-EDGE-999`로 등록부터 Kafka ack까지).
 
@@ -907,7 +929,7 @@ iiot-agent [--root DIR] [--dev] <명령>
 
 ### 6.4 C20 (`com.myiot.site.est`)
 
-- 검사: 토큰(401) → CN = 토큰 엣지(403) → 기존 유효 인증서(409) → 갱신 횟수(429, 구르는 1시간 3회, `cert_event`의 reenroll OK로 셈) → 발급. CSR에 OU·SAN이 있으면 등록값과 같아야 함. ECDSA P-256만(아니면 400). PKI 불가 503.
+- 검사 (`simpleenroll`): 토큰(401) → CN = 토큰 엣지(403) → 기존 유효 인증서(409) → 발급. (`simplereenroll`): 제시한 인증서 폐기 여부(403) → **엣지 접속 금지 `edge_ban` 여부(403, `cert_event`에 `BANNED`)** → 갱신 횟수(429, 구르는 1시간 3회, `cert_event`의 reenroll OK로 셈) → 발급. CSR에 OU·SAN이 있으면 등록값과 같아야 함. ECDSA P-256만(아니면 400). PKI 불가 503.
 - 토큰 사용 기록: `token_id`, `key_fp`(CSR 공개키 SHA-256), `remote_addr`. 등록·토큰·기록은 콘솔 DB를 직접 읽고 쓴다 (`Registry` 인터페이스).
 - `ra.mode: dev` → 개발 CA 서명(365일, `EST_VALIDITY_OVERRIDE`로 단축 가능). `ra.mode: pki` → 가정한 REST 계약 `POST {pkiUrl}/certificates` (미검증).
 
@@ -919,17 +941,19 @@ iiot-agent [--root DIR] [--dev] <명령>
 
 | 묶음 | 기능 |
 |---|---|
-| 인증·감사 | 설정 파일 사용자·세션 로그인, 역할 3종, `/api/**`의 GET이 아닌 요청 전부 감사 (거부도 FAIL로) |
-| 간이 레지스트리 | 엣지 등록(`{부서}-EDGE-{3자리}`), 토큰(1회용·24시간, 해시만), 엣지 설정 편집·검증·게시(`iiot/edge-config/{소문자}:current` + 서명), CSV 올리기(v2 열), JSON 내보내기 |
+| 인증·감사 | 설정 파일 사용자·세션 로그인, 역할 3종. `/api/**`의 GET·HEAD·OPTIONS가 아닌 요청을 감사한다 (역할 부족으로 거부된 것도 FAIL로). 로그인·로그아웃은 `LOGIN`·`LOGOUT`으로, CSV 올리기(`config/import-csv`)도 기록한다. 예외: 상태를 바꾸지 않는 `…/config/validate`, 서비스 간 `/api/internal/**` |
+| 간이 레지스트리 | 엣지 등록(`^[A-Z0-9]+(-[A-Z0-9]+)*-EDGE-[0-9]{3}$`, 이미 있는 ID면 409), 토큰(1회용·24시간, 해시만), 엣지 설정 편집·검증·게시(`iiot/edge-config/{소문자}:current` + 서명), CSV 올리기(v2 열), JSON 내보내기 |
 | 등록·폐기 (v2.2) | `POST /api/edges/{edge}/pack`(꾸러미, `Cache-Control: no-store`), `POST …/reissue`(폐기 → 브로커 반영 → 새 꾸러미, `X-Revoked-Serials`), `POST …/revoke`, `DELETE /api/edges/{edge}`(admin, 인증서 폐기 후 삭제), `enrollState`(`NONE`·`PENDING`·`EXPIRING`·`USED`·`EXPIRED`·`REVOKED`) |
-| 폐기 반영 (개발 대체) | EMQX `DELETE /clients/edge-{E}` + `POST /banned`(clientid·username) + DB `edge_ban`. 새 인증서가 살아 있으면 3초 주기로 해제 |
+| 폐기 반영 (개발 대체) | EMQX `DELETE /clients/edge-{E}` + `POST /banned`(clientid·username) + DB `edge_ban`. 3초 주기 점검(sweep)은 금지 뒤에 **토큰 등록(`action = 'enroll'`)으로 발급된** 유효 인증서가 있을 때만 해제한다. 갱신(`reenroll`) 발급은 해제 조건이 아니고, 금지 중에는 C20이 갱신을 403으로 거부한다. 인증서 한 장 폐기(D7, `POST /api/certs/{serial}/revoke`)도 그 엣지에 금지를 건다 (아키텍처 §11.6) |
+| 예외 소스 (ext) | 계정 등록·비밀번호 변경(길이 검사를 DB 갱신보다 먼저)·중지·다시 사용. 중지는 계정을 지우지 않고 EMQX `banned`(username)로 막은 뒤 붙어 있는 세션을 끊고 가상 엣지 규칙을 뺀다. 다시 사용하면 금지를 푼다. 삭제도 세션을 끊고 금지 항목을 지운다 |
+| 구성요소 버전 (D1·D2) | 빌드 정보에서 읽는다 (P4 2.0.0. 빌드 정보가 없는 옛 이미지는 `-`) |
 | 팩 카탈로그 D11 | `GET /api/drivers[/{name}]`, `GET /api/cmdlinks[/{name}]` — 미러를 OCI API로 읽어 종류·서명(`driver-sign-*.pub`)·스키마·쓰는 엣지 수. 캐시 30초 |
 | 설정 검증 (B16) | `EdgeConfigValidator.check(yaml, edge, catalog)` + groupId = 사이트. `Validation{valid, errors, needsMigration, issues[scope, path, message]}`. `publish`는 미러를 반드시 다시 읽음 |
 | 변환 (B16) | `POST /api/edges/{edge}/config/migrate[?apply=true]` → `{changed, yaml, problems, validation, applied}` |
 | 브로커 운영 (v1.1) | 설정 어긋남 검사(5분)·되돌리기, 한도 변경(`site.yaml` 줄 편집), retained 조회·삭제(허용 범위), 세션 큐 비우기, 흐름 추적, 라이선스·접속 수 경보 |
 | 화면 D1–D11 | 설치 점검, 엣지, 브로커, 브리지, 인증서, 배포, 미러, 예외 소스, 경보·감사, 팩 카탈로그 |
 
-- `iiot-site edge add|config put|validate|publish|config migrate [--apply]|pack [-o]|list|show|revoke|reissue|login|remove`, `iiot-site cmdlink list|show`, `edge driver list|show` — 콘솔 REST를 감싼 Python(표준 라이브러리) CLI. 쿠키 `~/.config/iiot-site/session.cookies`(600). 403이면 종료 3.
+- `iiot-site edge login [--user U] [--password-stdin]|logout|whoami|add|config put|config get [-o]|config migrate [--apply] [-f] [-o]|validate [-f]|publish|pack [-o]|list|show|revoke [--reason]|reissue [-o]|remove [--yes]`, `iiot-site cmdlink list|show [--json] [--refresh]`, `edge driver list|show` — 콘솔 REST를 감싼 Python(표준 라이브러리) CLI. 콘솔 주소 `IIOT_SITE_CONSOLE`(기본 `http://localhost:3001`), 계정 `IIOT_SITE_USER`·`IIOT_SITE_PASSWORD` 또는 `~/.config/iiot-site/cli.conf`(600), 쿠키 `~/.config/iiot-site/session.cookies`(600). 종료 코드 0 성공 / 1 콘솔 오류(검증 실패 포함) / 2 사용법 / 3 인증·권한.
 
 ### 6.7 엣지 스텁 (`testkit/edge-stub`)
 
@@ -941,8 +965,8 @@ iiot-agent [--root DIR] [--dev] <명령>
 |---|---|
 | 단독 스모크 `testkit/smoke/smoke.sh` | **PASS 120 / FAIL 0** (2026-12-01, v1.1. v2.2·B16 뒤 전체 재실행 기록 없음) |
 | HA 스모크 `testkit/smoke/ha-smoke.sh` | **PASS 19 / FAIL 0** (2026-12-31, 151초) |
-| 격리 e2e `testkit/edge-v22/e2e.sh` | **PASS 46 / FAIL 0** (2026-12-31, B16 반영 후, 68초) |
-| 단위 | bridge·est-proxy·ext-adapter·console:api(`B16ConsoleTest` 31건 포함)·edge-stub 통과 |
+| 격리 e2e `testkit/edge-v22/e2e.sh` | **PASS 52 / FAIL 0** (2026-12-31, 점검 반영 후 — 금지 중 갱신 403·`BANNED`, 재발급 뒤 해제, 409, 감사 기록 포함) |
+| 단위 | bridge·est-proxy·ext-adapter·console:api 43·est-proxy 13·bridge 64·ext-adapter 20·edge-stub 18건, 설치 도구(`render.py`) 규칙 시험 16건 통과 (2026-12-31 점검 뒤) |
 
 | # | 시험 | 확인 | 근거 |
 |---|---|---|---|
@@ -976,8 +1000,8 @@ iiot-agent [--root DIR] [--dev] <명령>
 | 구성 | 내용 |
 |---|---|
 | Kafka | `apache/kafka:3.9.0` KRaft. 단일 노드(RF 1, 기본) 또는 겸용 3노드(RF 3, minISR 2). 리스너 CLIENT 9093·INTERNAL 9092·CONTROLLER 9094 모두 mTLS. StandardAuthorizer, 기본 거부, 자동 생성 끔 |
-| 카탈로그 | `catalog/topics.yaml`(공용 8 + 사이트별 8), `acls.yaml`(운영), `acls.dev.yaml`(개발 덧씌움: `dev-test`, stub용 `c09-ingest` 확장), `sites.yaml`(콘솔이 관리, git 제외) |
-| 설치 도구 | `install/iiot-kafka install -f kafka-area.yaml [--apply]`, `onboard {site} -o 파일`, `check`, `down [-v]`, `testkit …` |
+| 카탈로그 | `catalog/topics.yaml`(공용 8 + 사이트별 8), `acls.yaml`(운영), `acls.dev.yaml`(개발 덧씌움: `dev-test`, stub용 `c09-ingest` 확장. `kafka-area.yaml`의 `devOverlay: true`일 때만 합친다 — 키가 없으면 false이고, 저장소의 개발용 `kafka-area.yaml`·`kafka-area.3node.yaml`은 true로 적어 두었다. 운영은 false), `sites.yaml`(콘솔이 관리, git 제외) |
+| 설치 도구 | `install/iiot-kafka install -f kafka-area.yaml [--apply] [--no-build]`, `render -f kafka-area.yaml`(`compose/.env`만), `apply`(카탈로그 적용 = `/api/install/apply`), `onboard {site} -o 파일`, `check`, `status`, `logs [서비스]`, `down [-v]`, `help`, `testkit …`(`raw-gen`, `cmd-pub`, `catalog-check`, `jid-check`). 환경변수 `CONSOLE_URL`, `CONSOLE_USER`·`CONSOLE_PASSWORD`, `IIOT_CATALOG_DIR_HOST`, `IIOT_KAFKA_SUBNET` |
 | 콘솔 | Spring Boot + PostgreSQL 16, Vue 3. K1–K10. 계정 분리: 평소 `kafka-console`(읽기 전용), 유지보수 `kafka-console-maint`, 관리자 인증서는 동작 중에만 (`ADMIN_CREDENTIAL_USE` 기록) |
 
 | 주체 | 쓰기 | 읽기 | 그룹 |
@@ -1003,8 +1027,8 @@ iiot-agent [--root DIR] [--dev] <명령>
 | K5 | 계정·ACL | admin |
 | K6 | 컨슈머 그룹·랙, 오프셋 재설정 | viewer (재설정 admin) |
 | K7 | 레코드 뷰어(alias → 이름, `jid`·`tier`·Protobuf std 표시), 키 흐름 추적 | operator |
-| K8 | DLQ·미매핑, 레코드 삭제, 폐기 엣지 키 정리 | operator (삭제 admin) |
-| K9 | 스키마 (Apicurio 선택, 미실행) | viewer |
+| K8 | DLQ·미매핑(미매핑은 C09의 `unmappedMetrics` 헤더로 메트릭별 집계 — 한 레코드에 메트릭이 여럿이라 합이 레코드 수를 넘을 수 있다), 레코드 삭제, 폐기 엣지 키 정리 | operator (삭제·키 정리 admin) |
+| K9 | 스키마 — "StdRecord (JSON)"·"StdRecord (Protobuf)" 포함, 시험 벡터는 숨김 (Apicurio 선택, 미실행) | viewer |
 | K10 | 경보·감사 | viewer (확인 operator) |
 
 ### 7.3 시험 키트
@@ -1013,7 +1037,7 @@ iiot-agent [--root DIR] [--dev] <명령>
 
 ### 7.4 수용 기준
 
-- 단위 51건(catalog-core 22, console:api 21, testkit 8) 통과 (v2.2). 연기 `install/test/smoke-test.sh` 173개 확인은 v1.1 기준이고 v2.2 변경 뒤 다시 돌리지 않았다 (기대값만 고침). 3노드 `failover-test.sh`는 v1.0 항목. 화면은 헤드리스 Chromium으로 K1–K10을 열어 봄 (운영 조작 버튼은 누르지 않음).
+- 단위 54건(catalog-core 22, console:api 24, testkit 8) 통과 (2026-12-31 점검 뒤). 연기 `install/test/smoke-test.sh` 173개 확인은 v1.1 기준이고 v2.2 변경 뒤 다시 돌리지 않았다 (기대값만 고침). 3노드 `failover-test.sh`는 v1.0 항목. 화면은 헤드리스 Chromium으로 K1–K10을 열어 봄 (운영 조작 버튼은 누르지 않음).
 
 | # | 시험 | 확인 |
 |---|---|---|
@@ -1053,19 +1077,31 @@ iiot-agent [--root DIR] [--dev] <명령>
 
 | 서비스 | 규칙 |
 |---|---|
-| C09 | birth 토픽을 매번 처음부터 읽어 alias 표(최대 30초 대기 뒤 raw 처리 시작). 계약 위반만 DLQ(`E_HEADER`, `E_MSG_TYPE`, `E_CONTRACT_VER`, `E_DECODE`, `E_METRIC_NAME`, `E_NO_TIMESTAMP`, `E_VALUE`, `E_QUALITY`, `E_TYPE`). 바인딩은 메트릭 ts 시점(`valid_from ≤ ts < valid_to`, C13 `/api/bindings/export` 캐시). 미매핑은 `iiot.unmapped`(`NO_BINDING`·`NO_BIRTH`). `iiot.registry.change`의 `metric_binding` UPSERT면 그 원천만 재처리(`reprocessed=true`), `POST /api/reprocess`. 현재값 캐시는 `is_historical` 제외. 배치 출력 확인 뒤 커밋 |
+| C09 | birth 토픽을 매번 처음부터 읽어 alias 표(최대 30초 대기 뒤 raw 처리 시작). 계약 위반만 DLQ(`E_HEADER`, `E_MSG_TYPE`, `E_CONTRACT_VER`, `E_DECODE`, `E_METRIC_NAME`, `E_NO_TIMESTAMP`, `E_VALUE`, `E_QUALITY`, `E_TYPE`). 바인딩은 메트릭 ts 시점(`valid_from ≤ ts < valid_to`, C13 `/api/bindings/export` 캐시). 미매핑은 `iiot.unmapped`(`NO_BINDING`·`NO_BIRTH`). `iiot.registry.change`의 `metric_binding` UPSERT면 그 원천의 `NO_BINDING`만 재처리(`reprocessed=true`), 늦게 온 DBIRTH면 이 인스턴스가 표시해 둔 그 장치의 `NO_BIRTH` 미매핑을 재처리(표시는 메모리에만, 장치 10,000개·1시간 한도), 수동은 `POST /api/reprocess`. 계약 위반은 **레코드당 DLQ 1건**(헤더 `sourceMetric` = 위반 메트릭 쉼표 목록, `dlqMetricCount`, `dlqReason` = 첫 위반). 헤더 `contractVer`가 없는 레코드는 통과시킨다 (1.x 브리지가 없으므로). birth 토픽과 `iiot.registry.change`는 컨슈머 그룹 없이 전 파티션을 assign해 읽는다 (birth는 처음부터, registry는 끝에서 — 기동과 재접속 때 C13 REST로 전체 적재) — 그룹 `c09-ingest-birth`·`c09-ingest-registry-*`는 더 없다. 다중 인스턴스에서도 alias 표가 온전하고 고아 그룹이 남지 않는다. 값 없는 DBIRTH 메트릭은 std·unmapped 레코드를 만들지 않는다. 지표 `iiot_c09_dlq_metrics_total`, `/api/overview`에 `noBirthDevices`·`noBirthReprocessRuns`. 현재값 캐시는 `is_historical` 제외. 배치 출력 확인 뒤 커밋 |
 | C13 | `asset_node`(5단, `AST-6자리`), `std_metric`, `metric_binding`(유효기간, 겹침 거부, `POST /api/bindings/{id}/close`), `uns_policy`, `aas_binding`, `change_log`(아웃박스 → `iiot.registry.change` key `테이블:PK`). 바인딩 0건이면 `C13_SEED_FILE`(stub `bindings.yaml`). `C13_READ_ONLY=true`면 변경 403 |
 | C11 | `edge`·`enroll_token`·`cert`·`cert_event`(콘솔과 같은 열), C20 `Registry` 모양 REST, 섀도 desired(`scanIntervalMs`·`logLevel`만, version 증가, 아웃박스), reported 저장·`inSync` |
-| C12 | OFFLINE = NDEATH(현재 bdSeq) 또는 180초 무수신, DEGRADED = `plc_conn` false·`unhealthy_cnt` > 0·`CONGESTED`·`buffer_full_warn`·`uplink_mode` ≠ S0·`cert_days_left` < 7, MAINTENANCE = `PUT /api/state/{site}/{edge}/maintenance`. 재기동 시 compact 토픽으로 복원 |
+| C12 | OFFLINE = NDEATH(현재 bdSeq) 또는 180초 무수신, DEGRADED = `plc_conn` false·`unhealthy_cnt` > 0·`CONGESTED`·`buffer_full_warn`·`uplink_mode` ≠ S0·`cert_days_left` < 7, MAINTENANCE = `PUT /api/state/{site}/{edge}/maintenance`. 재기동 시 compact 토픽으로 복원. 레코드 key는 `{site}/{E}` 또는 `{site}/{E}/{D}`. 상태 변경은 발행 ack가 확인된 뒤에 확정한다 (발행 실패 시 다음 주기에 다시 낸다, 지표 `iiot_c12_publish_errors_total`). 헬스가 다시 오면 엣지 사유(DEGRADED 등)와 무관하게 장치의 `HEALTH_TIMEOUT`을 푼다 |
 | C14 | `ON CONFLICT DO UPDATE` upsert, 키 `asset_id + metric_id + ts_ms`, 배치 안 중복 합침, `TimeSeriesSink` 인터페이스. `GET /api/series`, `/api/overview` |
+
+REST (모두 `/api` 아래. 조회는 `HUB_OPEN_READ=true`면 열림, 변경은 HTTP Basic operator 이상)
+
+| 서비스 | 조회 | 변경 |
+|---|---|---|
+| C13 :3004 | `/assets[/{id}]`, `/metrics`, `/bindings[/{id}]`, `/bindings/export`, `/uns-policies`, `/aas-bindings`, **`/changes?after=`**(아웃박스 변경 목록) | `POST·PUT·DELETE /assets`, `/metrics`, `/bindings`, `POST /bindings/{id}/close`, `PUT·DELETE /uns-policies/{metricId}`, `/aas-bindings/{assetId}/{metricId}` |
+| C09 :3005 | `/overview`, **`/latest`**(현재값 캐시) | `POST /reprocess`, **`POST /bindings/reload`**(C13에서 바인딩 캐시 다시 읽기) |
+| C11 :3006 | `/edges[/{edge}]`, `/edges/{edge}/shadow`, **`/shadows`**, **`/audit?limit=`**, C20용 `/registry/…`(edges, tokens, certs) | `POST·PUT /edges`, `POST /edges/{edge}/tokens`, `PUT /edges/{edge}/shadow/desired`, `POST /certs/{serial}/revoke`, `/registry/…`(tokens claim·release, certs, events) |
+| C12 :3007 | `/state` | `PUT /state/{site}/{edge}/maintenance` |
+| C14 :3008 | `/overview`, `/series` | — |
+
+- 단독 실행: `deploy/compose.yaml`의 외부 네트워크 기본값은 `IT_NETWORK=iiot-it`다 (Kafka 영역이 만드는 망 이름과 같다). stub `deploy/`도 같다.
 
 ### 8.3 허브 stub (`l4-it/hub-stubs`, 3003)
 
-- C16(UNS)·C18(AAS) 자리. `STUB_HUB_SERVICES=true`면 stub의 C09·C14를 끄고 `STUB_C13_URL`에서 UNS 경로·AAS 참조를 30초마다 읽는다. `iiot.std`는 `contentType`으로 Protobuf·JSON을 가린다. `is_historical`은 현재값을 갱신하지 않는다. API: `/api/overview`, `/api/std/latest`, `/api/uns`, `/api/aas/shells[/{id}/submodels/OperationalData]`.
+- C16(UNS)·C18(AAS) 자리. `STUB_HUB_SERVICES=true`면 stub의 C09·C14를 끄고 `STUB_C13_URL`에서 UNS 경로·AAS 참조를 30초마다 읽는다. `iiot.std`는 `contentType`으로 Protobuf·JSON을 가린다. `is_historical`은 현재값을 갱신하지 않는다 (첫 값이어도 넣지 않는다). API: `/api/overview`, `/api/std/latest`, `/api/uns`, `/api/aas/shells[/{id}/submodels/OperationalData]`.
 
 ### 8.4 수용 기준 (B09)
 
-- 단위 32건(hub-common 3, c09 9, c11 4, c12 6, c13 6, c14 4) 통과. DB·REST 스모크 `deploy/smoke-db.sh` **PASS 30 / FAIL 0** (PostgreSQL 16 + 컨테이너 5개, Kafka 없이). Testcontainers는 쓰지 않는다 (C14 upsert는 H2로 단위 시험).
+- 단위 43건(hub-common 5, c09 15, c11 4, c12 9, c13 6, c14 4) 통과 (2026-12-31 점검 뒤), hub-stub 3건. DB·REST 스모크 `deploy/smoke-db.sh` **PASS 30 / FAIL 0** (PostgreSQL 16 + 컨테이너 5개, Kafka 없이). Testcontainers는 쓰지 않는다 (C14 upsert는 H2로 단위 시험).
 
 | 기준 | 확인 | 근거 |
 |---|---|---|
@@ -1094,7 +1130,7 @@ iiot-agent [--root DIR] [--dev] <명령>
 | 5 | 허브: `IIOT_HUB_SERVICES=1`(기본)이면 허브 서비스 + stub(`STUB_HUB_SERVICES=true`), 0이면 stub만 |
 | 6 | 사이트 콘솔에 `WELD-EDGE-012` 등록 |
 
-- 옵션: `--no-build`, 환경변수 `IIOT_BRIDGE_INSTANCES=2`(브리지 이중화), `IIOT_HUB_SERVICES=0`.
+- 옵션: `--no-build`, 환경변수 `IIOT_BRIDGE_INSTANCES=2`(브리지 이중화. `up.sh`를 다시 돌릴 때마다 `.run/site.yaml`의 `bridge.instances`만 이 값으로 맞추고 — 주지 않으면 1로 되돌린다 — 콘솔이 바꾼 한도 값은 보존한다), `IIOT_HUB_SERVICES=0`. 콘솔 대기는 `console-api`의 `/actuator/health`로 판정한다.
 - `down.sh [-v]`: 허브 stub·허브 서비스·엣지·사이트·Kafka 순서로 내림. 엣지 쌍은 따로 (`edges.sh down`).
 - `check.sh [--cmd]`: ① 시뮬레이터, ② 엣지 온라인·브리지 STATE, ③ Kafka 사이트 "수신 중"·카탈로그 차이 0, ④ std·UNS·AAS, ⑤ `--cmd`: `cmd-pub --dev` → `iiot.cmd.result`에서 `VERIFIED`.
 - `up-agent.sh`: 직접 실행 런타임을 내리고 `iiot-edge-host` 1대(DinD)에서 C15 `enroll`로 같은 런타임을 올리는 v1 방식 (엣지 쌍 이전의 단일 경로, 유지).
@@ -1110,6 +1146,7 @@ iiot-agent [--root DIR] [--dev] <명령>
 | `down EDGE [-v]` | 쌍 삭제. `-v`는 볼륨·설비망·콘솔 등록까지 |
 | `stop-direct` | `up.sh`의 `WELD-EDGE-012` 직접 실행 런타임을 내림 |
 
+- 환경변수 (`edges.sh`): `IIOT_REBUILD=1`(엣지 호스트·시뮬레이터 이미지를 다시 빌드), `IIOT_EDGE_MEM`(엣지 호스트 메모리 한도, 기본 `2g`. `--mem`과 같음), `IIOT_EQUIP_MEM`(768m)·`IIOT_SIM_MEM`(512m), `IIOT_SIM_UI_BASE`(8190), `IIOT_HEALTH_GATE`(240초), `IIOT_SITE_API`·`IIOT_SITE_USER`·`IIOT_SITE_PASS`, `IIOT_DMZ_SUBNET`·`IIOT_OT_PREFIX`, `IIOT_DOCKER_LOCK`. 시뮬레이터 컨테이너: `SIM_SCENARIOS_DIR`(`/etc/sim/scenarios`), `SIM_CSV_DIR`(`/var/sim/csv`), `SIM_RUNS_DIR`(`/tmp/sim-runs`).
 - `integration/edge-config.yaml`(계약 2.0): `profiles: [core, cmd]`, `drivers: [opcua]`, `commandLinks: [opcua]`, PLC-03 태그 4개, 명령 1201.
 - 자원 (한도 기준 계산값): 쌍당 약 2.8GB(엣지 2g + 설비 768m), 공용 스택 약 3.5GB. 8GB PC 1쌍, 16GB PC 3–4쌍.
 
@@ -1150,7 +1187,7 @@ iiot-agent [--root DIR] [--dev] <명령>
 | G4 | 사이트 콘솔의 이중 브리지 대응 | 1.5차 | 2 | P4 | 미구현 |
 | G5 | B14 잔여 (골든 이미지 실기, QR, OIDC 장치 코드 흐름, TPM 증명·삭제, hosts 편집 화면, D11 거부 목록 표시) | 1.5차 | 2 | P2, P4 | [설계]·[제안] |
 | G6 | 정책 R8·R9 강제와 `uplink` `read_only` | 1.5차 | 2 | 계약, P2, P3 | 일부 |
-| G7 | 재검증·문서 정리 (P3 `dev/smoke.sh`, P4 `smoke.sh`, P5 `smoke-test.sh` 재실행, P3 README 갱신, 화면 브라우저 검수) | 1.5차 | 2 | P3, P4, P5 | 미실행 |
+| G7 | 재검증 (P3 `dev/smoke.sh`, P4 `smoke.sh`, P5 `smoke-test.sh` 재실행, 화면 브라우저 검수). 문서 정리는 점검(2026-12-31)에서 끝냄 | 1.5차 | 2 | P3, P4, P5 | 미실행 |
 | G8 | 허브 전 구간 수용과 C11 원본 이관 | 2차 | 1 | 허브, P4 | [부분] |
 | B06 | 계약 라이브러리 이관 (남은 후보) | 1.5차 | 3 | 계약, 전 파트 | 후보 목록 |
 | B08 | C15 자체 갱신 | 1.5차 | 3 | P2 | [제안] (버전 지표만 [구현]) |
@@ -1220,7 +1257,7 @@ iiot-agent [--root DIR] [--dev] <명령>
 | 인증 | 사이트·Kafka 콘솔과 허브 서비스를 Keycloak OIDC로 |
 | P5 | MirrorMaker 2 (`iiot.std.*`, `iiot.device.state`만. `iiot.cmd.*` 금지) |
 
-- 개발용 대체물은 설치 프로파일로만 켠다. 운영 설치에서 `--dev`·`ra.mode: dev`·`devOverlay`·`HUB_OPEN_READ`·개발 ban 대체가 켜져 있으면 설치 도구가 거부한다 (MUST, 일부 구현).
+- 개발용 대체물은 설치 프로파일로만 켠다. 사이트 스택(`iiot-site`)은 운영 설치에서 `ra.mode: dev`·개발 비밀값·개발 계정·`ca.key`·18083·8884 게시를 거부한다 [구현] (§6.2). **남은 것**: Kafka 영역(`devOverlay`)과 허브 서비스(`HUB_OPEN_READ`)의 같은 거부 규칙, 개발 ban 대체를 운영에서 끄는 스위치 (B04와 함께).
 - 수용 기준: Helm·Strimzi로 같은 통합 확인(`check.sh --cmd` 상당) 통과, 골든 이미지로 S2-15(10분 이내 RUNNING), 운영 설치에서 개발 대체물 거부.
 - 선행 결정: O-25 (Compose를 운영으로 인정할지).
 
@@ -1271,14 +1308,13 @@ iiot-agent [--root DIR] [--dev] <명령>
 - `bundle/compose.yaml`의 `uplink`에 `read_only: true` + tmpfs를 적용한다 (저널·SQLite 임시 경로 확인).
 - 스펙 00 본문(이력)과 달리 본 문서가 기준이다. 수용 기준: `policy-check --final` 위반 0, R8·R9 위반 번들 시험 추가(P2 키트 `bad-*`).
 
-### G7 재검증·문서 정리
+### G7 재검증
 
 | 항목 | 내용 |
 |---|---|
 | P3 `dev/smoke.sh` | B02·B16 이후 코드로 가짜 PLC·시뮬레이터 두 구성 재실행 (S3-04–S3-15, S3-31, S3-32) |
 | P4 `smoke.sh` | v2.2·B16 코드로 전체 재실행, `bridge.instances: 2`에서도 (G4 뒤) |
 | P5 `smoke-test.sh` | 리더 토픽·허브 주체 ACL·K7 jid·Protobuf std 반영 후 재실행 (기대 8/8·18/18) |
-| P3 README | 단위 시험 표에서 지운 시험(`CommandAreaDriverTest`, `DriverWritePathTest`) 정리, C04·명령 링크 절(S3-35, S3-38–S3-40) 추가, "하지 않은 것"의 낡은 항목 갱신 (X23) |
 | 화면 검수 | 시뮬레이터 화면 5종, 사이트 콘솔 D1–D11, Kafka 콘솔 운영 조작 버튼을 브라우저로 (I-12) |
 
 ### G8 허브 전 구간 수용과 C11 이관
@@ -1290,7 +1326,7 @@ iiot-agent [--root DIR] [--dev] <명령>
 | C12 | 엣지 쌍 `stop` → 180초 뒤 OFFLINE, `start` → ONLINE, 시뮬레이터 `disconnect` → 장치 OFFLINE |
 | C11 섀도 | `PUT /api/edges/{e}/shadow/desired` → 브리지 → 엣지 C05 적용 → reported `inSync` |
 | C11 이관 (O-09) | C20 `Registry` 구현을 C11 REST 호출로 교체, 콘솔 간이 레지스트리의 쓰기 경로를 C11로. 이관 전까지 C11 쓰기는 운영에서 쓰지 않음 (X25) |
-| 다중 인스턴스 | C09 registry 그룹을 인스턴스 공용으로 바꿔 재처리 중복 제거, C13 겹침 검사를 DB 제약으로 |
+| 다중 인스턴스 | C09의 birth·registry 읽기는 그룹 없는 assign으로 바꿨다 (alias 표 분할·고아 그룹 해소). 남은 것: 인스턴스마다 재처리가 돌아 생기는 `iiot.std` 중복 제거(재처리 담당 선출 또는 멱등 키), `NO_BIRTH` 표시가 메모리뿐이라 재기동·다른 인스턴스 몫은 자동 재처리되지 않는 것, 사이트 토픽이 삭제되면 `c09-raw`가 그 배치를 다시 받는 것, C13 겹침 검사를 DB 제약으로 |
 
 - 수용 기준: 위 항목을 `integration/check.sh` 확장(허브 섹션)으로 자동화하고 통과.
 
@@ -1303,7 +1339,8 @@ iiot-agent [--root DIR] [--dev] <명령>
 | `SysTypes`(`_sys/*` 타입 표), `_sys/*` → health JSON | P3, P4 `Routing.health` | `SysMetrics` |
 | 섀도 desired·reported 형식, `CmdAck.plcReason` | P3 | `payload/` |
 | OCI 미디어 타입·서명 payload 생성·검증 | P4 `OciPublisher`, P2 `internal/oci` | `BundleSpec` + 공용 벡터 |
-| 접속 패키지 검증, 리더 토픽 (`ConnectionPackage.bridgeTopics`) | P4, P5 | `ConnectionPackage` |
+| 접속 패키지 검증, 리더 토픽·스탠바이 birth 읽기 (지금은 P5 `ConnectionPackages.bridgeTopics`가 계약 목록에 더해서 내보냄) | P4, P5 | `ConnectionPackage` |
+| 라이브러리 Maven 좌표를 계약 버전에 맞추기 (지금 `1.0.0` 고정, §1.6) | 계약, 전 파트 | 저장소 밖 게시 때 |
 | `ext/v1/` 토픽, DCMD 금지, 토픽 필터 매칭, `is_historical` 판정, Client ID `edge-{E}` | P3, P4 | `Topics` |
 | C12 상태 형식 (`StateRecord`), `iiot.registry.change` 값, `iiot.unmapped` 헤더, `contentType` 값 | 허브 | `payload/`, `KafkaHeaderNames` (O-27) |
 | C20 `Registry` 인터페이스 | P4, 허브 C11 | 신규 |
@@ -1375,7 +1412,7 @@ iiot-agent [--root DIR] [--dev] <명령>
 
 ## 12. 미결 사항 (구현 관점)
 
-| # | 항목 | 관련 | 결정 주체 | 상태 (v2.3) |
+| # | 항목 | 관련 | 결정 주체 | 상태 (v2.4) |
 |---|---|---|---|---|
 | I-01 | 저널 커밋 NORMAL 1초 vs FULL 100ms | B02 | 플랫폼 개발·운영 조직 | 종결: NORMAL 1초 + 커밋 뒤 PUBACK (정전 시험은 B01) |
 | I-02 | Compose를 운영 설치 형태로 인정할지 | B07, G3 | 플랫폼 개발·운영 조직 | 미결 → 아키텍처 O-25 |
@@ -1399,7 +1436,7 @@ iiot-agent [--root DIR] [--dev] <명령>
 | I-20 | 네이티브 라이브러리 예외 기준 | B17 | 정보보안 조직 | 미결 (O-23) |
 | I-21 | 대시보드 서비스 재시작(`x`) 허용 범위 | B14 | 플랫폼 개발·운영 조직, 과제 조직 | 구현으로 정함 (root만), 승인 대기 (O-24) |
 | I-22 | 콘솔 엣지 삭제가 인증서 폐기까지 하는지 | B15 | — | 종결: 삭제가 폐기 + 브로커 반영 |
-| I-23 | 로컬 버스 렌더링 경로를 릴리스 독립으로 옮길지, 릴리스 교체 때 재생성할지 | G2 | 플랫폼 개발·운영 조직 | 신규 |
+| I-23 | 로컬 버스 렌더링 경로를 릴리스 독립으로 옮길지, 릴리스 교체 때 재생성할지 | G2 | 플랫폼 개발·운영 조직 | 미결. 번들 3.1.0에서 서비스 계정 파일도 `current/render/localbus`에서 읽으므로 같은 결정에 걸린다 |
 | I-24 | egress 규칙을 C15가 렌더링할지 | G1 | 정보보안 조직, 플랫폼 개발·운영 조직 | 신규 (O-28) |
 | I-25 | 통합 기본 브리지 수를 2로 올릴지 (G4 뒤, 메모리 조건) | G4 | 플랫폼 개발·운영 조직 | 신규 |
 | I-26 | 백필 허가 판정 기준 승인 | B02 | 플랫폼 개발·운영 조직 | 신규 (O-26) |
@@ -1411,11 +1448,11 @@ iiot-agent [--root DIR] [--dev] <명령>
 | 파트 | 대상 시험 | 확인 | 부분 | 미확인 | 자동 시험 결과 (마지막 실행) |
 |---|---|---|---|---|---|
 | P1 시뮬레이터 (S1-01–S1-11) | 11 | 8 | 3 | 0 | 단위 37건, 시나리오 7종 (2026-12-31) |
-| P2 C15 (S2-01–S2-34 + P2가 확인하는 S0·S3 15건) | 49 | 38 | 10 | 1 | 수용 시험 PASS 177 / FAIL 0 (2026-12-31) |
-| P3 엣지 런타임 (S3-01–S3-18, B02 F 6건, P3 몫 S3-31·32·35·37·40) | 29 | 10 | 14 | 5 | 단위 (uplink 47, collector-host 9, 팩·TCK), localbus 이미지 시험. 연기 `dev/smoke.sh`는 2026-11-30 (B02·B16 이전) |
-| P4 사이트 스택 (S4-01–S4-27) | 27 | 23 | 2 | 2 | smoke 120/0 (2026-12-01), HA 19/0, e2e 46/0 (2026-12-31) |
-| P5 Kafka 영역 (S5-01–S5-22) | 22 | 17 | 4 | 1 | 단위 51건 (v2.2). smoke 173 (v1.1, v2.2 뒤 미재실행) |
-| 허브 서비스 (B09) | 6 | 0 | 5 | 1 | 단위 32건, DB 스모크 30/0 |
+| P2 C15 (S2-01–S2-34 + P2가 확인하는 S0·S3 15건) | 49 | 38 | 10 | 1 | 수용 시험 PASS 202 / FAIL 0 (2026-12-31, 2.1.0) |
+| P3 엣지 런타임 (S3-01–S3-18, B02 F 6건, P3 몫 S3-31·32·35·37·40) | 29 | 10 | 14 | 5 | 단위 (uplink 48, collector-host 11, cmd-agent 21, health-agent 14, testkit 17, cmdlink-host 9, 팩·TCK), localbus 이미지 시험. 연기 `dev/smoke.sh`는 2026-11-30 (B02·B16 이전) |
+| P4 사이트 스택 (S4-01–S4-27) | 27 | 23 | 2 | 2 | smoke 120/0 (2026-12-01), HA 19/0 (점검 전), e2e 52/0 (2026-12-31 점검 뒤) |
+| P5 Kafka 영역 (S5-01–S5-22) | 22 | 17 | 4 | 1 | 단위 54건 (점검 뒤). smoke 173 (v1.1, v2.2 뒤 미재실행) |
+| 허브 서비스 (B09) | 6 | 0 | 5 | 1 | 단위 43건 (점검 뒤), DB 스모크 30/0 (점검 전) |
 | 통합 (`check.sh`, S6) | 13 | 9 | 1 | 3 | `check.sh --cmd` 9/0, 엣지 쌍 `WELD-EDGE-013` |
 
 - 같은 시험이 여러 파트에 걸치면(S3-19, S3-33 등) 끝까지 확인한 파트 쪽에 셌다. 숫자는 위 1부 표의 집계이고, 파트 README의 행 단위와 다를 수 있다.
@@ -1431,3 +1468,4 @@ iiot-agent [--root DIR] [--dev] <명령>
 | v2.1 | 2026-12-30 | 신규 엣지 PC 등록 점검 결과, 온보딩·관리 CLI 보완 사양 B14, 미결 I-13–I-15 |
 | v2.2 | 2026-12-31 | B05를 드라이버 팩과 쓰기 대행으로 다시 씀, B14에 대시보드·상태 파일·수동 동기화·갱신, B15 DinD 엣지 쌍, 미결 I-16–I-22 |
 | v2.3 | 2026-12-31 | 최종 구현 반영 (`main` `ba12698`). 1부를 계약 2.0 기준으로 다시 씀: 버전 표, 개발 PKI(드라이버 서명 키), IF-1–IF-8(`data/ack`·`jid`·`tier`, 리더 토픽, `StdRecord`, 등록 꾸러미, 엣지 설정 v2, 팩 2종·커넥터 스키마 프로파일, `edge-status.json`, 렌더링 파일), 계약 라이브러리 구성, P1 프로토콜 서버 SPI, P2 2.0.0(PASS 177), P3 수집 호스트·명령 링크·B02, P4 이중화·등록·D11·B16(e2e 46, HA 19), P5 v2.2, 허브 서비스(B09), 통합 `edges.sh`와 실기 결과. 2부를 남은 일로 줄임: B01·B04·B07·B06·B08·B10–B13 갱신, G1–G8·B17 신설. 미결 I-01·I-07·I-16·I-17·I-22 종결, I-23–I-26 추가. 구현 사양서 v2.2·INTERFACES 2종·B16 사양은 이력 |
+| v2.4 | 2026-12-31 | 점검 반영 (`AUDIT-2026-12-31.md`). 버전 표: 공통 번들 3.1.0·에이전트 2.1.0·P4 2.0.0, Maven 좌표 설명(§1.6). 로컬 버스 엣지별 계정과 `conn` 끊김 보장(§2.3, §2.7, §2.8, §4.4, §5), `.env` 8개 키(`IIOT_JOURNAL_COMMIT_MS`), 핸드셰이크 결과 규칙과 `EXECUTED` 시점(§2.4, §5.4), 접속 금지 규칙(§6.4, §6.6), 운영 설치 거부 규칙(§6.2), 수용 기준 S3-41. 정정: 스키마 8종, `iiot.device.state` 키, 접속 패키지의 리더·birth 토픽, 감사 범위, 식별자 강제 지점, `vendor-*` 프로파일, K8 키 정리 권한, `devOverlay` 기본값, `B16ConsoleTest` 건수, demo 포트 7000, C15 상태 `UNENROLLED`·`CONFIG_INVALID`. 추가: 허브 REST 표(§8.2), `iiot-site`·`iiot-kafka` 하위 명령, `edges.sh`·시뮬레이터 환경변수. 2부: B07 거부 규칙(사이트 스택 구현), G7 문서 정리·G8 다중 인스턴스 일부 종결 |

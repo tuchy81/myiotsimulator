@@ -25,6 +25,8 @@ console:
   templates-dir: ${CONSOLE_TEMPLATES_DIR:/etc/iiot-site/templates}
   token-ttl-hours: ${CONSOLE_TOKEN_TTL_HOURS:24}
   internal-token: ${CONSOLE_INTERNAL_TOKEN:dev-internal-token}
+  # 설치 프로파일 (iiot-site install --dev → dev). dev가 아니면 평문 비밀번호 사용자·개발 계정으로는 기동하지 않는다 (점검 A-04)
+  install-profile: ${IIOT_INSTALL_PROFILE:prod}
   # 설정 어긋남 검사 주기 (스펙 04 §4.4: 5분). 시험에서만 줄인다
   drift-interval-ms: ${CONSOLE_DRIFT_INTERVAL_MS:300000}
   drift-initial-delay-ms: ${CONSOLE_DRIFT_INITIAL_DELAY_MS:45000}
@@ -65,7 +67,8 @@ console:
     cache-ms: ${CONSOLE_DRIVER_CACHE_MS:30000}
   kafka:
     package-file: ${CONSOLE_KAFKA_PACKAGE_FILE:/etc/iiot-site/conn/bridge-conn.json}
-  # 개발용 계정 user:password:role (운영: Keycloak OIDC — CONVENTIONS §6)
+  # 개발용 계정 user:password:role. 설치하면 환경변수 CONSOLE_USERS(쉼표 구분)가 이 목록을 대신한다:
+  #   개발 설치는 같은 개발 계정, 운영 설치는 secretsFile의 이름:{bcrypt}해시:역할 (OIDC 연동은 B07)
   users:
     - admin:admin:admin
     - operator:operator:operator

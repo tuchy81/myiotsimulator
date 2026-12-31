@@ -18,7 +18,8 @@ cluster {
 dashboard {
   listeners.http.bind = 18083
   default_username = "admin"
-  default_password = "dev-emqx-admin"
+  ## 개발 설치(--dev)의 기본값이다. 운영 설치는 secretsFile의 EMQX_DASHBOARD_PASSWORD로 채운다 (없으면 설치 거부, 점검 A-04)
+  default_password = "{{secrets.emqxDashboardPassword|dev-emqx-admin}}"
 }
 api_key {
   bootstrap_file = "/opt/emqx/etc/api_keys"

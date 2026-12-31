@@ -33,7 +33,7 @@ public final class SysMetrics {
     public static final String BUFFER_OLDEST_AGE_S = "buffer_oldest_age_s";   // UInt32
     public static final String BUFFER_DROPPED_TOTAL = "buffer_dropped_total"; // UInt64
     public static final String REPLAY_RATE = "replay_rate";                   // Float, 건/초
-    public static final String JOURNAL_STATE = "journal_state";               // String: LIVE, HOLD, REPLAY
+    public static final String JOURNAL_STATE = "journal_state";               // String: LIVE, HOLD, REPLAY, CONGESTED
 
     // v1.1 (B02 업링크 신뢰성) — 기존 4종은 유지하고 신규만 추가
     public static final String UPLINK_MODE = "uplink_mode";                         // String: S0..S3

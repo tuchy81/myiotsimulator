@@ -181,7 +181,8 @@ public class UplinkRouter {
                 p.acknowledge();
                 return;
             }
-            // N-1 엣지(jid 없음): 지금처럼 그대로 보낸다 (저널이 없어 버리면 유실)
+            // jid 없는 DDATA(저널을 쓰지 않는 송신자): 그대로 보낸다 (버리면 유실). ack은 하지 않는다.
+            // 계약 2.0에는 N-1(1.x) 엣지가 없다 — 2.0 엣지는 늘 jid를 붙인다. 이 길은 예외 어댑터의 가상 엣지(EXT-*)와 jid를 끈 시험 스텁이 탄다
         }
         if (tier != null) backfill.onDdata(t.edgeNodeId(), tier, payload.length);
         final boolean live = !"backfill".equals(tier);

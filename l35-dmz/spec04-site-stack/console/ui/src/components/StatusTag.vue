@@ -6,7 +6,7 @@ const props = defineProps<{ status?: string | null; ok?: boolean | null; yes?: s
 
 const GOOD = ['PASS', 'UP', 'OK', 'ACTIVE', 'ENROLLED', 'LIVE', 'RUNNING_OK', 'ONLINE']
 const WARN = ['WARN', 'USED', 'EXPIRING', 'EXPIRED', 'REPLAY', 'REPLAYING', 'DEGRADED', 'STANDBY']
-const BAD = ['FAIL', 'DOWN', 'ERROR', 'CRIT', 'DENIED', 'REVOKED', 'DISABLED', 'OFFLINE', 'CONFIG_INVALID']
+const BAD = ['FAIL', 'DOWN', 'ERROR', 'CRIT', 'DENIED', 'BANNED', 'REVOKED', 'DISABLED', 'OFFLINE', 'CONFIG_INVALID']
 const LABEL: Record<string, string> = { PASS: '통과', WARN: '경고', FAIL: '실패', PENDING: '대기', RUNNING: '실행 중', EXPIRING: '만료 임박' }
 
 const view = computed(() => {

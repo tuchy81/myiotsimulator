@@ -133,7 +133,7 @@ public class EdgeService {
         if (edge == null || !IdRules.isNodeId(edge) || !EDGE_ID.matcher(edge).matches())
             throw new IllegalArgumentException("edgeNodeId 형식이 틀립니다 ({부서코드}-EDGE-{3자리}, 예: WELD-EDGE-012)");
         if (ring == null || !BundleSpec.RINGS.contains(ring)) throw new IllegalArgumentException("ring은 " + BundleSpec.RINGS + " 중 하나여야 합니다");
-        if (db.row("select 1 from edge where edge_node_id = ?", edge) != null) throw new IllegalArgumentException("이미 등록된 엣지입니다: " + edge);
+        if (db.row("select 1 from edge where edge_node_id = ?", edge) != null) throw new ApiErrors.Conflict("이미 등록된 엣지입니다: " + edge);
         db.update("insert into edge(edge_node_id, group_id, ring, org, description, status, registered_at, registered_by) values (?,?,?,?,?,'REGISTERED',?,?)",
                 edge, props.site(), ring, org, description, System.currentTimeMillis(), actor);
         AuditService.detail(edge, "register ring=" + ring + " org=" + org);
@@ -193,7 +193,7 @@ public class EdgeService {
 
     /**
      * 재발급 (B14 (4)(6)): 살아 있는 인증서를 모두 폐기(→ 세션 종료·접속 금지)한 뒤 새 꾸러미. 로컬 인증서가 없는 엣지도 409 없이 받는다.
-     * 접속 금지는 새 인증서가 발급되면 {@link Revocation#sweep()}이 푼다. 응답의 revoked는 컨트롤러가 헤더로 옮긴다.
+     * 접속 금지는 새 꾸러미의 토큰 등록(simpleenroll)으로 인증서가 발급되면 {@link Revocation#sweep()}이 푼다 (갱신으로는 풀리지 않는다). 응답의 revoked는 컨트롤러가 헤더로 옮긴다.
      */
     public Reissue reissue(String edge, String actor) {
         require(edge);

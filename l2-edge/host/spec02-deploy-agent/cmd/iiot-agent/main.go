@@ -29,10 +29,11 @@ const usage = `iiot-agent — IIoT 엣지 배포 모듈 (C15)
 
 등록
   preflight [--pack -|FILE] [--registry H --ra URL] [--json]   사전 점검 (30 = 실패 항목 있음)
-  enroll --pack -|FILE [--plain-http] [간격 옵션]                  꾸러미로 등록 (10, 11, 12, 20, 30)
-  enroll --edge ID --registry H --ra URL [--token T]              예전 방식 (토큰은 표준 입력으로도 받는다)
+  enroll --pack -|FILE [--plain-http] [--no-sync] [간격 옵션]      꾸러미로 등록 + 첫 동기화 (10, 11, 12, 20, 21, 30)
+  enroll --edge ID --registry H --ra URL [--token T]              예전 방식 (토큰은 표준 입력으로도 받는다. 종료 코드 같음)
   reenroll --pack -|FILE                                          같은 ID 로 인증서 재발급 (10, 11, 12)
-  unenroll [--purge] [--yes]                                      등록 해제 (33 = 확인 문구 불일치)
+  unenroll [--purge] [--yes]                                      등록 해제 (33 = 확인 문구 불일치). --purge: 저널·릴리스·팩·
+                                                                  명령 링크·C04 상태·로컬 버스 계정까지 지우고 명령 스위치를 끈다
 조회
   status [--json] [--watch]                                       상태 (0 정상, 1 저하)
   ui [--once]                                                     대시보드 (터미널이 아니거나 --once 면 글자로 한 번)
@@ -43,11 +44,13 @@ const usage = `iiot-agent — IIoT 엣지 배포 모듈 (C15)
   cmdlink ls [--json] | cmdlink show NAME                         명령 링크 팩 (B16-4)
   diag --out FILE                                                 진단 묶음 (꾸러미·토큰·키는 넣지 않는다)
 변경 (감사 기록 /var/log/iiot-agent-audit.log)
-  sync [--check] [--retry-failed]                                 지금 동기화 (0, 20, 21, 23 / --check: 0 변경 없음, 1 변경 있음, 20)
+  sync [--check] [--retry-failed] [--json]                        지금 동기화 (0, 20, 21, 23 / --check: 0 변경 없음, 1 변경 있음, 20)
+                                                                  --json: 진행 표시 없이 변경 요약을 JSON 으로
   rollback                                                        직전 릴리스로 (0, 22, 23)
   renew [--if-due] [--rekey]                                      인증서 지금 갱신 (0, 12, 23, 24)
   endpoint set [--registry H] [--ra URL]                          사이트 주소 변경 (31 = 검증 실패)
-  local cmd-switch on|off|show                                    로컬 명령 스위치 (32 = 원격 세션)
+  local cmd-switch on|off|show                                    로컬 명령 스위치, 기본 disabled (32 = 원격 세션: SSH_* 환경변수,
+                                                                  부모 프로세스의 sshd, logind 원격 세션 가운데 하나라도 해당)
   driver rollback NAME                                            그 드라이버만 직전 버전으로 (22)
   driver install --file PACK.tgz --dev                            무서명 로컬 설치 (개발 빌드 전용)
   cmdlink rollback NAME                                           그 명령 링크만 직전 버전으로 (22)
@@ -171,7 +174,7 @@ func main() {
 	case "reenroll":
 		fs.StringVar(&pack, "pack", "-", "등록 꾸러미 ('-' 또는 파일)")
 	case "unenroll":
-		fs.BoolVar(&purge, "purge", false, "저널·릴리스·드라이버까지 지운다")
+		fs.BoolVar(&purge, "purge", false, "저널·릴리스·드라이버·명령 링크·C04 상태·로컬 버스 계정까지 지우고 명령 스위치를 끈다")
 		fs.BoolVar(&yes, "yes", false, "확인 문구를 묻지 않는다 (스크립트용)")
 	case "status":
 		fs.BoolVar(&asJSON, "json", false, "JSON 출력")
@@ -347,7 +350,7 @@ func main() {
 		if !yes {
 			what := "인증서·키·상태"
 			if purge {
-				what += "·저널·릴리스·드라이버"
+				what += "·저널·릴리스·드라이버·명령 링크·로컬 버스 계정"
 			}
 			fmt.Fprintf(os.Stderr, "컨테이너를 내리고 %s 를 지운다. 되돌릴 수 없다.\n", what)
 			confirm = readLine(fmt.Sprintf("확인하려면 엣지 ID (%s) 를 입력한다: ", id))

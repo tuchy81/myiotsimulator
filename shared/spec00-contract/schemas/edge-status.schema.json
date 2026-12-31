@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "/run/iiot/status/edge-status.json (B14 (8), IF-7, 계약 1.1)",
+  "title": "/run/iiot/status/edge-status.json (B14 (8), IF-7, 계약 1.1 도입, 2.0 유지)",
   "type": "object",
   "required": [
     "ts",

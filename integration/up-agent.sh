@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 엣지를 C15 배포 에이전트로 올린다 (아키텍처 §13.3 통합 순서 4): 등록 명령 1회 → 인증서 발급 → 번들 2종 적용 → ONLINE.
+# 엣지를 C15 배포 에이전트로 올린다 (아키텍처 §14 이행 순서의 통합 순서 4): 등록 명령 1회 → 인증서 발급 → 번들 2종 적용 → ONLINE.
 #   integration/up.sh 로 Kafka·DMZ가 올라와 있어야 한다. 직접 실행한 엣지 런타임(iiot-edge)은 내리고 대신 올린다.
 #   integration/up-agent.sh
 # 엣지 PC는 Docker-in-Docker 컨테이너(iiot/edge-host:dev, privileged, 개발 전용)로 흉내 낸다.

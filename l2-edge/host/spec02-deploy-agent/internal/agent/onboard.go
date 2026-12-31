@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/myiot/iiot-agent/internal/config"
+	"github.com/myiot/iiot-agent/internal/dockerx"
 	"github.com/myiot/iiot-agent/internal/est"
 	"github.com/myiot/iiot-agent/internal/keys"
 	"github.com/myiot/iiot-agent/internal/oci"
@@ -740,8 +741,11 @@ func (a *Agent) Reenroll(ctx context.Context, p *EnrollPack) error {
 
 // ---- unenroll ----
 
-// Unenroll 은 컨테이너를 내리고 인증서·키·상태를 지운다. purge 면 저널·릴리스·드라이버까지 (B14 (3)).
-// confirm 은 사람이 친 확인 문구(엣지 ID) 다. 다르면 종료 33. 신뢰 앵커와 명령 스위치·감사 기록은 남긴다.
+// Unenroll 은 컨테이너를 내리고 인증서·키·상태를 지운다 (B14 (3)). confirm 은 사람이 친 확인 문구(엣지 ID) 다. 다르면 종료 33.
+// purge 면 엣지에 남은 것을 모두 지운다 (감사 B-04): 저널, 릴리스, 엣지 설정, 드라이버 팩(/opt/iiot/drivers),
+// 명령 링크 팩(/opt/iiot/cmdlinks = PLC 쓰기 코드), C04 상태(/var/lib/iiot/cmd 와 프로젝트의 이름 붙은 볼륨),
+// 로컬 버스 계정 보관소(/var/lib/iiot/agent/localbus). 로컬 명령 스위치는 disabled 로 되돌린다.
+// 신뢰 앵커와 감사 기록은 남긴다. purge 가 아니면 명령 스위치도 그대로 둔다.
 func (a *Agent) Unenroll(ctx context.Context, purge bool, confirm string) error {
 	cfg, err := config.Load(a.P.AgentYAML())
 	edge := ""
@@ -772,11 +776,14 @@ func (a *Agent) Unenroll(ctx context.Context, purge bool, confirm string) error 
 				a.Docker.Remove(ctx, c.ID)
 			}
 		}
+		if purge {
+			a.removeProjectVolumes(ctx)
+		}
 	}
 	rm := []string{a.P.EdgeCrt(), a.P.CACrt(), a.P.KeyRef(), a.P.EdgeKey(), a.P.EdgeKey() + ".prev", a.P.AgentYAML(), a.P.StateFile(),
 		a.P.Current(), a.P.MetricsFile()}
 	if purge {
-		rm = append(rm, a.P.ReleasesDir(), a.P.EdgeConfigsDir(), a.P.DriversDir(), a.P.LocalbusSecretsDir())
+		rm = append(rm, a.P.ReleasesDir(), a.P.EdgeConfigsDir(), a.P.DriversDir(), a.P.CmdLinksDir(), a.P.CmdStateDir(), a.P.LocalbusSecretsDir())
 		if entries, err := os.ReadDir(a.P.BufferDir()); err == nil {
 			for _, e := range entries {
 				rm = append(rm, filepath.Join(a.P.BufferDir(), e.Name()))
@@ -788,9 +795,33 @@ func (a *Agent) Unenroll(ctx context.Context, purge bool, confirm string) error 
 			a.logf("%s 삭제 실패: %v", p, err)
 		}
 	}
+	if purge {
+		// 다음에 이 PC 를 다시 등록해도 명령은 꺼진 채 시작한다 (원격 세션 검사 없이 끈다: 끄는 쪽은 안전하다)
+		if err := a.writeCmdSwitch("disabled"); err != nil {
+			a.logf("로컬 명령 스위치 초기화 실패: %v", err)
+		}
+	}
 	a.WriteHosts(nil)
 	a.logf("등록 해제 완료 (%s, purge=%v)", edge, purge)
 	return nil
+}
+
+// removeProjectVolumes 는 프로젝트 iiot-edge 의 이름 붙은 볼륨(cmd-data, localbus-data 등)을 지운다 (unenroll --purge).
+// `compose down` 은 볼륨을 남긴다. 저널(/var/lib/iiot/buffer)은 호스트 경로라 따로 지운다.
+func (a *Agent) removeProjectVolumes(ctx context.Context) {
+	out, err := a.Docker.Raw(ctx, "volume", "ls", "-q", "--filter", "label=com.docker.compose.project="+dockerx.ProjectName)
+	if err != nil {
+		a.logf("볼륨 목록: %v", err)
+		return
+	}
+	for _, v := range strings.Fields(string(out)) {
+		if !strings.HasPrefix(v, dockerx.ProjectName+"_") {
+			continue
+		}
+		if o, err := a.Docker.Raw(ctx, "volume", "rm", "-f", v); err != nil {
+			a.logf("볼륨 %s 삭제 실패: %v %s", v, err, firstLine(o))
+		}
+	}
 }
 
 // ---- endpoint set ----

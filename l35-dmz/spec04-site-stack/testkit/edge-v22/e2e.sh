@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # P4 v2.2/B16 e2e: iiot-site edge 명령만으로 등록 → 게시(S4-25, 계약 2.0 팩 스키마 S4-26) → 명령 링크 카탈로그(D11)
-#   → iiot/v1 설정 변환(S4-27) → 꾸러미 → EST 등록 → 갱신 제한 → 폐기·재발급·삭제 (S4-24)
+#   → iiot/v1 설정 변환(S4-27) → 꾸러미 → EST 등록 → 갱신 제한 → 접속 금지 중 갱신 거부(점검 A-03) → 폐기·재발급·삭제 (S4-24)
+#   + 점검 B-19(중복 등록 409)·B-20(로그아웃 감사 기록)
 # 잠금 안에서 실행: flock /tmp/iiot-docker.lock bash l35-dmz/spec04-site-stack/testkit/edge-v22/e2e.sh
 # 필요: 이미지 iiot/site-console-api:p4e2e, iiot/est-proxy:p4e2e (java.Dockerfile --target runtime -t …), iiot/mosquitto:dev, openssl, curl, python3
 # 격리 프로젝트 iiot-p4e2e, 호스트 포트 13081(콘솔 API)·18443(C20)·15000(레지스트리)·28083(EMQX API). 끝나면 down -v
@@ -22,6 +23,17 @@ api_get() { python3 - "$1" "$S/cli/session.cookies" <<'PY'
 import http.cookiejar, sys, urllib.request
 j = http.cookiejar.MozillaCookieJar(sys.argv[2]); j.load(ignore_discard=True)
 print(urllib.request.build_opener(urllib.request.HTTPCookieProcessor(j)).open("http://localhost:13081" + sys.argv[1]).read().decode())
+PY
+}
+api_post() { # $1 = 경로, $2 = JSON 본문(선택) → HTTP 코드 (CLI가 로그인해 둔 세션으로)
+  python3 - "$1" "$S/cli/session.cookies" "${2:-}" <<'PY'
+import http.cookiejar, sys, urllib.error, urllib.request
+j = http.cookiejar.MozillaCookieJar(sys.argv[2]); j.load(ignore_discard=True)
+req = urllib.request.Request("http://localhost:13081" + sys.argv[1], data=(sys.argv[3] or "{}").encode(), headers={"Content-Type": "application/json"}, method="POST")
+try:
+    print(urllib.request.build_opener(urllib.request.HTTPCookieProcessor(j)).open(req).status)
+except urllib.error.HTTPError as e:
+    print(e.code)
 PY
 }
 emqx_api() { curl -s -u site-console:dev-emqx-secret "http://localhost:28083/api/v5$1"; }
@@ -59,6 +71,8 @@ tocert() { base64 -d "$1/resp.b64" | openssl pkcs7 -inform DER -print_certs 2>/d
 # ---- 등록·설정 (operator) ----
 IIOT_SITE_USER=operator IIOT_SITE_PASSWORD=operator "${CLI[@]}" login >/dev/null
 chk "edge add" "${CLI[@]}" add $E --ring ring-25 --org 용접
+out=$("${CLI[@]}" add $E --ring ring-25 --org 용접 2>&1); rc=$?
+chk "점검 B-19 같은 엣지를 다시 등록 → 409 (rc=$rc)" bash -c "[ $rc != 0 ] && grep -q 'HTTP 409' <<<'$out'"
 cat > "$S/w/cfg-xgt.yaml" <<YAML
 apiVersion: iiot/v2
 kind: EdgeConfig
@@ -236,6 +250,19 @@ n=$(psql "select count(*) from cert where edge_node_id='$E' and replaced_by is n
 m=$(psql "select count(*) from cert_event where edge_node_id='$E' and action='replace' and replaced_serial is not null")
 chk "갱신으로 대체된 인증서 표시 cert.replaced_by=3, cert_event replace=3 ($n, $m)" bash -c "[ $n = 3 ] && [ $m = 3 ]"
 
+# ---- 점검 A-03: 인증서 한 장만 폐기 → 엣지 접속 금지. 금지 중에는 다른 유효 인증서로 갱신할 수 없고, 금지가 저절로 풀리지 않는다 ----
+OLD=$(psql "select serial from cert where edge_node_id='$E' and replaced_by is not null and revoked_at is null order by not_before limit 1")
+code=$(api_post "/api/certs/$OLD/revoke" '{"reason":"e2e single"}')
+chk "D7 인증서 한 장 폐기 ($OLD → $code), edge_ban 1건" bash -c "[ $code = 200 ] && [ \"$(psql "select count(*) from edge_ban where edge_node_id='$E'")\" = 1 ]"
+newkey "$S/w/c6"; c=$(reenroll "$S/w/c4" "$S/w/c6")
+row=$(psql "select result||':'||http_status from cert_event where edge_node_id='$E' and action='reenroll' order by id desc limit 1")
+chk "금지 중 살아 있는 인증서(c4)로 simplereenroll → 403, cert_event BANNED ($c, $row)" bash -c "[ $c = 403 ] && [ '$row' = 'BANNED:403' ]"
+sleep 6
+live=$(psql "select count(*) from cert where edge_node_id='$E' and revoked_at is null and replaced_by is null")
+chk "갱신 발급이 없어 금지가 풀리지 않음 (edge_ban $(psql "select count(*) from edge_ban"), 살아 있는 현행 인증서 $live)" bash -c "[ \"$(psql "select count(*) from edge_ban where edge_node_id='$E'")\" = 1 ] && [ $live = 1 ]"
+mqtt "$S/w/c4"; rc=$?
+chk "금지 중에는 살아 있는 인증서로도 8883 접속 거부 (rc=$rc)" [ $rc != 0 ]
+
 # ---- 폐기 → 브로커 반영 ----
 chk "edge revoke" "${CLI[@]}" revoke $E --reason e2e
 bans=$(emqx_api "/banned" | python3 -c "import json,sys; print(sorted(f\"{b['as']}={b['who']}\" for b in json.load(sys.stdin)['data']))")
@@ -265,4 +292,7 @@ mqtt "$S/w/r1"; rc=$?
 chk "삭제 뒤 재접속 거부 (rc=$rc)" [ $rc != 0 ]
 a=$(psql "select string_agg(distinct action, ',') from audit where target='$E' or action like '%$E%'")
 chk "감사 기록 (pack·reissue·revoke·publish·migrate·DELETE)" bash -c "for k in /pack /reissue /revoke /config/publish /config/migrate DELETE; do grep -q \"\$k\" <<<'$a' || exit 1; done"
+code=$(api_post "/api/auth/logout")
+n=$(psql "select count(*) from audit where action='LOGOUT' and actor='admin' and result='OK'")
+chk "점검 B-20 로그아웃이 감사 기록에 남음 ($code, LOGOUT $n건)" bash -c "[ $code = 200 ] && [ $n = 1 ]"
 echo "결과: PASS $PASS / FAIL $FAIL (기동부터 $(( $(date +%s) - t0 ))초)"
