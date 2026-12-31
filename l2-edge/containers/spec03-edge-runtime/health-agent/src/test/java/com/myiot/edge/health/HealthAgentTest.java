@@ -26,9 +26,9 @@ class HealthAgentTest {
     void sysCombinesAllSources() {
         HostMetrics host = Json.read(HOST.getBytes(), HostMetrics.class);
         InternalApi.JournalStats journal = new InternalApi.JournalStats("1.0.0", "REPLAY", 4096, 71.5, 120, 3, 25.0, 2);
-        CollectorApi.Stats col = new CollectorApi.Stats("collector-opcua", "opcua", "1.0.0", "2.0.0", false, 5,
-                List.of(new CollectorApi.Device("PLC-03", true, null, 1795400059000L, 4, 4, 4.0, 0, 1000, false)));
-        CollectorApi.Stats xgt = new CollectorApi.Stats("collector-xgt", "xgt", "1.2.0", "2.0.0", true, 0, List.of());
+        CollectorApi.Stats col = new CollectorApi.Stats("collector-opcua", "opcua", "2.0.0", "3.0.0", 5,
+                List.of(new CollectorApi.Device("PLC-03", true, null, 1795400059000L, 4, 4, 4.0, 0, 1000)));
+        CollectorApi.Stats xgt = new CollectorApi.Stats("collector-xgt", "xgt", "1.2.0", "3.0.0", 0, List.of());
         Map<String, Object> m = SysBuilder.build(host, journal, Map.of("PLC-03", true, "PLC-04", false), List.of(xgt, col),
                 new InternalApi.CmdStats("1.0.0", true, 1, 0, 1), "1.0", "{\"op\":\"sync\",\"user\":\"root\"}");
         assertEquals(12.5, m.get(SysMetrics.CPU_PCT));
@@ -48,7 +48,7 @@ class HealthAgentTest {
         assertEquals(true, m.get(SysMetrics.CMD_LOCAL_ENABLED));
         assertEquals("1.0", m.get(SysMetrics.CONTRACT_VER));
         assertEquals("1.0.0", m.get(SysMetrics.AGENT_VER));
-        assertEquals("opcua@1.0.0,xgt@1.2.0", m.get(SysMetrics.CONNECTOR_VER), "드라이버별 {name}@{version} 목록 (B05)");
+        assertEquals("opcua@2.0.0,xgt@1.2.0", m.get(SysMetrics.CONNECTOR_VER), "드라이버별 {name}@{version} 목록 (B05)");
         assertEquals("{\"op\":\"sync\",\"user\":\"root\"}", m.get(SysMetrics.LAST_LOCAL_OP));
         assertEquals("1.1.0", m.get(SysMetrics.DEPLOYER_VER));
         assertEquals("golden-2026.12", m.get(SysMetrics.IMAGE_VER));

@@ -30,8 +30,8 @@ class EdgeStatusTest {
         JsonNode cmd = json("""
                 {"version":"1.0.0","localEnabled":true,"received":3,"rejected":1,"verified":2,
                  "last":{"commandId":"6f1c2b0e","stage":"VERIFIED","reasonCode":null,"ts":1798684000000},"proxyDevices":1}""");
-        CollectorApi.Stats col = new CollectorApi.Stats("collector-opcua", "opcua", "1.0.0", "2.0.0", false, 0,
-                List.of(new CollectorApi.Device("PLC-03", true, null, 1798684999500L, 4, 4, 4.0, 0, 1000, false)));
+        CollectorApi.Stats col = new CollectorApi.Stats("collector-opcua", "opcua", "2.0.0", "3.0.0", 0,
+                List.of(new CollectorApi.Device("PLC-03", true, null, 1798684999500L, 4, 4, 4.0, 0, 1000)));
         EdgeStatus s = EdgeStatusBuilder.build(1798685000000L, upStats, upStatus, List.of(col), cmd, 1798684980000L, 17L);
         assertEquals(1798685000000L, s.ts());
         assertEquals("WELD-EDGE-012", s.edgeNodeId());

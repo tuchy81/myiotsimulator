@@ -10,7 +10,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
  * <pre>
  * sign-cmd        명령 시험 서명기 (JWS를 표준 출력으로)
  * journal-inspect 저널 검사기
- * policy-check    공통 배포 번들 정책 검사 (R1–R11 + 스펙 03 §2 표)
+ * policy-check    공통 배포 번들 정책 검사 (R1–R13 + 스펙 03 §2 표 + 템플릿 2종)
  * </pre>
  */
 @SpringBootApplication

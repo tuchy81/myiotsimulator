@@ -1,38 +1,31 @@
 package com.myiot.edge.spi;
 
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 
 /**
- * 장치 1대의 설정 (엣지 설정의 devices[] 항목을 호스트가 옮겨 준 것). 드라이버 고유 항목은 params에 있다.
- * 표준 항목: endpoint, host, port, unitId, scanIntervalMs.
+ * 장치 1대의 설정 (엣지 설정 devices[] 항목, 계약 2.0 정규형). 공통 항목은 endpoint·scanIntervalMs·tags뿐이고
+ * 프로토콜 고유 값은 모두 params(장치)와 TagConfig.addr·params(태그)에 있다. 키와 표기는 팩의 connector.schema.json이 정한다.
  */
 public interface DriverContext {
     String deviceId();
 
+    /** 접속 주소 1개 (형식은 드라이버가 정한다. 예: opc.tcp://10.0.0.1:4840, tcp://10.0.0.2:502). 없으면 null. */
     String endpoint();
-
-    String host();
-
-    Integer port();
-
-    Integer unitId();
 
     int scanIntervalMs();
 
-    List<TagConfig> tags();
-
+    /** 드라이버 고유 장치 설정. 읽기 전용. 값 꺼내기는 {@link Params}. */
     Map<String, Object> params();
 
-    /** 명령 영역 베이스 (command.base). 쓰기 허용 장치가 아니면 null. */
-    String commandBase();
+    List<TagConfig> tags();
 
     /** 드라이버가 쓸 수 있는 유일한 경로 (tmpfs). */
-    java.nio.file.Path workDir();
+    Path workDir();
 
     DriverLogger log();
 
-    /** 엣지 설정의 태그 1개. address는 정수 주소(Modbus 등), addr은 드라이버 고유 주소 표기. */
-    record TagConfig(String tag, String type, String engUnit, String nodeId, Integer address, Integer words,
-                     String field, String addr, Map<String, Object> params) {}
+    /** 태그 1개. addr는 태그 주소 1개 (표기는 드라이버가 정함), params는 태그별 드라이버 고유 값. */
+    record TagConfig(String tag, String type, String engUnit, String addr, Map<String, Object> params) {}
 }

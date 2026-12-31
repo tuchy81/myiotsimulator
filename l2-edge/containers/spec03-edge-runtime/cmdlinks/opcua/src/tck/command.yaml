@@ -1,0 +1,13 @@
+# cmdlink-tck 예시 장치. 핸드셰이크 5종은 cmdlink-tck가 띄우는 OPC UA 가짜 PLC(127.0.0.1 임의 포트)로 엔드포인트를 바꿔 돌린다.
+# 여기 endpoint는 스키마 검사와 "닿지 않는 주소 → LinkException" 검사(L6)에 쓴다.
+deviceId: PLC-03
+connector: opcua
+endpoint: opc.tcp://127.0.0.1:1
+params: { security: none }
+tags:
+  - { tag: weld/current_sp, type: Float, engUnit: A, addr: 'ns=2;s="DB10"."Weld"."CurrentSp"' }
+command:
+  link: opcua
+  base: 'ns=2;s="DB20"."Cmd"'
+  params: { ackTimeoutMs: 2000 }            # security는 장치 params에서 읽는다
+  whitelist: [ { commandCode: 1201, tag: weld/current_sp, min: 80.0, max: 320.0 } ]

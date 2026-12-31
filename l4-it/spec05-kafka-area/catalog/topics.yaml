@@ -1,6 +1,6 @@
 # 토픽 카탈로그 (스펙 05 §4). 토픽은 손으로 만들지 않는다. 이 파일이 원본이고 콘솔이 적용한다 (MUST).
 # 키·값·헤더는 스펙 00 §6. 복제 계수와 min.insync.replicas는 kafka-area.yaml 의 cluster.defaults 를 따른다.
-contractVer: "1.1"
+contractVer: "2.0"
 shared:                                # 사업부에 1개
   - { name: iiot.device.lifecycle,       partitions: 6,  retention: 7d,   cleanup: delete }
   - { name: iiot.device.health,          partitions: 6,  retention: 7d,   cleanup: delete }

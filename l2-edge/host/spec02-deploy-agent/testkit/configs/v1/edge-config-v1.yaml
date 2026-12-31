@@ -1,0 +1,19 @@
+# 계약 1.x 설정 예 (iiot/v1). 2.0 에이전트는 받지 않는다. 변환: bundlectl migrate-config --file … -o …
+apiVersion: iiot/v1
+kind: EdgeConfig
+edgeNodeId: WELD-EDGE-012
+groupId: HHI-D01-P03
+ring: ring-25
+brokerUrl: mqtts://mqtt.p03.local:8883
+profiles: [core, conn-opcua, cmd]
+devices:
+  - deviceId: PLC-03
+    connector: opcua
+    endpoint: opc.tcp://plc-sim:4840
+    security: none
+    tags:
+      - { tag: weld/current_sp, nodeId: 'ns=3;s="DB10"."Weld"."CurrentSp"', type: Float, engUnit: A }
+    command:
+      base: 'ns=3;s="DB20"."Cmd"'
+      options: { ackTimeoutMs: 2000 }
+      whitelist: [ { commandCode: 1201, tag: weld/current_sp, min: 80.0, max: 320.0 } ]

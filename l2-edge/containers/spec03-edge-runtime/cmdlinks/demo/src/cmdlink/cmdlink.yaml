@@ -1,0 +1,11 @@
+# 명령 링크 예제 팩 (B16-4). 메모리 안 가짜 명령 영역 — 장비 없음, 안내서·cmdlink-tck 예제용. 운영 엣지에 쓰지 않는다.
+apiVersion: iiot/v2
+kind: EdgeCommandLink
+name: demo
+version: 2.0.0
+spiVersion: "1"
+minCmdVer: 3.0.0
+maker: 플랫폼 개발·운영 조직 (예제)
+egress: []
+native: false
+review: { id: LNK-2027-0000, reviewers: 2 }

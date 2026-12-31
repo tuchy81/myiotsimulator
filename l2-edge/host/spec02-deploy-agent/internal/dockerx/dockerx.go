@@ -44,6 +44,10 @@ type Docker interface {
 	// Containers: 프로젝트 iiot-edge 의 컨테이너 전부 (정지 포함)
 	Containers(ctx context.Context) ([]Container, error)
 	Restart(ctx context.Context, id string) error
+	// Signal: docker kill -s SIG id (로컬 버스 SIGHUP 재적재, B16-7)
+	Signal(ctx context.Context, id, sig string) error
+	// Exec: docker exec id args… 의 종료 코드와 출력. 실행 자체가 안 되면 err.
+	Exec(ctx context.Context, id string, args ...string) (int, []byte, error)
 	Remove(ctx context.Context, id string) error
 	Version(ctx context.Context) string
 	// Raw 는 진단용이다.
@@ -84,12 +88,17 @@ func (c *CLI) run(ctx context.Context, timeout time.Duration, args ...string) ([
 // DriversFile 은 C15 가 만드는 드라이버 서비스 파일이다 (INTERFACES §1.3). 있으면 compose.yaml 위에 겹친다.
 const DriversFile = "render/compose.drivers.yaml"
 
-// ComposeArgs: docker compose --env-file render/.env -f compose.yaml [-f render/compose.drivers.yaml] …
+// CmdFile 은 C15 가 만드는 명령 링크 덧씌움 파일이다 (B16-4, INTERFACES-v2.3 §3). 있으면 마지막에 겹친다.
+const CmdFile = "render/compose.cmd.yaml"
+
+// ComposeArgs: docker compose --env-file render/.env -f compose.yaml [-f render/compose.drivers.yaml] [-f render/compose.cmd.yaml] …
 func ComposeArgs(p Project, rest ...string) []string {
 	a := []string{"compose", "-p", ProjectName, "--project-directory", p.Dir,
 		"--env-file", filepath.Join(p.Dir, "render", ".env"), "-f", filepath.Join(p.Dir, "compose.yaml")}
-	if _, err := os.Stat(filepath.Join(p.Dir, DriversFile)); err == nil {
-		a = append(a, "-f", filepath.Join(p.Dir, DriversFile))
+	for _, f := range []string{DriversFile, CmdFile} {
+		if _, err := os.Stat(filepath.Join(p.Dir, f)); err == nil {
+			a = append(a, "-f", filepath.Join(p.Dir, f))
+		}
 	}
 	return append(a, rest...)
 }
@@ -186,6 +195,25 @@ func (c *CLI) Containers(ctx context.Context) ([]Container, error) {
 func (c *CLI) Restart(ctx context.Context, id string) error {
 	_, err := c.run(ctx, 2*time.Minute, "restart", id)
 	return err
+}
+
+func (c *CLI) Signal(ctx context.Context, id, sig string) error {
+	_, err := c.run(ctx, 30*time.Second, "kill", "-s", sig, id)
+	return err
+}
+
+func (c *CLI) Exec(ctx context.Context, id string, args ...string) (int, []byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, c.bin(), append([]string{"exec", id}, args...)...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		if ee, ok := err.(*exec.ExitError); ok {
+			return ee.ExitCode(), out, nil
+		}
+		return -1, out, err
+	}
+	return 0, out, nil
 }
 
 func (c *CLI) Remove(ctx context.Context, id string) error {

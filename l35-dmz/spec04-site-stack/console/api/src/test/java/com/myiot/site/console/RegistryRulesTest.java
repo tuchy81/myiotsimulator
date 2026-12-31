@@ -67,28 +67,42 @@ class RegistryRulesTest {
         assertFalse(EdgeConfigs.validate(yaml, "WELD-EDGE-013", SITE).valid());
         assertFalse(EdgeConfigs.validate(yaml, EDGE, "HHI-D01-P99").valid());
         assertFalse(EdgeConfigs.validate("not: [yaml", EDGE, SITE).valid());
-        String dup = yaml + "      - { tag: weld/current, nodeId: 'ns=3;s=x', type: Float, engUnit: A }\n";
+        String dup = yaml + "      - { tag: weld/current, addr: 'ns=3;s=x', type: Float, engUnit: A }\n";
         assertTrue(EdgeConfigs.validate(dup, EDGE, SITE).errors().stream().anyMatch(e -> e.contains("duplicate tag")));
         String badDevice = yaml.replace("PLC-01", "plc_01");
         assertFalse(EdgeConfigs.validate(badDevice, EDGE, SITE).valid());
+        // 계약 2.0: 1.x 필드는 필드별 사유로 거부 (S0-22)
+        EdgeConfigs.Validation old = EdgeConfigs.validate(yaml.replace("addr:", "nodeId:"), EDGE, SITE);
+        assertTrue(old.errors().stream().anyMatch(e -> e.contains("field nodeId is not allowed in iiot/v2; use addr")), old.errors().toString());
+        assertEquals("devices[PLC-01]", old.issues().get(0).scope());
+        assertEquals("tags[weld/current].nodeId", old.issues().get(0).path());
     }
 
     @Test
     void csvRowsMergeIntoDevices() throws Exception {
         String yaml = EdgeConfigs.template(EDGE, SITE, "ring-25", "mqtts://mqtt.p03.local:8883");
         String csv = EdgeConfigs.CSV_HEADER + "\n"
-                + "PLC-01,opcua,,,weld/voltage,\"ns=3;s=\"\"DB10\"\".\"\"Weld\"\".\"\"Voltage\"\"\",,,Float,V\n"
-                + "PLC-01,opcua,,,weld/current,ns=3;s=changed,,,Float,A\n"
-                + "PLC-02,opcua,opc.tcp://10.20.3.14:4840,500,press/force,ns=3;s=F,,,Double,kN\n";
+                + "PLC-01,opcua,,,weld/voltage,\"ns=3;s=\"\"DB10\"\".\"\"Weld\"\".\"\"Voltage\"\"\",Float,V\n"
+                + "PLC-01,opcua,,,weld/current,ns=3;s=changed,Float,A\n"
+                + "PLC-02,opcua,opc.tcp://10.20.3.14:4840,500,press/force,ns=3;s=F,Double,kN\n";
         String merged = EdgeConfigs.importCsv(yaml, csv);
         assertEquals(List.of(), EdgeConfigs.validate(merged, EDGE, SITE).errors());
         JsonNode devices = com.myiot.contracts.Yaml.MAPPER.readTree(merged).get("devices");
         assertEquals(2, devices.size());
         assertEquals(2, devices.get(0).get("tags").size());
-        assertEquals("ns=3;s=changed", devices.get(0).get("tags").get(0).get("nodeId").asText());
-        assertEquals("ns=3;s=\"DB10\".\"Weld\".\"Voltage\"", devices.get(0).get("tags").get(1).get("nodeId").asText());
+        assertEquals("ns=3;s=changed", devices.get(0).get("tags").get(0).get("addr").asText());
+        assertEquals("ns=3;s=\"DB10\".\"Weld\".\"Voltage\"", devices.get(0).get("tags").get(1).get("addr").asText());
         assertEquals(500, devices.get(1).get("scanIntervalMs").asInt());
-        assertThrows(IllegalArgumentException.class, () -> EdgeConfigs.importCsv(yaml, EdgeConfigs.CSV_HEADER + "\n,opcua,,,x,,,,Float,\n"));
+        assertThrows(IllegalArgumentException.class, () -> EdgeConfigs.importCsv(yaml, EdgeConfigs.CSV_HEADER + "\n,opcua,,,x,,Float,\n"));
+        // 1.x 열은 받지 않는다, params.{키}·tagParams.{키}는 params로, 새 connector는 drivers에 더한다
+        assertThrows(IllegalArgumentException.class, () -> EdgeConfigs.importCsv(yaml, "deviceId,tag,nodeId\nPLC-01,a/b,x\n"));
+        String mb = EdgeConfigs.importCsv(yaml, "deviceId,connector,endpoint,tag,addr,type,params.unitId,tagParams.words\nPLC-09,modbus,10.0.0.9:502,press/count,40001,Int32,3,2\n");
+        JsonNode root = com.myiot.contracts.Yaml.MAPPER.readTree(mb);
+        assertEquals("modbus", root.get("drivers").get(1).get("name").asText());
+        JsonNode d9 = root.get("devices").get(1);
+        assertEquals(3, d9.get("params").get("unitId").asInt());
+        assertEquals(2, d9.get("tags").get(0).get("params").get("words").asInt());
+        assertEquals(List.of(), EdgeConfigs.validate(mb, EDGE, SITE).errors());
     }
 
     @Test
@@ -155,7 +169,7 @@ class RegistryRulesTest {
     @Test
     void connectionPackageValidation() {
         var ok = new ConnectionPackage(SITE, "kafka-d01.hhi.local:9093", "bridge-" + SITE, "mtls", ConnectionPackage.bridgeTopics(SITE),
-                "-----BEGIN CERTIFICATE-----\nx\n-----END CERTIFICATE-----", "1.0");
+                "-----BEGIN CERTIFICATE-----\nx\n-----END CERTIFICATE-----", com.myiot.contracts.ContractVersion.CURRENT);
         assertEquals(List.of(), WizardService.validatePackage(ok, SITE));
         var other = new ConnectionPackage("HHI-D01-P99", "k:9093", "bridge-HHI-D01-P99", "mtls", ConnectionPackage.bridgeTopics("HHI-D01-P99"), "x", "1.0");
         assertFalse(WizardService.validatePackage(other, SITE).isEmpty());

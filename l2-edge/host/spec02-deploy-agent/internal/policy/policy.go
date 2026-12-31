@@ -1,4 +1,4 @@
-// Package policy 는 공통 배포 번들 compose.yaml 정책 검사 R1–R12 (스펙 00 §8.1, 아키텍처 §11.4) 이다.
+// Package policy 는 공통 배포 번들 compose.yaml 정책 검사 R1–R13 (스펙 00 §8.1, 아키텍처 §11.4) 이다.
 // 계약 라이브러리의 com.myiot.contracts.bundle.BundlePolicy (Java) 와 같은 규칙, 같은 위반 문자열을 쓴다.
 package policy
 
@@ -145,16 +145,16 @@ func Check(composeYAML []byte) []string {
 				v = append(v, "R11 "+n+": key/cert must be a file mount, not env "+k)
 			}
 		}
-		builtin := n == "collector-opcua" || n == "collector-modbus" || n == "collector-lora"
 		hasDriverEnv := has(envMap, "COLLECTOR_DRIVER")
 		for _, e := range asList(s["environment"]) {
 			if strings.HasPrefix(asText(e), "COLLECTOR_DRIVER=") {
 				hasDriverEnv = true
 			}
 		}
-		if strings.HasPrefix(n, "collector-") && !builtin || hasDriverEnv {
+		if strings.HasPrefix(n, "collector-") || hasDriverEnv {
 			v = append(v, CheckDriverService(n, s)...)
 		}
+		v = append(v, CheckCmdLinkMounts(n, s)...)
 		for _, k := range keys {
 			if envMap != nil && strings.Contains(asText(envMap[k]), "-----BEGIN") {
 				v = append(v, "R11 "+n+": PEM content in environment")
@@ -223,6 +223,131 @@ func CheckDriverService(n string, s map[string]interface{}) []string {
 		v = append(v, "R12 "+n+": must not run as root")
 	}
 	return v
+}
+
+// CmdService 는 C04 서비스 이름이다 (BundlePolicy.CMD_SERVICE).
+const CmdService = "cmd"
+
+var (
+	cmdlinkSrcRe = regexp.MustCompile(`^/opt/iiot/cmdlinks/[a-z][a-z0-9]{1,15}/[0-9a-f]{64}$`)
+	cmdlinkDstRe = regexp.MustCompile(`^/opt/iiot/cmdlinks/[a-z][a-z0-9]{1,15}$`)
+)
+
+// CheckCmdLinkMounts 는 R13 이다 (B16-4, BundlePolicy.checkCmdLinkMounts 와 같은 규칙·문구).
+// 명령 링크 디렉터리는 cmd 서비스에만, 읽기 전용으로, /opt/iiot/cmdlinks/{name}/{digest}:/opt/iiot/cmdlinks/{name}:ro 형태로만 붙인다.
+func CheckCmdLinkMounts(n string, s map[string]interface{}) []string {
+	var v []string
+	for _, vol := range asList(s["volumes"]) {
+		spec := volumeSpec(vol)
+		p := strings.Split(spec, ":")
+		touches := strings.HasPrefix(p[0], "/opt/iiot/cmdlinks") || (len(p) > 1 && strings.HasPrefix(p[1], "/opt/iiot/cmdlinks"))
+		if !touches {
+			continue
+		}
+		if n != CmdService {
+			v = append(v, "R13 "+n+": command link directories may be mounted only into "+CmdService)
+			continue
+		}
+		shape := len(p) >= 3 && cmdlinkSrcRe.MatchString(p[0]) && cmdlinkDstRe.MatchString(p[1]) &&
+			strings.HasPrefix(p[0], p[1]+"/") && strings.Contains(p[2], "ro")
+		if !shape {
+			v = append(v, "R13 "+n+": command link mount must be /opt/iiot/cmdlinks/{name}/{digest}:/opt/iiot/cmdlinks/{name}:ro ("+spec+")")
+		}
+	}
+	return v
+}
+
+// volumeSpec 은 짧은 형식은 그대로, 긴 형식은 source:target[:ro] 로 바꾼다 (Java 와 같다).
+func volumeSpec(vol interface{}) string {
+	if str, ok := vol.(string); ok {
+		return str
+	}
+	m := asMap(vol)
+	spec := asText(m["source"]) + ":" + asText(m["target"])
+	if asBool(m["read_only"]) {
+		spec += ":ro"
+	}
+	return spec
+}
+
+// MergeCmdOverlay 는 render/compose.cmd.yaml 을 합친 compose 위에 겹친다 (docker compose -f … -f compose.cmd.yaml 과 같게).
+// 덧씌움은 기존 cmd 서비스의 environment(맵)와 volumes(목록)만 바꿀 수 있다. 다른 서비스·키, 새 서비스는 거부한다.
+// overlay 가 "services: {}" 이면 base 그대로다.
+func MergeCmdOverlay(base, overlay []byte) ([]byte, error) {
+	var ov struct {
+		Services map[string]map[string]interface{} `yaml:"services"`
+	}
+	var top map[string]interface{}
+	if err := yaml.Unmarshal(overlay, &top); err != nil {
+		return nil, fmt.Errorf("compose.cmd.yaml: %v", err)
+	}
+	for k := range top {
+		if k != "services" {
+			return nil, fmt.Errorf("compose.cmd.yaml: top-level key %s not allowed", k)
+		}
+	}
+	if err := yaml.Unmarshal(overlay, &ov); err != nil {
+		return nil, fmt.Errorf("compose.cmd.yaml: %v", err)
+	}
+	if len(ov.Services) == 0 {
+		return base, nil
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(base, &doc); err != nil {
+		return nil, err
+	}
+	for name, s := range ov.Services {
+		if name != CmdService {
+			return nil, fmt.Errorf("compose.cmd.yaml may only change service %s (got %s)", CmdService, name)
+		}
+		svc := mappingChild(mappingChild(&doc, "services"), name)
+		if svc == nil || svc.Kind != yaml.MappingNode {
+			return nil, fmt.Errorf("compose.cmd.yaml: service %s is not in the bundle compose.yaml", name)
+		}
+		for k, val := range s {
+			var vn yaml.Node
+			if err := vn.Encode(val); err != nil {
+				return nil, err
+			}
+			switch k {
+			case "environment":
+				if vn.Kind != yaml.MappingNode {
+					return nil, fmt.Errorf("compose.cmd.yaml: environment must be a map")
+				}
+				dst := mappingChild(svc, "environment")
+				if dst == nil {
+					svc.Content = append(svc.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: "environment"}, &vn)
+					continue
+				}
+				if dst.Kind == yaml.SequenceNode {
+					for i := 0; i+1 < len(vn.Content); i += 2 {
+						dst.Content = append(dst.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: vn.Content[i].Value + "=" + vn.Content[i+1].Value})
+					}
+					continue
+				}
+				for i := 0; i+1 < len(vn.Content); i += 2 {
+					if old := mappingChild(dst, vn.Content[i].Value); old != nil {
+						*old = *vn.Content[i+1]
+					} else {
+						dst.Content = append(dst.Content, vn.Content[i], vn.Content[i+1])
+					}
+				}
+			case "volumes":
+				if vn.Kind != yaml.SequenceNode {
+					return nil, fmt.Errorf("compose.cmd.yaml: volumes must be a list")
+				}
+				dst := mappingChild(svc, "volumes")
+				if dst == nil {
+					svc.Content = append(svc.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: "volumes"}, &vn)
+				} else {
+					dst.Content = append(dst.Content, vn.Content...)
+				}
+			default:
+				return nil, fmt.Errorf("compose.cmd.yaml: key %s not allowed for service %s (only environment, volumes)", k, name)
+			}
+		}
+	}
+	return yaml.Marshal(&doc)
 }
 
 func sortedKeys(m map[string]interface{}) []string {

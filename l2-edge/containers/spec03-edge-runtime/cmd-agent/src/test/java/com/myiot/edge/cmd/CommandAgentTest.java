@@ -10,8 +10,9 @@ import com.myiot.contracts.payload.CmdStage;
 import com.myiot.contracts.payload.CommandClaims;
 import com.myiot.contracts.payload.ReasonCodes;
 import com.myiot.edge.cmd.CommandProcessor.Ack;
-import com.myiot.edge.cmd.plc.CmdField;
-import com.myiot.edge.cmd.plc.Handshake;
+import com.myiot.edge.cmdlink.CommandField;
+import com.myiot.edge.linkhost.LinkHandshake;
+import com.myiot.edge.linktck.FakePlc;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyPair;
@@ -28,7 +29,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** G4 검증 순서와 사유 코드, PLC 핸드셰이크, 명령 처리 흐름 (스펙 03 §8, S3-12–15). */
+/** G4 검증 순서와 사유 코드, 프로토콜 중립 핸드셰이크(명령 링크 SPI), 명령 처리 흐름 (스펙 03 §8, S3-12–15, B16-4). */
 class CommandAgentTest {
     static final String G = "HHI-D01-P03";
     static final String E = "WELD-EDGE-012";
@@ -39,9 +40,10 @@ class CommandAgentTest {
             connector: opcua
             endpoint: opc.tcp://plc-sim:4842
             tags:
-              - { tag: weld/current,    nodeId: 'ns=3;s="DB10"."Weld"."Current"',   type: Float, engUnit: A }
-              - { tag: weld/current_sp, nodeId: 'ns=3;s="DB10"."Weld"."CurrentSp"', type: Float, engUnit: A }
+              - { tag: weld/current,    addr: 'ns=3;s="DB10"."Weld"."Current"',   type: Float, engUnit: A }
+              - { tag: weld/current_sp, addr: 'ns=3;s="DB10"."Weld"."CurrentSp"', type: Float, engUnit: A }
             command:
+              link: opcua
               base: 'ns=3;s="DB20"."Cmd"'
               whitelist: [ { commandCode: 1201, tag: weld/current_sp, min: 80.0, max: 320.0 } ]
             """, EdgeConfig.Device.class);
@@ -63,16 +65,16 @@ class CommandAgentTest {
         KeyPairGenerator g = KeyPairGenerator.getInstance("Ed25519");
         key = g.generateKeyPair();
         otherKey = g.generateKeyPair();
-        plc = new FakePlc(clock);
+        plc = new FakePlc(clock::get);
         history = new History(null);
         Map<String, PublicKey> keys = Map.of(KID, key.getPublic());
         G4Verifier verifier = new G4Verifier(G, E, () -> keys, Map.of(D, DEVICE), history, () -> switchOn);
-        proc = new CommandProcessor(verifier, history, d -> plcConnected ? plc : null, acks::add, (t, p) -> { },
+        proc = new CommandProcessor(verifier, history, d -> plcConnected ? plc.link() : null, acks::add,
                 d -> r -> {
                     if (queueMode) queued.add(r);
                     else r.run();
                 },
-                clock::get, clock::addAndGet, new CommandProcessor.Timing(new Handshake.Timing(2000, 5000, 50), 1000, 100));
+                clock::get, clock::addAndGet, new CommandProcessor.Timing(new LinkHandshake.Timing(2000, 5000, 50), 1000, 100));
     }
 
     @AfterEach
@@ -112,7 +114,7 @@ class CommandAgentTest {
         Ack v = acks.get(2);
         assertEquals(id, v.commandId());
         assertEquals(245.0, ((Number) v.readbackValue()).doubleValue(), 1e-6);
-        assertEquals("1.0.0", v.agentVersion());
+        assertEquals(CmdVersion.VERSION, v.agentVersion());
         assertNotNull(v.plcTs());
         assertEquals(245.0, plc.tags.get("weld/current_sp"));
         // 스펙 00 §3.3 순서: SEQ·CODE·VALUE → REQ=1 → (ACK, DONE) → REQ=0
@@ -123,8 +125,8 @@ class CommandAgentTest {
         assertEquals("CMD_VALUE=245.0", w.get(seq + 2));
         assertEquals("CMD_REQ=1", w.get(seq + 3));
         assertEquals("CMD_REQ=0", w.get(seq + 4));
-        assertFalse(plc.readBool(CmdField.CMD_ACK));
-        assertFalse(plc.readBool(CmdField.CMD_DONE));
+        assertEquals(false, plc.get(CommandField.CMD_ACK));
+        assertEquals(false, plc.get(CommandField.CMD_DONE));
     }
 
     // ---------------------------------------------------------------- S3-13 거부 10종
@@ -168,7 +170,7 @@ class CommandAgentTest {
         assertRejected(ReasonCodes.E_EXPIRED);
 
         acks.clear();
-        plc.writeU16(CmdField.HB_EDGE, 1); // 실행부의 1초 하트비트에 해당
+        plc.set(CommandField.HB_EDGE, 1); // 실행부의 1초 하트비트에 해당
         plc.writes.clear();
         String again = sign(claims(id(), 245.0, null));
         proc.onRequest(again);
@@ -306,29 +308,30 @@ class CommandAgentTest {
 
     @Test
     void handshakeAgainstFakePlc() throws Exception {
-        Handshake.Timing t = new Handshake.Timing(2000, 5000, 50);
-        plc.writeU16(CmdField.HB_EDGE, 1);
-        Handshake.Result ok = Handshake.run(plc, 77, 1201, 250f, t, clock::get, clock::addAndGet);
-        assertEquals(Handshake.Kind.DONE, ok.kind());
+        LinkHandshake.Timing t = new LinkHandshake.Timing(2000, 5000, 50);
+        com.myiot.edge.cmdlink.CommandLink link = plc.link();
+        plc.set(CommandField.HB_EDGE, 1);
+        LinkHandshake.Result ok = LinkHandshake.run(link, 77, 1201, 250f, t, clock::get, clock::addAndGet);
+        assertEquals(LinkHandshake.Kind.DONE, ok.kind());
         assertEquals(250f, ok.result());
         // PLC 인터록: 범위 밖은 NAK 4, 모르는 코드는 NAK 5
-        Handshake.Result range = Handshake.run(plc, 78, 1201, 500f, t, clock::get, clock::addAndGet);
-        assertEquals(Handshake.Kind.NAK, range.kind());
+        LinkHandshake.Result range = LinkHandshake.run(link, 78, 1201, 500f, t, clock::get, clock::addAndGet);
+        assertEquals(LinkHandshake.Kind.NAK, range.kind());
         assertEquals(CommandArea.NAK_RANGE, range.reason());
-        assertEquals(CommandArea.NAK_UNKNOWN_CODE, Handshake.run(plc, 79, 7, 250f, t, clock::get, clock::addAndGet).reason());
+        assertEquals(CommandArea.NAK_UNKNOWN_CODE, LinkHandshake.run(link, 79, 7, 250f, t, clock::get, clock::addAndGet).reason());
         // 하트비트가 5초 넘게 멈추면 NAK 9
         clock.addAndGet(6000);
-        assertEquals(CommandArea.NAK_NO_HEARTBEAT, Handshake.run(plc, 80, 1201, 250f, t, clock::get, clock::addAndGet).reason());
+        assertEquals(CommandArea.NAK_NO_HEARTBEAT, LinkHandshake.run(link, 80, 1201, 250f, t, clock::get, clock::addAndGet).reason());
         // 같은 CMD_SEQ는 다시 실행하지 않는다
-        plc.writeU16(CmdField.HB_EDGE, 2);
+        plc.set(CommandField.HB_EDGE, 2);
         int n = plc.executions;
-        Handshake.run(plc, 81, 1201, 260f, t, clock::get, clock::addAndGet);
-        Handshake.run(plc, 81, 1201, 270f, t, clock::get, clock::addAndGet);
+        LinkHandshake.run(link, 81, 1201, 260f, t, clock::get, clock::addAndGet);
+        LinkHandshake.run(link, 81, 1201, 270f, t, clock::get, clock::addAndGet);
         assertEquals(n + 1, plc.executions);
         assertEquals(260.0, plc.tags.get("weld/current_sp"));
         // ACK 뒤 DONE이 오지 않으면 TIMEOUT
         plc.doneDelay = 60_000;
-        assertEquals(Handshake.Kind.TIMEOUT, Handshake.run(plc, 82, 1201, 250f, t, clock::get, clock::addAndGet).kind());
+        assertEquals(LinkHandshake.Kind.TIMEOUT, LinkHandshake.run(link, 82, 1201, 250f, t, clock::get, clock::addAndGet).kind());
     }
 
     // ---------------------------------------------------------------- 부속

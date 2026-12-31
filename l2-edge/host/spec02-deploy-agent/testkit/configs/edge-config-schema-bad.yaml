@@ -1,0 +1,24 @@
+# S3-33: 공통 검사는 통과하지만 시험 키트 opcua 팩의 스키마(endpoint ^opc\.tcp://, params.security enum)를 어긴다.
+# 콘솔을 우회해 미러에 직접 게시하면 C15 가 팩을 푼 뒤 거부해야 한다 (종료 20, CONFIG_INVALID, 기존 수집 유지)
+apiVersion: iiot/v2
+kind: EdgeConfig
+edgeNodeId: WELD-EDGE-012
+groupId: HHI-D01-P03
+ring: ring-25
+brokerUrl: mqtts://mqtt.p03.local:8883
+profiles: [core]
+drivers:
+  - name: opcua
+  - name: xgt
+devices:
+  - deviceId: PLC-03
+    connector: opcua
+    endpoint: tcp://plc-sim:4840
+    params: { security: weird }
+    tags:
+      - { tag: weld/current, type: Float, addr: 'ns=3;s="DB10"."Weld"."Current"' }
+  - deviceId: PLC-07
+    connector: xgt
+    endpoint: 10.20.3.17:2004
+    tags:
+      - { tag: weld/current, type: Float, addr: "%DW100" }

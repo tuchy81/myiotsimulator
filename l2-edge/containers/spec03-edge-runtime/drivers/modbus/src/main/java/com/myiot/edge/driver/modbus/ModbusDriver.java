@@ -3,15 +3,13 @@ package com.myiot.edge.driver.modbus;
 import com.ghgande.j2mod.modbus.ModbusSlaveException;
 import com.ghgande.j2mod.modbus.facade.ModbusTCPMaster;
 import com.ghgande.j2mod.modbus.procimg.Register;
-import com.myiot.edge.driver.cmdarea.CommandAreaDriver;
 import com.myiot.edge.spi.CollectorDriver;
-import com.myiot.edge.spi.CommandWrite;
 import com.myiot.edge.spi.DriverContext;
 import com.myiot.edge.spi.DriverException;
 import com.myiot.edge.spi.DriverHealth;
+import com.myiot.edge.spi.Params;
 import com.myiot.edge.spi.TagDescriptor;
 import com.myiot.edge.spi.TagSample;
-import com.myiot.edge.spi.WriteOutcome;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -23,6 +21,8 @@ import java.util.concurrent.atomic.AtomicLong;
 /**
  * Modbus TCP 드라이버 (스펙 03 §5.2, B05로 팩 분리). 폴링형이고 연속 주소는 한 요청으로 묶어 읽는다 (최대 120워드).
  * 예외 응답은 그 묶음의 태그를 BAD로 내고, 통신 오류는 DriverException으로 올려 호스트가 다시 연결하게 한다 (스펙 00 §3.2).
+ * 2.0.0 (B16-5·6): 수집 SPI 2, 읽기 전용. 태그 addr = holding register 주소(10진 문자열), 태그 params.words,
+ * 장치 endpoint(tcp://host:port) 또는 params.host·port, params.unitId. 명령 영역 쓰기는 C04 명령 링크 modbus가 한다.
  */
 final class ModbusDriver implements CollectorDriver {
     static final int MAX_WORDS = 120;
@@ -37,7 +37,6 @@ final class ModbusDriver implements CollectorDriver {
     private final DriverContext ctx;
     private final List<List<Item>> groups;
     private final AtomicLong errors = new AtomicLong();
-    private final CommandAreaDriver cmd;
     private ModbusTCPMaster master;
     private String host;
     private int port;
@@ -47,21 +46,16 @@ final class ModbusDriver implements CollectorDriver {
     ModbusDriver(DriverContext ctx) {
         this.ctx = ctx;
         this.groups = group(items(ctx));
-        this.cmd = new CommandAreaDriver(() -> {
-            try {
-                resolve();
-                return new ModbusCmdLink(host, port, unitId, commandBase());
-            } catch (Exception e) {
-                throw new IllegalStateException(e);
-            }
-        });
     }
 
     static List<Item> items(DriverContext ctx) {
         List<Item> items = new ArrayList<>();
         for (DriverContext.TagConfig t : ctx.tags()) {
-            if (t.address() == null) throw new IllegalArgumentException(ctx.deviceId() + "/" + t.tag() + ": address required");
-            items.add(new Item(t.tag(), t.type(), t.address(), t.words() == null ? WordCodec.defaultWords(t.type()) : t.words()));
+            if (t.addr() == null || !t.addr().trim().matches("[0-9]+"))
+                throw new IllegalArgumentException(ctx.deviceId() + "/" + t.tag() + ": addr must be a register number: " + t.addr());
+            Object w = t.params() == null ? null : t.params().get("words");
+            int words = w == null ? WordCodec.defaultWords(t.type()) : Integer.parseInt(String.valueOf(w).trim());
+            items.add(new Item(t.tag(), t.type(), Integer.parseInt(t.addr().trim()), words));
         }
         return items;
     }
@@ -86,27 +80,31 @@ final class ModbusDriver implements CollectorDriver {
         return out;
     }
 
-    /** 명령 영역 베이스: command.options.modbusBase → command.base (숫자 문자열). */
-    @SuppressWarnings("unchecked")
-    int commandBase() {
-        Object opts = ctx.params().get("commandOptions");
-        Object mb = opts instanceof Map<?, ?> m ? ((Map<String, Object>) m).get("modbusBase") : null;
-        Object v = mb != null ? mb : ctx.commandBase();
-        if (v == null) throw new IllegalArgumentException("command.base missing");
-        return Integer.parseInt(String.valueOf(v).trim());
-    }
-
-    private void resolve() throws DriverException {
-        host = ctx.host();
-        port = ctx.port() == null ? 502 : ctx.port();
-        if (host == null && ctx.endpoint() != null) { // tcp://host:port 표기도 받는다
-            URI u = URI.create(ctx.endpoint());
+    /** 접속 대상: endpoint(tcp://host:port)가 있으면 그것, 없으면 params.host·port. unitId는 params (기본 1). */
+    void resolve() throws DriverException {
+        Map<String, Object> p = ctx.params();
+        host = Params.string(p, "host", null);
+        port = Params.integer(p, "port", 502);
+        if (ctx.endpoint() != null && !ctx.endpoint().isBlank()) {
+            URI u;
+            try {
+                u = URI.create(ctx.endpoint());
+            } catch (IllegalArgumentException e) {
+                throw new DriverException("config", "endpoint invalid: " + ctx.endpoint());
+            }
+            if (!"tcp".equals(u.getScheme()) || u.getHost() == null) throw new DriverException("config", "endpoint must be tcp://host[:port]: " + ctx.endpoint());
             host = u.getHost();
             if (u.getPort() > 0) port = u.getPort();
         }
-        if (host == null) throw new DriverException("config", ctx.deviceId() + ": host required");
-        unitId = ctx.unitId() == null ? 1 : ctx.unitId();
+        if (host == null || host.isBlank()) throw new DriverException("config", ctx.deviceId() + ": endpoint or params.host required");
+        unitId = Params.integer(p, "unitId", 1);
     }
+
+    String host() { return host; }
+
+    int port() { return port; }
+
+    int unitId() { return unitId; }
 
     @Override
     public void connect() throws DriverException {
@@ -178,16 +176,6 @@ final class ModbusDriver implements CollectorDriver {
     }
 
     @Override
-    public WriteOutcome write(CommandWrite c) throws DriverException {
-        return cmd.write(c);
-    }
-
-    @Override
-    public void heartbeat(long counter) throws DriverException {
-        cmd.heartbeat(counter);
-    }
-
-    @Override
     public DriverHealth health() {
         return new DriverHealth(master != null && reason == null, reason, errors.get(), ModbusDriverFactory.VERSION);
     }
@@ -202,6 +190,5 @@ final class ModbusDriver implements CollectorDriver {
             }
             master = null;
         }
-        cmd.close();
     }
 }

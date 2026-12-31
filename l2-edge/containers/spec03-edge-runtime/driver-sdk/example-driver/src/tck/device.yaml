@@ -1,8 +1,9 @@
+# driver-tck용 장치 (계약 2.0 정규형). connector.schema.json을 통과해야 한다.
 deviceId: DEMO-01
 connector: demo
 scanIntervalMs: 500
 params: { amplitude: 10.0, periodSec: 60 }
 tags:
-  - { tag: demo/sine, addr: sine, type: Float, engUnit: A }
-  - { tag: demo/count, addr: counter, type: Int64 }
-  - { tag: demo/flag, addr: toggle, type: Boolean }
+  - { tag: demo/sine, type: Float, engUnit: A, addr: sine }
+  - { tag: demo/count, type: Int64, addr: counter }
+  - { tag: demo/flag, type: Boolean, addr: toggle }

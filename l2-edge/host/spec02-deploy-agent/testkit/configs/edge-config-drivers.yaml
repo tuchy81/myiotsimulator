@@ -1,5 +1,5 @@
-# 번들 2.0 + 드라이버 팩 (B05). profiles 에 conn-* 없이 drivers 로 켠다
-apiVersion: iiot/v1
+# 공통 번들 3.0.0 + 수집 드라이버 팩 (B05, 계약 2.0). 수집은 drivers 로만 켠다
+apiVersion: iiot/v2
 kind: EdgeConfig
 edgeNodeId: WELD-EDGE-012
 groupId: HHI-D01-P03
@@ -15,5 +15,6 @@ devices:
     connector: opcua
     endpoint: opc.tcp://plc-sim:4840
     scanIntervalMs: 1000
+    params: { security: none }
     tags:
-      - { tag: weld/current, nodeId: 'ns=3;s="DB10"."Weld"."Current"', type: Float, engUnit: A }
+      - { tag: weld/current, type: Float, engUnit: A, addr: 'ns=3;s="DB10"."Weld"."Current"' }

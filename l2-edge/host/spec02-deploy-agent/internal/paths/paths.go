@@ -71,6 +71,12 @@ func (p Paths) DriverDir(name, digest string) string {
 	return filepath.Join(p.DriversDir(), name, strings.TrimPrefix(digest, "sha256:"))
 }
 
+// CmdLinksDir: /opt/iiot/cmdlinks/{name}/{digest hex}/ (B16-4, INTERFACES-v2.3 §3, R13).
+func (p Paths) CmdLinksDir() string { return p.j("opt/iiot/cmdlinks") }
+func (p Paths) CmdLinkDir(name, digest string) string {
+	return filepath.Join(p.CmdLinksDir(), name, strings.TrimPrefix(digest, "sha256:"))
+}
+
 // LocalbusSecretsDir: 드라이버별 로컬 버스 비밀번호 보관 (처음 한 번 만들고 계속 같은 값).
 func (p Paths) LocalbusSecretsDir() string { return p.j("var/lib/iiot/agent/localbus") }
 

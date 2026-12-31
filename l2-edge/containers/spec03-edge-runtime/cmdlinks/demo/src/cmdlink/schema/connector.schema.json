@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:iiot:edge-cmdlink:demo:connector:2",
+  "title": "demo 명령 링크 설정 (장치 endpoint·params + command.base·params, 커넥터 스키마 프로파일 v1)",
+  "description": "메모리 안 가짜 명령 영역. endpoint demo://이름마다 PLC 한 대. fault로 핸드셰이크 장애를 흉내 낸다.",
+  "type": "object",
+  "required": ["endpoint", "base"],
+  "additionalProperties": false,
+  "properties": {
+    "endpoint": { "type": "string", "pattern": "^demo://[A-Za-z0-9._-]+$" },
+    "base": { "type": "string", "minLength": 1, "description": "demo는 쓰지 않는다 (공통 검사 때문에 필수)" },
+    "deviceParams": { "type": "object", "description": "장치 params (수집 드라이버가 정함). demo는 쓰지 않는다" },
+    "params": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "target": { "type": "string", "minLength": 1, "description": "명령이 바꾸는 장치 태그 (기본 첫 태그)" },
+        "initial": { "type": "number", "description": "태그 초기값 (기본 0)" },
+        "ackDelayMs": { "type": "integer", "minimum": 0, "maximum": 60000 },
+        "doneDelayMs": { "type": "integer", "minimum": 0, "maximum": 600000 },
+        "fault": { "enum": ["none", "reject", "silent", "drift"] },
+        "nakReason": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "drift": { "type": "number" },
+        "min": { "type": "number" },
+        "max": { "type": "number" },
+        "ackTimeoutMs": { "type": "integer", "minimum": 100, "maximum": 60000, "description": "C04 ACK·NAK 대기 (기본 2000)" },
+        "doneTimeoutMs": { "type": "integer", "minimum": 100, "maximum": 600000, "description": "C04 DONE 대기 (기본 10000)" },
+        "readbackTolerance": { "type": "number", "minimum": 0, "description": "C04 재읽기 허용오차 (기본 목표값의 0.1%)" }
+      }
+    }
+  }
+}

@@ -1,17 +1,18 @@
-# 시험 키트의 엣지 설정 번들 (스펙 00 §8.2)
-apiVersion: iiot/v1
+# 시험 키트의 엣지 설정 번들 (계약 2.0, B16-1). hello 번들의 vendor-hello 서비스를 켠다.
+# 수집 드라이버 없이 상용 SW 대행(connector: vendor) 장치 하나: 커넥터 파일 렌더링 시험용
+apiVersion: iiot/v2
 kind: EdgeConfig
 edgeNodeId: WELD-EDGE-012
 groupId: HHI-D01-P03
 ring: ring-25
 brokerUrl: mqtts://mqtt.p03.local:8883
-profiles: [core, conn-opcua]
+profiles: [core, vendor-hello]
 journal: { retainHours: 72, replayFactor: 5, rewindSeconds: 10, commitMs: 1000 }
 devices:
   - deviceId: PLC-03
-    connector: opcua
+    connector: vendor
     endpoint: opc.tcp://plc-sim:4840
     scanIntervalMs: 1000
     tags:
-      - { tag: weld/current,    nodeId: 'ns=3;s="DB10"."Weld"."Current"',   type: Float, engUnit: A }
-      - { tag: weld/current_sp, nodeId: 'ns=3;s="DB10"."Weld"."CurrentSp"', type: Float, engUnit: A }
+      - { tag: weld/current,    type: Float, engUnit: A, addr: 'ns=3;s="DB10"."Weld"."Current"' }
+      - { tag: weld/current_sp, type: Float, engUnit: A, addr: 'ns=3;s="DB10"."Weld"."CurrentSp"' }

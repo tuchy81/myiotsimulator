@@ -77,6 +77,7 @@ const kinds = [
   { kind: 'cmdTimeout', text: '명령에 ACK·NAK를 보내지 않음', tag: false },
   { kind: 'cmdReject', text: '명령을 지정 사유로 NAK', tag: false },
   { kind: 'readbackDrift', text: 'CMD_RESULT를 목표값과 다르게', tag: false },
+  { kind: 'noResponse', text: '접속은 두고 요청에 응답하지 않음 (모든 프로토콜 서버)', tag: false },
 ]
 const form = reactive<any>({ kind: 'disconnect', plc: '', tags: [], durationSec: 60, quality: 'BAD', skewMs: 5000, delayMs: 1000, reason: 3, drift: 5 })
 const meta = computed(() => kinds.find((k) => k.kind === form.kind)!)

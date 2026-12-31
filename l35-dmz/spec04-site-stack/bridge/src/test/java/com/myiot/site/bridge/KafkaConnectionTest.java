@@ -15,7 +15,7 @@ class KafkaConnectionTest {
     static final String SITE = "HHI-D01-P03";
 
     static ConnectionPackage pkg(String auth, String ca) {
-        return new ConnectionPackage(SITE, "kafka-d01.hhi.local:9093", "bridge-" + SITE, auth, ConnectionPackage.bridgeTopics(SITE), ca, "1.0");
+        return new ConnectionPackage(SITE, "kafka-d01.hhi.local:9093", "bridge-" + SITE, auth, ConnectionPackage.bridgeTopics(SITE), ca, "2.0");
     }
 
     @Test
@@ -27,7 +27,7 @@ class KafkaConnectionTest {
     @Test
     void wrongSiteMissingTopicAndMissingCaAreReported() {
         var noBirth = new ConnectionPackage("HHI-D01-P99", "k:9093", "bridge-X", "mtls",
-                new ConnectionPackage.TopicSet(List.of("iiot.raw.HHI-D01-P03"), List.of()), null, "2.0");
+                new ConnectionPackage.TopicSet(List.of("iiot.raw.HHI-D01-P03"), List.of()), null, "1.1");   // 계약 메이저가 다르다 (2.0과 호환 안 됨)
         List<String> e = KafkaConnection.validate(noBirth, SITE, "bridge-" + SITE);
         assertTrue(e.stream().anyMatch(s -> s.startsWith("site ")));
         assertTrue(e.stream().anyMatch(s -> s.contains("caCert")));

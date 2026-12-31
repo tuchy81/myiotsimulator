@@ -2,8 +2,8 @@
 //   apply(from = rootProject.file("driver-sdk/driver-pack.gradle.kts"))
 // 로 쓴다. 입력:
 //   src/driver/driver.yaml                    (필수) 팩 선언 (DriverManifest)
-//   src/driver/schema/connector.schema.json   (선택) 장치 고유 항목 스키마
-//   src/tck/device.yaml                       (선택) driver-tck가 쓸 장치 설정 (커넥터 파일 형식)
+//   src/driver/schema/connector.schema.json   (필수, D-4) 장치 설정 스키마 (커넥터 스키마 프로파일 v1)
+//   src/tck/device.yaml                       (필수) driver-tck가 스키마 검사·행동 시험에 쓸 예시 장치 (계약 2.0 devices[] 원소)
 // 결과:
 //   build/driver/pack/        풀린 팩 (driver.yaml, lib/*.jar, schema/, sbom.cdx.json)  ← 개발 모드에서 그대로 마운트
 //   build/driver/driver.tar.gz
@@ -17,6 +17,10 @@ val driverStage = tasks.register<Sync>("driverStage") {
     group = "driver"
     description = "드라이버 팩 디렉터리를 만든다 (build/driver/pack)"
     dependsOn("jar")
+    doFirst {
+        if (!file("src/driver/schema/connector.schema.json").isFile)
+            throw GradleException("src/driver/schema/connector.schema.json is required (B16-2, D-4)")
+    }
     into(packDir)
     from("src/driver") {
         include("driver.yaml")

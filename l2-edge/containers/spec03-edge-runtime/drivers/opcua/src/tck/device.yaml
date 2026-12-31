@@ -1,11 +1,9 @@
-# driver-tck용 장치: 닿지 않는 주소라 connect()가 DriverException으로 끝나야 한다
+# driver-tck용 장치 (계약 2.0 정규형): 닿지 않는 주소라 connect()가 DriverException으로 끝나야 한다. 스키마도 통과해야 한다.
 deviceId: TCK-01
 connector: opcua
 endpoint: opc.tcp://127.0.0.1:1
-security: none
 scanIntervalMs: 1000
+params: { security: none }
 tags:
-  - { tag: tck/value, nodeId: 'ns=3;s="TCK"."Value"', type: Float, engUnit: A }
-  - { tag: tck/state, nodeId: 'ns=3;s="TCK"."State"', type: Int32 }
-command:
-  base: 'ns=3;s="TCK"."Cmd"'
+  - { tag: tck/value, type: Float, engUnit: A, addr: 'ns=3;s="TCK"."Value"' }
+  - { tag: tck/state, type: Int32, addr: 'ns=3;s="TCK"."State"' }

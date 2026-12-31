@@ -54,10 +54,15 @@ export interface EdgeDetail extends EdgeRow {
   certs: Cert[]
 }
 export interface IssuedToken { id: number | string; token: string; expiresAt: Ts }
-export interface EdgeConfig {
-  yaml: string; valid: boolean; errors: string[]; updatedAt?: Ts; updatedBy?: string | null
-  publishedDigest?: string | null; publishedAt?: Ts
+// 검증 오류를 장치·경로별로 나눈 것 (S4-26). scope: devices[X] | drivers[X] | commandLinks[X] | config
+export interface ConfigIssue { scope: string; path: string; message: string }
+export interface Validation { valid: boolean; errors: string[]; needsMigration?: boolean; issues?: ConfigIssue[] }
+export interface EdgeConfig extends Validation {
+  yaml: string; updatedAt?: Ts; updatedBy?: string | null
+  publishedDigest?: string | null; publishedAt?: Ts; template?: boolean
 }
+// "2.0으로 변환" 미리보기·저장 (S4-27)
+export interface MigrateResult { changed: boolean; yaml: string; problems: string[]; validation: Validation | null; applied: boolean; message?: string }
 export interface PublishResult { digest: string; reference: string; signatureTag: string; publishedAt: Ts }
 
 export interface Listener {
@@ -186,19 +191,28 @@ export interface EnrollPack {
 }
 export interface EdgeRevokeResult { edgeNodeId: string; revoked: string[]; banned: boolean; kicked: boolean }
 
-// v2.2 드라이버 카탈로그 D11 (B05)
+// 팩 카탈로그 D11 (B05, B16-8): 수집 드라이버(iiot/edge-driver/*)와 명령 링크(iiot/edge-cmdlink/*)
+export type PackKind = 'DRIVER' | 'CMDLINK'
+export interface SchemaRow {
+  path: string; type: string; required: boolean; allowed: string | null; pattern: string | null
+  range: string | null; description: string | null; branch: string | null
+}
 export interface DriverVersion {
   version: string; digest: string | null; signed: boolean; signedBy: string | null; rings: string[]; usable: boolean; errors: string[]
-  maker?: string; mode?: string; capabilities?: string[]; spiVersion?: string; minHostVer?: string
+  hasSchema: boolean; schemaError: string | null
+  maker?: string; mode?: string; spiVersion?: string; minHostVer?: string; minCmdVer?: string
   resources?: { cpus?: string; memory?: string } | null; egress?: { proto: string; port: number }[] | null
-  review?: { id?: string; level?: string } | null; driverYaml?: string | null
+  review?: { id?: string; reviewers?: number } | null
+  manifestYaml?: string | null; schemaJson?: string | null; schemaRows?: SchemaRow[]
 }
-export interface DriverUse { edgeNodeId: string; version: string | null; allowWrite: boolean; published: boolean }
+export interface DriverUse { edgeNodeId: string; version: string | null; ring: string | null; devices: number; needsMigration: boolean; published: boolean }
 export interface DriverRow {
-  name: string; repo?: string; inMirror: boolean; builtin: boolean; latest: string | null
+  name: string; repo?: string | null; inMirror: boolean; valid: boolean; latest: string | null
   versions: DriverVersion[]; rings: Record<string, string | null>; problems: string[]; edgeCount: number; edges: DriverUse[]
 }
-export interface DriverList {
-  registry: string; reachable: boolean; message: string | null; scannedAt: Ts; keys: string[]; builtin: string[]; drivers: DriverRow[]
+export interface PackListBase {
+  kind: PackKind; registry: string; repoPrefix: string; reachable: boolean; message: string | null; scannedAt: Ts; keys: string[]
 }
-export interface DriverDetail extends DriverRow { reachable: boolean; message: string | null; keys: string[] }
+export interface DriverList extends PackListBase { drivers: DriverRow[] }
+export interface CmdLinkList extends PackListBase { cmdlinks: DriverRow[] }
+export interface DriverDetail extends DriverRow { kind: PackKind; reachable: boolean; message: string | null; keys: string[] }

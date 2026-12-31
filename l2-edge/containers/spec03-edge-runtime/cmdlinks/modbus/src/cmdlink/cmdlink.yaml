@@ -1,0 +1,11 @@
+# 공식 명령 링크 팩 modbus (B16-6). PLC 명령 전용 영역(아키텍처 §10.1)에 Modbus TCP로 필드 I/O만 한다. 판정은 C04.
+apiVersion: iiot/v2
+kind: EdgeCommandLink
+name: modbus
+version: 2.0.0
+spiVersion: "1"
+minCmdVer: 3.0.0
+maker: 플랫폼 개발·운영 조직
+egress: [ { proto: tcp, port: 502 } ]
+native: false
+review: { id: LNK-2027-0002, reviewers: 2 }

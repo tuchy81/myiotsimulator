@@ -10,13 +10,13 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
-/** Modbus 드라이버 팩 (스펙 00 §3.2): 연속 주소 묶음, big-endian 워드 규칙(edge-common ModbusCodec과 같은 벡터), 명령 베이스. */
+/** Modbus 드라이버 팩 (스펙 00 §3.2): 연속 주소 묶음, big-endian 워드 규칙(edge-common ModbusCodec과 같은 벡터), addr·params. */
 class ModbusDriverTest {
-    record Ctx(String deviceId, String endpoint, String host, Integer port, Integer unitId, int scanIntervalMs, List<TagConfig> tags,
-               Map<String, Object> params, String commandBase, Path workDir, DriverLogger log) implements DriverContext {}
+    record Ctx(String deviceId, String endpoint, int scanIntervalMs, Map<String, Object> params, List<TagConfig> tags,
+               Path workDir, DriverLogger log) implements DriverContext {}
 
     static DriverContext.TagConfig tag(String t, String type, int addr, Integer words) {
-        return new DriverContext.TagConfig(t, type, null, null, addr, words, null, null, Map.of());
+        return new DriverContext.TagConfig(t, type, null, String.valueOf(addr), words == null ? Map.of() : Map.of("words", words));
     }
 
     @Test
@@ -44,17 +44,30 @@ class ModbusDriverTest {
     }
 
     @Test
-    void commandBaseAndConnectFailure() {
-        Ctx ctx = new Ctx("PLC-03", null, "127.0.0.1", 1, 1, 1000, List.of(tag("weld/current", "Float", 100, 2)),
-                Map.of("commandOptions", Map.of("modbusBase", 3000)), "2000", null, null);
+    void addrParamsAndConnectFailure() throws Exception {
+        Ctx ctx = new Ctx("PLC-03", null, 1000, Map.of("host", "127.0.0.1", "port", 1, "unitId", 7),
+                List.of(tag("weld/current", "Float", 100, 2), tag("weld/state", "Int32", 102, null)), null, null);
+        List<ModbusDriver.Item> items = ModbusDriver.items(ctx);
+        assertEquals(new ModbusDriver.Item("weld/current", "Float", 100, 2), items.get(0));
+        assertEquals(2, items.get(1).words(), "words 없으면 타입 기본값");
         ModbusDriver d = new ModbusDriver(ctx);
-        assertEquals(3000, d.commandBase(), "command.options.modbusBase가 command.base보다 먼저");
         assertThrows(DriverException.class, d::connect, "닿지 않는 주소는 DriverException");
+        assertEquals("127.0.0.1", d.host());
+        assertEquals(1, d.port());
+        assertEquals(7, d.unitId());
         assertFalse(d.health().connected());
         d.close();
         d.close();
-        Ctx noHost = new Ctx("PLC-03", null, null, null, null, 1000, List.of(tag("x", "Float", 1, null)), Map.of(), "2000", null, null);
-        DriverException e = assertThrows(DriverException.class, () -> new ModbusDriver(noHost).connect());
-        assertEquals("config", e.reason());
+        // endpoint가 params.host보다 먼저
+        ModbusDriver e = new ModbusDriver(new Ctx("PLC-03", "tcp://10.0.0.2:1502", 1000, Map.of("host", "x"), List.of(tag("x", "Float", 1, null)), null, null));
+        e.resolve();
+        assertEquals("10.0.0.2", e.host());
+        assertEquals(1502, e.port());
+        assertEquals(1, e.unitId());
+        Ctx noHost = new Ctx("PLC-03", null, 1000, Map.of(), List.of(tag("x", "Float", 1, null)), null, null);
+        DriverException x = assertThrows(DriverException.class, () -> new ModbusDriver(noHost).connect());
+        assertEquals("config", x.reason());
+        Ctx badAddr = new Ctx("PLC-03", null, 1000, Map.of(), List.of(new DriverContext.TagConfig("x", "Float", null, "40x", Map.of())), null, null);
+        assertThrows(IllegalArgumentException.class, () -> new ModbusDriver(badAddr));
     }
 }

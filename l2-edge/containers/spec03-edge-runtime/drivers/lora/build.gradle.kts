@@ -1,6 +1,8 @@
 // B05 공식 드라이버 팩 lora (LNS MQTT 구독형, 명령 없음). build/driver/driver.tar.gz
 plugins { `java-library` }
 
+version = "2.0.0"
+
 base { archivesName.set("iiot-driver-lora") }
 
 dependencies {

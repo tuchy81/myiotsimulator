@@ -9,7 +9,7 @@ import com.myiot.edge.spi.DriverContext;
  * name()은 driver.yaml의 name과 같아야 한다.
  */
 public final class DemoDriverFactory implements CollectorDriverFactory {
-    public static final String VERSION = "1.0.0";
+    public static final String VERSION = "2.0.0";
 
     @Override
     public String name() {
@@ -18,11 +18,16 @@ public final class DemoDriverFactory implements CollectorDriverFactory {
 
     @Override
     public String spiVersion() {
-        return "1";
+        return SPI_VERSION;
     }
 
     @Override
     public CollectorDriver create(DriverContext ctx) {
-        return new DemoDriver(ctx);
+        try {
+            return new DemoDriver(ctx);
+        } catch (com.myiot.edge.spi.DriverException e) {
+            // 설정 오류: 호스트는 이 장치만 오류로 다루고 백오프 뒤 다시 시도한다
+            throw new IllegalArgumentException(e.getMessage(), e);
+        }
     }
 }

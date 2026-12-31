@@ -55,18 +55,17 @@ final class DriverPacks {
         }
         try (OutputStream o = Files.newOutputStream(pack.resolve("driver.yaml"))) {
             o.write(("""
-                    apiVersion: iiot/v1
+                    apiVersion: iiot/v2
                     kind: EdgeDriver
                     name: %s
-                    version: 1.0.0
-                    spiVersion: "1"
-                    minHostVer: 2.0.0
+                    version: 2.0.0
+                    spiVersion: "2"
+                    minHostVer: 3.0.0
                     maker: test
                     mode: poll
-                    capabilities: [read]
                     resources: { cpus: "0.5", memory: 512m }
                     native: false
-                    review: { id: T-1, level: read }
+                    review: { id: T-1, reviewers: 1 }
                     """.formatted(name)).getBytes(StandardCharsets.UTF_8));
         }
         return pack;

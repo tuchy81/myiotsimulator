@@ -45,24 +45,29 @@ func CanTransition(from, to Name) bool {
 	return false
 }
 
-// Pair 는 적용 단위다: 공통 번들 다이제스트 + 엣지 설정 다이제스트 + 드라이버 다이제스트 목록 (B05, 아키텍처 §12.1).
-// 이름은 예전 그대로 둔다 (조합 3개지만 기존 코드·state.json 과의 호환).
+// Pair 는 적용 단위다: 공통 번들 다이제스트 + 엣지 설정 다이제스트 + 드라이버 다이제스트 목록 (B05, 아키텍처 §12.1)
+// + 명령 링크 다이제스트 목록 (B16-4, INTERFACES-v2.3 §3). 이름은 예전 그대로 둔다 (state.json 호환).
 type Pair struct {
 	DeployRev string    `json:"deployRev"`
 	ConfigRev string    `json:"configRev"`
 	Drivers   DriverSet `json:"drivers,omitempty"`
+	// CmdLinks 는 명령 링크 이름 → 팩 다이제스트다 (state.json 의 cmdlinks{name: digest}).
+	CmdLinks DriverSet `json:"cmdlinks,omitempty"`
 }
 
-// Key: 드라이버가 없으면 예전 형식("bundle|config")과 같다.
+// Key: 드라이버·명령 링크가 없으면 예전 형식("bundle|config")과 같다.
 func (p Pair) Key() string {
 	k := p.DeployRev + "|" + p.ConfigRev
-	if p.Drivers != "" {
+	if p.Drivers != "" || p.CmdLinks != "" {
 		k += "|" + string(p.Drivers)
+	}
+	if p.CmdLinks != "" {
+		k += "|cmd:" + string(p.CmdLinks)
 	}
 	return k
 }
 
-// Base 는 드라이버를 뺀 (번들, 설정) 조합이다.
+// Base 는 드라이버·명령 링크를 뺀 (번들, 설정) 조합이다.
 func (p Pair) Base() Pair { return Pair{DeployRev: p.DeployRev, ConfigRev: p.ConfigRev} }
 
 func (p Pair) Empty() bool    { return p.DeployRev == "" || p.ConfigRev == "" }
@@ -130,6 +135,40 @@ type State struct {
 	FailedDrivers   []string          `json:"failedDrivers,omitempty"`
 	PrevDrivers     map[string]string `json:"prevDrivers,omitempty"`
 	DevDrivers      map[string]string `json:"devDrivers,omitempty"`
+	// 명령 링크 (B16-4): 드라이버와 같은 뜻의 기록.
+	RejectedCmdLinks map[string]string `json:"rejectedCmdLinks,omitempty"`
+	FailedCmdLinks   []string          `json:"failedCmdLinks,omitempty"`
+	PrevCmdLinks     map[string]string `json:"prevCmdLinks,omitempty"`
+	DevCmdLinks      map[string]string `json:"devCmdLinks,omitempty"`
+}
+
+// IsCmdLinkFailed: 지금 적용돼 돌고 있는 다이제스트는 (예전에 실패했어도 --retry-failed 로 성공했으므로) 실패로 보지 않는다.
+func (s *State) IsCmdLinkFailed(name, digest string) bool {
+	if s.Pair.CmdLinks.Get(name) == digest {
+		return false
+	}
+	for _, k := range s.FailedCmdLinks {
+		if k == name+"@"+digest {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *State) MarkCmdLinkFailed(name, digest string) {
+	if !s.IsCmdLinkFailed(name, digest) {
+		s.FailedCmdLinks = append(s.FailedCmdLinks, name+"@"+digest)
+	}
+	if len(s.FailedCmdLinks) > 20 {
+		s.FailedCmdLinks = s.FailedCmdLinks[len(s.FailedCmdLinks)-20:]
+	}
+}
+
+func (s *State) RejectCmdLink(digest, reason string) {
+	if s.RejectedCmdLinks == nil || len(s.RejectedCmdLinks) > 20 {
+		s.RejectedCmdLinks = map[string]string{}
+	}
+	s.RejectedCmdLinks[digest] = reason
 }
 
 // AddSync 는 동기화 기록을 남긴다 (최근 10개).
@@ -148,7 +187,12 @@ func (s *State) AddRenew(r RenewRecord) {
 	}
 }
 
+// IsDriverFailed: 지금 적용돼 돌고 있는 다이제스트는 (예전에 실패했어도 --retry-failed 로 성공했으므로) 실패로 보지 않는다.
+// 이것이 없으면 재시도로 성공한 드라이버 때문에 이후 모든 자동 동기화가 종료 20으로 끝난다 (통합 시험에서 찾음).
 func (s *State) IsDriverFailed(name, digest string) bool {
+	if s.Pair.Drivers.Get(name) == digest {
+		return false
+	}
 	for _, k := range s.FailedDrivers {
 		if k == name+"@"+digest {
 			return true

@@ -55,6 +55,26 @@ public final class BundlePolicy {
         return v;
     }
 
+    /** R13 (B16-4): 명령 링크 디렉터리는 cmd 서비스에만, 읽기 전용으로, /opt/iiot/cmdlinks/{name}/{digest}:/opt/iiot/cmdlinks/{name}:ro 형태로만 붙인다. */
+    public static List<String> checkCmdLinkMounts(String n, JsonNode s) {
+        List<String> v = new ArrayList<>();
+        for (JsonNode vol : s.path("volumes")) {
+            String spec = vol.isTextual() ? vol.asText() : vol.path("source").asText("") + ":" + vol.path("target").asText("")
+                    + (vol.path("read_only").asBoolean(false) ? ":ro" : "");
+            String[] p = spec.split(":");
+            boolean touches = p[0].startsWith("/opt/iiot/cmdlinks") || (p.length > 1 && p[1].startsWith("/opt/iiot/cmdlinks"));
+            if (!touches) continue;
+            if (!CMD_SERVICE.equals(n)) { v.add("R13 " + n + ": command link directories may be mounted only into " + CMD_SERVICE); continue; }
+            boolean shape = p.length >= 3 && p[0].matches("/opt/iiot/cmdlinks/[a-z][a-z0-9]{1,15}/[0-9a-f]{64}")
+                    && p[1].matches("/opt/iiot/cmdlinks/[a-z][a-z0-9]{1,15}") && p[0].startsWith(p[1] + "/") && p[2].contains("ro");
+            if (!shape) v.add("R13 " + n + ": command link mount must be /opt/iiot/cmdlinks/{name}/{digest}:/opt/iiot/cmdlinks/{name}:ro (" + spec + ")");
+        }
+        return v;
+    }
+
+    /** C04 서비스 이름. */
+    public static final String CMD_SERVICE = "cmd";
+
     public static List<String> check(String composeYaml) {
         List<String> v = new ArrayList<>();
         JsonNode root;
@@ -103,8 +123,8 @@ public final class BundlePolicy {
                 if (u.contains("PRIVATE_KEY") || u.contains("KEY_PEM") || u.contains("CERT_PEM") || u.contains("PASSWORD") && u.contains("KEYSTORE"))
                     v.add("R11 " + n + ": key/cert must be a file mount, not env " + k);
             }
-            if (n.startsWith("collector-") && !n.equals("collector-opcua") && !n.equals("collector-modbus") && !n.equals("collector-lora")
-                    || s.path("environment").has("COLLECTOR_DRIVER")) v.addAll(checkDriverService(n, s));
+            if (n.startsWith("collector-") || s.path("environment").has("COLLECTOR_DRIVER")) v.addAll(checkDriverService(n, s));
+            v.addAll(checkCmdLinkMounts(n, s));
             JsonNode envVals = env.isObject() ? env : null;
             if (envVals != null) for (JsonNode val : envVals)
                 if (val.asText("").contains("-----BEGIN")) v.add("R11 " + n + ": PEM content in environment");

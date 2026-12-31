@@ -153,6 +153,10 @@ func (n *nullDocker) Restart(context.Context, string) error                   { 
 func (n *nullDocker) Remove(context.Context, string) error                    { return nil }
 func (n *nullDocker) Version(context.Context) string                          { return "27.3.1" }
 func (n *nullDocker) Raw(context.Context, ...string) ([]byte, error)          { return nil, nil }
+func (n *nullDocker) Signal(context.Context, string, string) error            { return nil }
+func (n *nullDocker) Exec(context.Context, string, ...string) (int, []byte, error) {
+	return 0, nil, nil
+}
 
 // S2-33: 터미널이 아닌 곳에서 ui --once → 글자 출력 후 종료 0. 색 이스케이프 없음.
 func TestOnceNonTTY(t *testing.T) {

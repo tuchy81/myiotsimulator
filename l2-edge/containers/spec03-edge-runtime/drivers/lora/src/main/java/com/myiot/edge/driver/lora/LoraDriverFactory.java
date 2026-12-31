@@ -7,7 +7,7 @@ import com.myiot.edge.spi.DriverContext;
 /** lora 드라이버 팩의 진입점 (B05). 센서 1대당 {@link LoraDriver} 1개, LNS 브로커 접속은 팩토리의 {@link LoraHub}가 공유한다. */
 public final class LoraDriverFactory implements CollectorDriverFactory {
     public static final String NAME = "lora";
-    public static final String VERSION = "1.0.0";
+    public static final String VERSION = "2.0.0";
 
     private final LoraHub hub = new LoraHub(LoraBroker::new);
 
@@ -18,7 +18,7 @@ public final class LoraDriverFactory implements CollectorDriverFactory {
 
     @Override
     public String spiVersion() {
-        return "1";
+        return SPI_VERSION;
     }
 
     @Override

@@ -1,9 +1,9 @@
-# SDK 예제 드라이버(demo)의 장치. 장비 없이 사인파·카운터·토글을 만든다 (conn-demo 프로파일)
+# SDK 예제 드라이버(demo)의 장치 (계약 2.0 정규형). 장비 없이 사인파·카운터·토글을 만든다 (개발 compose 프로파일 conn-demo)
 deviceId: DEMO-01
 connector: demo
 scanIntervalMs: 1000
 params: { amplitude: 10.0, periodSec: 60 }
 tags:
-  - { tag: demo/sine,  addr: sine,    type: Float, engUnit: A }
-  - { tag: demo/count, addr: counter, type: Int64 }
-  - { tag: demo/flag,  addr: toggle,  type: Boolean }
+  - { tag: demo/sine,  type: Float, engUnit: A, addr: sine }
+  - { tag: demo/count, type: Int64, addr: counter }
+  - { tag: demo/flag,  type: Boolean, addr: toggle }

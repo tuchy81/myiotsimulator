@@ -1,0 +1,2 @@
+{ "name": "$ref and if/then are not in profile v1", "profileValid": false,
+  "schema": { "type": "object", "properties": { "a": {"$ref": "#/$defs/x"} }, "$defs": {"x": {"type": "string"}}, "if": {"required": ["a"]}, "then": {} } }

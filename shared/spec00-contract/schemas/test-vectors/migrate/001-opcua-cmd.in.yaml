@@ -1,0 +1,21 @@
+apiVersion: iiot/v1
+kind: EdgeConfig
+edgeNodeId: WELD-EDGE-012
+groupId: HHI-D01-P03
+ring: ring-25
+brokerUrl: mqtts://mqtt.p03.local:8883
+profiles: [core, conn-opcua, cmd]
+journal: { retainHours: 72, replayFactor: 5, rewindSeconds: 10, commitMs: 1000 }
+devices:
+  - deviceId: PLC-03
+    connector: opcua
+    endpoint: opc.tcp://10.210.5.10:4842
+    security: none
+    scanIntervalMs: 1000
+    tags:
+      - { tag: weld/current,    nodeId: 'ns=3;s="DB10"."Weld"."Current"',   type: Float, engUnit: A }
+      - { tag: weld/current_sp, nodeId: 'ns=3;s="DB10"."Weld"."CurrentSp"', type: Float, engUnit: A }
+    command:
+      base: 'ns=3;s="DB20"."Cmd"'
+      options: { writeVia: driver, ackTimeoutMs: 2000 }
+      whitelist: [ { commandCode: 1201, tag: weld/current_sp, min: 80.0, max: 320.0 } ]

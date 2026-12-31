@@ -192,10 +192,13 @@ tag_published() {   # 저장소 태그
 
 bundle_published() {
   tag_published iiot/edge-bundle "$1" || return 1
-  # 번들 2.0.0부터 수집은 드라이버 팩이다 (B05). 공식 3종이 같은 링에 있어야 한다.
+  # 번들 3.0.0(계약 2.0): 수집은 수집 드라이버 팩, PLC 쓰기는 명령 링크 팩이다 (B05, B16). 공식 팩이 같은 링에 있어야 한다.
   local d
   for d in opcua modbus lora; do
     tag_published "iiot/edge-driver/$d" "$1" || return 1
+  done
+  for d in opcua modbus; do
+    tag_published "iiot/edge-cmdlink/$d" "$1" || return 1
   done
 }
 
@@ -206,7 +209,7 @@ ensure_bundle() {
   log "공통 배포 번들을 $RING 로 게시 (build-bundle.sh)"
   # 번들 CI가 공용 잠금을 스스로 잡으므로 여기서는 잠금을 걸지 않는다.
   ( cd "$RUNTIME_DIR" && REGISTRY="$REGISTRY_OUT" RING="$RING" \
-      bundle/ci/build-bundle.sh build push drivers assemble check publish )
+      bundle/ci/build-bundle.sh )   # 기본 단계 전부 (build push drivers cmdlinks assemble check publish)
 }
 
 wait_inner_docker() {

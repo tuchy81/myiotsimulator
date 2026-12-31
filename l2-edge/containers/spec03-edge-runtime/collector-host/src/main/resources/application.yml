@@ -16,7 +16,6 @@ collector:
   driver: ${COLLECTOR_DRIVER}
   driver-dir: ${COLLECTOR_DRIVER_DIR:/opt/iiot/driver}
   config-dir: ${COLLECTOR_CONFIG_DIR:/opt/iiot/current/render/connectors}
-  allow-write: ${COLLECTOR_ALLOW_WRITE:false}
   # 드라이버가 쓸 수 있는 유일한 경로 (tmpfs /tmp)
   work-dir: ${COLLECTOR_WORK_DIR:/tmp/iiot-driver}
   local-bus:

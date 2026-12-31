@@ -10,12 +10,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/myiot/iiot-agent/internal/oci"
 	"github.com/myiot/iiot-agent/internal/state"
 )
 
-// 드라이버 팩 시험 (B05 (5), S3-19–S3-24, S3-30). 번들 2.0 형식: 정적 collector 없음 + driver-service 템플릿.
+// 드라이버 팩 시험 (B05 (5), S3-19–S3-24, S3-30, B16 S3-33·S3-34). 공통 번들 3.0.0 형식 (INTERFACES-v2.3 §2):
+// 정적 collector 없음 + driver-service 템플릿 + cmd-links 템플릿.
 
 const driverTmpl = `services:
   collector-{{.Name}}:
@@ -25,7 +27,6 @@ const driverTmpl = `services:
       COLLECTOR_DRIVER_DIR: /opt/iiot/driver
       COLLECTOR_CONFIG_DIR: /opt/iiot/current/render/connectors
       LOCAL_BUS_USER: "c01-{{.Name}}"
-      COLLECTOR_ALLOW_WRITE: "{{.AllowWrite}}"
       DRIVER_VERSION: "{{.Version}}"
     volumes:
       - /opt/iiot/drivers/{{.Name}}/{{.Digest}}:/opt/iiot/driver:ro
@@ -45,37 +46,68 @@ networks:
   edge-ot-{{.Name}}: {}
 `
 
+// INTERFACES-v2.3 §2 의 cmd-links.tmpl.yaml 그대로.
+const cmdLinksTmpl = `{{- if .Links }}
+services:
+  cmd:
+    environment:
+      CMD_LINKS: "{{ range $i, $l := .Links }}{{ if $i }},{{ end }}{{ $l.Name }}{{ end }}"
+    volumes:
+{{- range .Links }}
+      - /opt/iiot/cmdlinks/{{ .Name }}/{{ .Digest }}:/opt/iiot/cmdlinks/{{ .Name }}:ro
+{{- end }}
+{{- else }}
+services: {}
+{{- end }}
+`
+
 func compose2() string {
-	svc := func(name string) string {
-		return "  " + name + ":\n    image: ${IIOT_REGISTRY}/iiot/" + name + imgDigest + "\n    profiles: [core]\n" +
+	svc := func(name, profile string) string {
+		return "  " + name + ":\n    image: ${IIOT_REGISTRY}/iiot/" + name + imgDigest + "\n    profiles: [" + profile + "]\n" +
 			"    restart: unless-stopped\n    healthcheck: { test: [\"CMD\", \"true\"] }\n    cpus: 0.2\n    mem_limit: 32m\n"
 	}
-	return "services:\n" + svc("uplink") + svc("localbus") + svc("health")
+	return "services:\n" + svc("uplink", "core") + svc("localbus", "core") + svc("health", "core") + svc("cmd", "cmd") +
+		"    environment: { CMD_LOCAL_SWITCH_FILE: /etc/iiot/local/cmd-switch }\n"
 }
 
 type driverEnv struct {
 	*env
-	driverKey *ecdsa.PrivateKey
+	driverKey  *ecdsa.PrivateKey
+	cmdVersion string
 }
+
+func (e *driverEnv) cmdVer() string {
+	if e.cmdVersion == "" {
+		return "3.0.0"
+	}
+	return e.cmdVersion
+}
+
+// anySchema 는 무엇이든 받는 커넥터 스키마다 (팩에 스키마가 있기만 하면 되는 시험).
+const anySchema = `{"type": "object"}`
 
 // pushBundle2 는 드라이버 템플릿이 있는 공통 번들 2.0 을 올린다.
 func (e *driverEnv) pushBundle2(hostVer, tmpl, denylist string) string {
 	e.t.Helper()
 	dir := e.t.TempDir()
 	os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte(compose2()), 0o644)
-	os.WriteFile(filepath.Join(dir, "bundle.yaml"), []byte(`apiVersion: iiot/v1
+	os.WriteFile(filepath.Join(dir, "bundle.yaml"), []byte(`apiVersion: iiot/v2
 kind: EdgeBundle
-version: 2.0.0
-contractVer: "1.1"
-minAgentVer: 1.1.0
-services: [localbus, uplink, health]
+version: 3.0.0
+contractVer: "2.0"
+minAgentVer: 2.0.0
+services: [localbus, uplink, health, cmd]
 collectorHost:
   image: ${IIOT_REGISTRY}/iiot/collector-host`+imgDigest+`
   version: `+hostVer+`
+cmd:
+  version: `+e.cmdVer()+`
 driverTemplate: config/driver-service.tmpl.yaml
+cmdLinkTemplate: config/cmd-links.tmpl.yaml
 `), 0o644)
 	os.MkdirAll(filepath.Join(dir, "config"), 0o755)
 	os.WriteFile(filepath.Join(dir, "config", "driver-service.tmpl.yaml"), []byte(tmpl), 0o644)
+	os.WriteFile(filepath.Join(dir, "config", "cmd-links.tmpl.yaml"), []byte(cmdLinksTmpl), 0o644)
 	os.WriteFile(filepath.Join(dir, "config", "driver-denylist.yaml"), []byte("digests: ["+denylist+"]\n"), 0o644)
 	os.MkdirAll(filepath.Join(dir, "trust"), 0o755)
 	pub, _ := x509.MarshalPKIXPublicKey(&e.driverKey.PublicKey)
@@ -96,21 +128,27 @@ driverTemplate: config/driver-service.tmpl.yaml
 }
 
 func driverYAML(name, ver, extra string) string {
-	return "apiVersion: iiot/v1\nkind: EdgeDriver\nname: " + name + "\nversion: " + ver + "\nspiVersion: \"1\"\nminHostVer: 2.0.0\nmaker: test\nmode: poll\n" +
-		"capabilities: [read]\negress: [{proto: tcp, port: 2004}]\nresources: {cpus: \"0.5\", memory: 256m}\nnative: false\nreview: {id: DRV-1, level: read}\n" + extra
+	return "apiVersion: iiot/v2\nkind: EdgeDriver\nname: " + name + "\nversion: " + ver + "\nspiVersion: \"2\"\nminHostVer: 3.0.0\nmaker: test\nmode: poll\n" +
+		"egress: [{proto: tcp, port: 2004}]\nresources: {cpus: \"0.5\", memory: 256m}\nnative: false\nreview: {id: DRV-1, reviewers: 1}\n" + extra
 }
 
-// pushDriver 는 팩을 version·ring-25 태그로 올린다. key 가 nil 이면 서명하지 않는다.
-func (e *driverEnv) pushDriver(name, manifest string, key *ecdsa.PrivateKey) string {
+func cmdlinkYAML(name, ver, extra string) string {
+	return "apiVersion: iiot/v2\nkind: EdgeCommandLink\nname: " + name + "\nversion: " + ver + "\nspiVersion: \"1\"\nminCmdVer: 3.0.0\nmaker: test\n" +
+		"egress: [{proto: tcp, port: 4840}]\nnative: false\nreview: {id: LNK-1, reviewers: 2}\n" + extra
+}
+
+// pushPackTo 는 files 로 팩을 만들어 repo:ring-25 로 올린다. key 가 nil 이면 서명하지 않는다.
+func (e *driverEnv) pushPackTo(repo, artifactType, layerType string, files map[string]string, key *ecdsa.PrivateKey) string {
 	e.t.Helper()
 	dir := e.t.TempDir()
-	os.WriteFile(filepath.Join(dir, "driver.yaml"), []byte(manifest), 0o644)
-	os.MkdirAll(filepath.Join(dir, "lib"), 0o755)
-	os.WriteFile(filepath.Join(dir, "lib", name+"-driver.jar"), []byte("jar "+manifest), 0o644)
+	for n, c := range files {
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, n)), 0o755)
+		os.WriteFile(filepath.Join(dir, n), []byte(c), 0o644)
+	}
 	tgz, _ := oci.PackDir(dir)
 	ctx := context.Background()
-	ref := oci.Ref{Registry: e.reg.Host(), Repo: "iiot/edge-driver/" + name, Tag: "ring-25"}
-	d, err := oci.PushArtifact(ctx, e.c, ref, "application/vnd.iiot.edge.driver.v1", "application/vnd.iiot.edge.driver.layer.v1.tar+gzip", "driver.tar.gz", tgz)
+	ref := oci.Ref{Registry: e.reg.Host(), Repo: repo, Tag: "ring-25"}
+	d, err := oci.PushArtifact(ctx, e.c, ref, artifactType, layerType, "pack.tar.gz", tgz)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -122,8 +160,35 @@ func (e *driverEnv) pushDriver(name, manifest string, key *ecdsa.PrivateKey) str
 	return d
 }
 
+const (
+	driverType  = "application/vnd.iiot.edge.driver.v1"
+	driverLayer = "application/vnd.iiot.edge.driver.layer.v1.tar+gzip"
+	linkType    = "application/vnd.iiot.edge.cmdlink.v1"
+	linkLayer   = "application/vnd.iiot.edge.cmdlink.layer.v1.tar+gzip"
+)
+
+// pushDriver 는 드라이버 팩(스키마 anySchema)을 ring-25 태그로 올린다. key 가 nil 이면 서명하지 않는다.
+func (e *driverEnv) pushDriver(name, manifest string, key *ecdsa.PrivateKey) string {
+	return e.pushDriverSchema(name, manifest, anySchema, key)
+}
+
+// pushDriverSchema: schema 가 "" 이면 스키마 없는 팩 (D-4 위반).
+func (e *driverEnv) pushDriverSchema(name, manifest, schema string, key *ecdsa.PrivateKey) string {
+	files := map[string]string{"driver.yaml": manifest, "lib/" + name + "-driver.jar": "jar " + manifest}
+	if schema != "" {
+		files["schema/connector.schema.json"] = schema
+	}
+	return e.pushPackTo("iiot/edge-driver/"+name, driverType, driverLayer, files, key)
+}
+
+// pushCmdLink 는 명령 링크 팩을 iiot/edge-cmdlink/{name}:ring-25 로 올린다.
+func (e *driverEnv) pushCmdLink(name, manifest string, key *ecdsa.PrivateKey) string {
+	files := map[string]string{"cmdlink.yaml": manifest, "lib/" + name + "-link.jar": "jar " + manifest, "schema/connector.schema.json": anySchema}
+	return e.pushPackTo("iiot/edge-cmdlink/"+name, linkType, linkLayer, files, key)
+}
+
 func edgeConfigDrivers(drivers string, devices string) string {
-	return `apiVersion: iiot/v1
+	return `apiVersion: iiot/v2
 kind: EdgeConfig
 edgeNodeId: ` + edge + `
 groupId: HHI-D01-P03
@@ -138,7 +203,7 @@ devices:
 const devPLC03 = `  - deviceId: PLC-03
     connector: opcua
     endpoint: opc.tcp://10.20.3.13:4840
-    tags: [{ tag: weld/current, nodeId: 'ns=3;s=x', type: Float }]
+    tags: [{ tag: weld/current, addr: 'ns=3;s=x', type: Float }]
 `
 const devPLC07 = `  - deviceId: PLC-07
     connector: xgt
@@ -150,7 +215,7 @@ const devPLC07 = `  - deviceId: PLC-07
 func runningDrivers(t *testing.T) (*driverEnv, string) {
 	e := &driverEnv{env: newEnv(t)}
 	e.driverKey, _ = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	b := e.pushBundle2("2.0.0", driverTmpl, "")
+	b := e.pushBundle2("3.0.0", driverTmpl, "")
 	e.pushDriver("opcua", driverYAML("opcua", "1.0.0", ""), e.driverKey)
 	e.pushConfig(edgeConfigDrivers("{name: opcua}", devPLC03), true)
 	e.est.AddToken("tok-d", edge, 0, 0)
@@ -207,7 +272,8 @@ func TestDriverFirstApply(t *testing.T) {
 	}
 }
 
-// S3-19: 새 드라이버 팩 → 번들 다이제스트 그대로, collector-xgt 하나만 생김, 다른 컨테이너 재시작 0 (localbus 는 ACL 이 바뀌어 재시작).
+// S3-19 (재, B16-7): 새 드라이버 팩 → 번들 다이제스트 그대로, collector-xgt 하나만 생김, 다른 컨테이너 재시작 0.
+// 로컬 버스는 재시작하지 않고 SIGHUP 을 받은 뒤 새 계정 c01-xgt 로 접속 확인 (mosquitto_sub, 종료 27 = 접속됨).
 func TestDriverAddOnlyNewService(t *testing.T) {
 	e, b := runningDrivers(t)
 	before := len(e.d.cs)
@@ -226,10 +292,28 @@ func TestDriverAddOnlyNewService(t *testing.T) {
 	if len(e.d.cs) != before+1 || len(e.d.recreated) != 0 {
 		t.Fatalf("cs=%d recreated=%v", len(e.d.cs), e.d.recreated)
 	}
-	for _, r := range e.d.restarted {
-		if r != "id-localbus" && r != "id-collector-xgt" {
-			t.Fatalf("unexpected restart %s (all %v)", r, e.d.restarted)
+	if len(e.d.restarted) != 0 {
+		t.Fatalf("restart must be 0, got %v", e.d.restarted)
+	}
+	if len(e.d.signals) != 1 || e.d.signals[0] != "HUP id-localbus" {
+		t.Fatalf("signals %v", e.d.signals)
+	}
+	// 새 계정이 있어야 collector-xgt 가 헬스 게이트(up --wait)를 넘는다: SIGHUP 이 마지막 up 보다 먼저다 (통합 시험에서 찾은 순서 버그)
+	sig, lastUp := -1, -1
+	for i, o := range e.d.order {
+		if o == "signal" {
+			sig = i
 		}
+		if o == "up" {
+			lastUp = i
+		}
+	}
+	if sig < 0 || lastUp < 0 || sig > lastUp {
+		t.Fatalf("SIGHUP must come before compose up: %v", e.d.order)
+	}
+	if len(e.d.execs) != 1 || !strings.Contains(e.d.execs[0], "id-localbus mosquitto_sub -h 127.0.0.1 -u c01-xgt -P ") ||
+		!strings.Contains(e.d.execs[0], "-t local/v1/raw/# -C 1 -W 2") {
+		t.Fatalf("execs %v", e.d.execs)
 	}
 	if len(res.Change.DriversAdded) != 1 || res.Change.DriversAdded[0] != "xgt@1.0.0" {
 		t.Fatalf("change: %+v", res.Change)
@@ -275,13 +359,13 @@ func TestDriverSignature(t *testing.T) {
 // S3-21, S3-24: spiVersion 불일치, minHostVer 미달, 자원 상한 초과, native → 적용 전 거부.
 func TestDriverManifestRejected(t *testing.T) {
 	cases := map[string]string{
-		"spi":    strings.Replace(driverYAML("opcua", "1.0.1", ""), `spiVersion: "1"`, `spiVersion: "2"`, 1),
-		"host":   strings.Replace(driverYAML("opcua", "1.0.1", ""), "minHostVer: 2.0.0", "minHostVer: 3.0.0", 1),
+		"spi":    strings.Replace(driverYAML("opcua", "1.0.1", ""), `spiVersion: "2"`, `spiVersion: "1"`, 1),
+		"host":   strings.Replace(driverYAML("opcua", "1.0.1", ""), "minHostVer: 3.0.0", "minHostVer: 4.0.0", 1),
 		"cpus":   strings.Replace(driverYAML("opcua", "1.0.1", ""), `cpus: "0.5"`, `cpus: "2"`, 1),
 		"memory": strings.Replace(driverYAML("opcua", "1.0.1", ""), "memory: 256m", "memory: 2g", 1),
 		"native": strings.Replace(driverYAML("opcua", "1.0.1", ""), "native: false", "native: true", 1),
 	}
-	want := map[string]string{"spi": "spiVersion 2 not supported", "host": "minHostVer 3.0.0 > collector-host 2.0.0",
+	want := map[string]string{"spi": "spiVersion 1 not supported (want 2)", "host": "minHostVer 4.0.0 > collector-host 3.0.0",
 		"cpus": "resources.cpus exceeds", "memory": "resources.memory exceeds 1g", "native": "native libraries are not allowed"}
 	for name, m := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -302,7 +386,7 @@ func TestDriverManifestRejected(t *testing.T) {
 	}
 	// 새 수집 호스트와 맞지 않는 드라이버가 있으면 번들 통째로 거부 (B05 (5) 호스트 이미지 갱신)
 	e, b := runningDrivers(t)
-	e.pushBundle2("1.9.0", driverTmpl, "") // 적용 중인 opcua 팩의 minHostVer 2.0.0 미만
+	e.pushBundle2("2.9.0", driverTmpl, "") // 적용 중인 opcua 팩의 minHostVer 3.0.0 미만
 	if err := e.a.Sync(context.Background()); CodeOf(err) != ExitBundle {
 		t.Fatalf("want 20, got %v", err)
 	}
@@ -363,7 +447,7 @@ func TestDriverDenylist(t *testing.T) {
 	if e.state().Drivers.Get("opcua") != v2 {
 		t.Fatal("v2 not applied")
 	}
-	e.pushBundle2("2.0.0", driverTmpl, `"`+v2+`"`)
+	e.pushBundle2("3.0.0", driverTmpl, `"`+v2+`"`)
 	err := e.a.Sync(context.Background())
 	if CodeOf(err) != ExitBundle || !strings.Contains(err.Error(), "denylist") {
 		t.Fatalf("want 20 denylist, got %v", err)
@@ -382,7 +466,7 @@ func TestDriverTemplatePolicy(t *testing.T) {
 	e, b := runningDrivers(t)
 	bad := strings.Replace(driverTmpl, "    read_only: true\n", "    read_only: true\n    privileged: true\n    volumes_from: []\n", 1)
 	bad = strings.Replace(bad, "      - /opt/iiot/current/render/connectors:", "      - /etc:/host-etc:ro\n      - /opt/iiot/current/render/connectors:", 1)
-	e.pushBundle2("2.0.0", bad, "")
+	e.pushBundle2("3.0.0", bad, "")
 	err := e.a.Sync(context.Background())
 	if CodeOf(err) != ExitBundle || !strings.Contains(err.Error(), "R3 collector-opcua: privileged is forbidden") || !strings.Contains(err.Error(), "R12 collector-opcua: only read-only driver dir") {
 		t.Fatalf("got %v", err)
@@ -392,39 +476,8 @@ func TestDriverTemplatePolicy(t *testing.T) {
 	}
 }
 
-// 쓰기 허용 드라이버: allowWrite + write 팩 → ACL 에 cmd/write 구독, cmd/result 발행, cmd/alive 구독. write 없는 팩에 allowWrite 는 거부.
-func TestDriverAllowWriteACL(t *testing.T) {
-	e, _ := runningDrivers(t)
-	w := strings.Replace(driverYAML("xgt", "1.0.0", ""), "capabilities: [read]", "capabilities: [read, write]", 1)
-	w = strings.Replace(w, "level: read", "level: write", 1)
-	e.pushDriver("xgt", w, e.driverKey)
-	e.pushConfig(edgeConfigDrivers("{name: opcua}, {name: xgt, allowWrite: true}", devPLC03+devPLC07), true)
-	if err := e.a.Sync(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	acl, _ := os.ReadFile(filepath.Join(e.a.P.Current(), "render", "localbus", "acl.drivers"))
-	for _, want := range []string{"user c01-xgt", "topic read local/v1/cmd/write/PLC-07", "topic write local/v1/cmd/result/PLC-07", "topic read local/v1/cmd/alive"} {
-		if !strings.Contains(string(acl), want) {
-			t.Fatalf("acl missing %q:\n%s", want, acl)
-		}
-	}
-	if strings.Contains(string(acl), "local/v1/raw/PLC-07\ntopic write local/v1/raw/PLC-03") {
-		t.Fatal("acl mixes devices")
-	}
-	df, _ := os.ReadFile(filepath.Join(e.a.P.Current(), "render", "compose.drivers.yaml"))
-	if !strings.Contains(string(df), `COLLECTOR_ALLOW_WRITE: "true"`) {
-		t.Fatalf("allowWrite not rendered:\n%s", df)
-	}
-	// read 전용 팩에 allowWrite → 거부, 기존 유지
-	e.pushDriver("opcua", driverYAML("opcua", "1.0.2", ""), e.driverKey)
-	e.pushConfig(edgeConfigDrivers("{name: opcua, allowWrite: true}, {name: xgt, allowWrite: true}", devPLC03+devPLC07), true)
-	if err := e.a.Sync(context.Background()); CodeOf(err) != ExitBundle || !strings.Contains(err.Error(), "allowWrite requires write capability") {
-		t.Fatalf("got %v", err)
-	}
-}
-
-// 템플릿 없는 번들(1.x)에 jar 드라이버를 쓴 설정 → 거부. 내장 3종(conn-*)은 번들의 정적 서비스로.
-func TestLegacyBundleJarDriver(t *testing.T) {
+// 템플릿 없는 번들에 드라이버를 쓴 설정 → 거부, 기존 유지.
+func TestBundleWithoutDriverTemplate(t *testing.T) {
 	e, b, _ := running(t)
 	e.pushConfig(edgeConfigDrivers("{name: xgt}", devPLC07), true)
 	err := e.a.Sync(context.Background())
@@ -433,5 +486,99 @@ func TestLegacyBundleJarDriver(t *testing.T) {
 	}
 	if e.state().DeployRev != b {
 		t.Fatal("changed")
+	}
+}
+
+// S3-34: 스키마 없는 팩(D-4), 명령 링크 팩을 드라이버 저장소에 올린 것 → 풀지 않음, 종료 20, 기존 수집 유지.
+func TestDriverPackKindAndSchema(t *testing.T) {
+	cases := map[string]struct {
+		push func(e *driverEnv) string
+		want string
+	}{
+		"no-schema": {func(e *driverEnv) string {
+			return e.pushDriverSchema("opcua", driverYAML("opcua", "1.0.1", ""), "", e.driverKey)
+		}, "schema/connector.schema.json"},
+		"bad-schema": {func(e *driverEnv) string {
+			return e.pushDriverSchema("opcua", driverYAML("opcua", "1.0.1", ""), `{"$ref": "#/x"}`, e.driverKey)
+		}, "violates profile v1"},
+		"cmdlink-in-driver-repo": {func(e *driverEnv) string {
+			return e.pushPackTo("iiot/edge-driver/opcua", driverType, driverLayer,
+				map[string]string{"cmdlink.yaml": cmdlinkYAML("opcua", "2.0.0", ""), "schema/connector.schema.json": anySchema}, e.driverKey)
+		}, "pack is a command link (cmdlink.yaml), not a driver"},
+		"cmdlink-media-type": {func(e *driverEnv) string {
+			return e.pushPackTo("iiot/edge-driver/opcua", linkType, linkLayer,
+				map[string]string{"driver.yaml": driverYAML("opcua", "1.0.1", ""), "schema/connector.schema.json": anySchema}, e.driverKey)
+		}, "not a driver pack"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			e, _ := runningDrivers(t)
+			cur := e.state().Drivers.Get("opcua")
+			bad := c.push(e)
+			err := e.a.Sync(context.Background())
+			if CodeOf(err) != ExitBundle || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("want 20 %q, got %v", c.want, err)
+			}
+			if _, err := os.Stat(e.a.P.DriverDir("opcua", bad)); !os.IsNotExist(err) {
+				t.Fatal("rejected pack unpacked")
+			}
+			if s := e.state(); s.Drivers.Get("opcua") != cur || s.State != state.Running {
+				t.Fatalf("%+v", s)
+			}
+		})
+	}
+}
+
+const strictSchema = `{"type":"object","required":["endpoint"],"properties":{
+ "endpoint":{"type":"string","pattern":"^opc\\.tcp://"},
+ "params":{"type":"object","additionalProperties":false,"properties":{"security":{"enum":["none","basic256sha256"]}}},
+ "tags":{"type":"array","items":{"type":"object","required":["addr"]}}}}`
+
+// S3-33: 스키마 위반 설정을 미러에 직접 게시 (콘솔 우회) → C15 종료 20, CONFIG_INVALID, 기존 수집 유지.
+func TestConfigViolatesPackSchema(t *testing.T) {
+	e := &driverEnv{env: newEnv(t)}
+	e.driverKey, _ = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	e.pushBundle2("3.0.0", driverTmpl, "")
+	e.pushDriverSchema("opcua", driverYAML("opcua", "2.0.0", ""), strictSchema, e.driverKey)
+	cfg := e.pushConfig(edgeConfigDrivers("{name: opcua}", devPLC03), true)
+	e.est.AddToken("tok-s", edge, 0, 0)
+	if err := e.enroll("tok-s"); err != nil {
+		t.Fatalf("enroll: %v", err)
+	}
+	cur := e.state()
+	bad := strings.Replace(devPLC03, "endpoint: opc.tcp://10.20.3.13:4840", "endpoint: tcp://x\n    params: {security: weird}", 1)
+	e.pushConfig(edgeConfigDrivers("{name: opcua}", bad), true)
+	err := e.a.Sync(context.Background())
+	if CodeOf(err) != ExitBundle || !strings.Contains(err.Error(), "devices[PLC-03].endpoint: does not match") ||
+		!strings.Contains(err.Error(), "devices[PLC-03].params.security: must be one of [none, basic256sha256]") {
+		t.Fatalf("got %v", err)
+	}
+	s := e.state()
+	if s.State != state.ConfigInvalid || s.ConfigRev != cfg || s.Drivers != cur.Drivers || s.InvalidConfig == "" {
+		t.Fatalf("%+v", s)
+	}
+	// 같은 설정은 다시 시도하지 않고 현재 설정으로 돈다
+	if err := e.a.Sync(context.Background()); CodeOf(err) != ExitBundle {
+		t.Fatalf("second: %v", err)
+	}
+	if e.state().ConfigRev != cfg {
+		t.Fatal("config changed")
+	}
+}
+
+// B16-7: SIGHUP 뒤 새 계정 접속이 안 되면 (인증 실패 5) 그때만 localbus 를 재시작하고 경고.
+func TestLocalbusSighupFallback(t *testing.T) {
+	old := LocalbusVerifyWait
+	LocalbusVerifyWait = 50 * time.Millisecond
+	defer func() { LocalbusVerifyWait = old }()
+	e, _ := runningDrivers(t)
+	e.d.execCode = 5
+	e.pushDriver("xgt", driverYAML("xgt", "1.0.0", ""), e.driverKey)
+	e.pushConfig(edgeConfigDrivers("{name: opcua}, {name: xgt}", devPLC03+devPLC07), true)
+	if err := e.a.Sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.d.signals) != 1 || len(e.d.execs) < 1 || len(e.d.restarted) != 1 || e.d.restarted[0] != "id-localbus" {
+		t.Fatalf("signals=%v execs=%d restarted=%v", e.d.signals, len(e.d.execs), e.d.restarted)
 	}
 }

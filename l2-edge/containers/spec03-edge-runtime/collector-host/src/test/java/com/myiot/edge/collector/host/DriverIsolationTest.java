@@ -24,7 +24,7 @@ class DriverIsolationTest {
             import java.util.List;
             public class FakeFactory implements CollectorDriverFactory {
                 public String name() { return "fake"; }
-                public String spiVersion() { return "1"; }
+                public String spiVersion() { return "2"; }
                 public CollectorDriver create(DriverContext ctx) {
                     return new CollectorDriver() {
                         public void connect() {}
@@ -47,7 +47,7 @@ class DriverIsolationTest {
             import com.myiot.edge.spi.*;
             public class LeakyFactory implements CollectorDriverFactory {
                 public String name() { return "leaky"; }
-                public String spiVersion() { return "1"; }
+                public String spiVersion() { return "2"; }
                 public CollectorDriver create(DriverContext ctx) {
                     com.myiot.contracts.Json.write("host class"); // 호스트 라이브러리는 보이지 않아야 한다
                     return null;

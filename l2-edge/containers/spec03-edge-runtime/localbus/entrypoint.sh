@@ -1,55 +1,29 @@
 #!/bin/sh
-# C02 로컬 버스 진입점. 계정 파일(파일 내용 = 비밀번호)로 passwd를, 기본 ACL + 드라이버 ACL로 acl을 만든 뒤 Mosquitto를 띄운다.
-#   기본 계정: /etc/iiot-localbus/{c01,c03,c04,c05}            (공통 번들 config/localbus/credentials)
-#   드라이버 계정: /etc/iiot-localbus-render/credentials/c01-{name}   (C15가 render/localbus에 만든다, INTERFACES §1.3)
-#   드라이버 ACL: /etc/iiot-localbus-render/acl.drivers          (C15가 엣지 설정으로 렌더링)
-# 루트 파일시스템은 읽기 전용일 수 있다(R9). 만든 파일은 /mosquitto/run(tmpfs)에만 둔다.
-# 드라이버 ACL은 허용된 줄만 받는다: user c01-{name}, 자기 장치의 raw·birth·conn·cmd/result 쓰기, cmd/write 읽기, cmd/alive 읽기.
-# 그 밖의 줄(pattern, 와일드카드, 다른 토픽, user 줄 앞의 topic 줄)은 버리고 경고한다 — cmd/write 발행은 c04만 (S3-28).
+# C02 로컬 버스 진입점 (PID 1, B16-7, INTERFACES-v2.3 §6). localbus-render로 passwd·acl을 만들고 Mosquitto를 자식으로 띄운 뒤
+# SIGHUP을 기다린다. SIGHUP을 받으면 localbus-render로 다시 만들고 Mosquitto에 SIGHUP을 넘긴다
+# (Mosquitto는 SIGHUP에 password_file·acl_file을 다시 읽는다). 드라이버를 더해도 컨테이너를 재시작하지 않는다 (S3-19, D-3).
+#   C15: docker kill -s HUP <localbus 컨테이너>
+# 렌더링이 실패하면 Mosquitto에 넘기지 않아 기존 계정이 그대로 남는다. SIGTERM·SIGINT는 Mosquitto에 넘기고 끝날 때까지 기다린다.
 set -eu
-umask 077
-CRED=${LOCAL_BUS_CREDENTIALS_DIR:-/etc/iiot-localbus}
-RENDER=${LOCAL_BUS_RENDER_DIR:-/etc/iiot-localbus-render}
-RUN=/mosquitto/run
-mkdir -p "$RUN"
-PW=$RUN/passwd
-ACL=$RUN/acl
-rm -f "$PW" "$ACL"
-touch "$PW"
-for u in c01 c03 c04 c05; do
-  if [ ! -r "$CRED/$u" ]; then echo "[localbus] $CRED/$u missing, account $u disabled"; continue; fi
-  mosquitto_passwd -b "$PW" "$u" "$(tr -d '\r\n' < "$CRED/$u")"
+/usr/local/bin/localbus-render
+# 공식 이미지 docker-entrypoint.sh가 하던 일 (루트면 /mosquitto 소유자 정리. 읽기 전용 루트에서는 실패해도 된다)
+if [ "$(id -u)" = 0 ]; then chown -R mosquitto:mosquitto /mosquitto 2>/dev/null || true; fi
+"$@" &
+MOSQ=$!
+reload() {
+  if /usr/local/bin/localbus-render; then
+    kill -HUP "$MOSQ" 2>/dev/null || true
+    echo "[localbus] SIGHUP: accounts and ACL reloaded"
+  else
+    echo "[localbus] SIGHUP: render failed, keeping previous accounts and ACL" >&2
+  fi
+}
+trap reload HUP
+trap 'kill -TERM "$MOSQ" 2>/dev/null || true' TERM INT
+while :; do
+  rc=0
+  wait "$MOSQ" || rc=$?
+  # 트랩으로 깨어났으면(rc > 128) Mosquitto가 살아 있는 동안 계속 기다린다
+  if kill -0 "$MOSQ" 2>/dev/null; then continue; fi
+  exit "$rc"
 done
-n=0
-if [ -d "$RENDER/credentials" ]; then
-  for f in "$RENDER"/credentials/*; do
-    [ -f "$f" ] || continue
-    u="$(basename "$f")"
-    if ! echo "$u" | grep -Eq '^c01-[a-z][a-z0-9]{1,15}$'; then echo "[localbus] ignoring credential file $u (must be c01-{driver})"; continue; fi
-    mosquitto_passwd -b "$PW" "$u" "$(tr -d '\r\n' < "$f")"
-    n=$((n + 1))
-  done
-fi
-cp /mosquitto/config/acl "$ACL"
-if [ -r "$RENDER/acl.drivers" ]; then
-  echo "" >> "$ACL"
-  echo "# ---- $RENDER/acl.drivers (C15) ----" >> "$ACL"
-  awk -v acl="$ACL" '
-    BEGIN { inuser = 0; bad = 0 }
-    /^[ \t]*(#|$)/ { next }
-    {
-      line = $0; sub(/[ \t]+$/, "", line)
-      if (line ~ /^user c01-[a-z][a-z0-9]+$/ && length(line) <= 5 + 4 + 16) { print line >> acl; inuser = 1; next }
-      if (inuser && (line ~ /^topic write local\/v1\/(raw|birth|conn|cmd\/result)\/[A-Z0-9-]+$/ \
-                  || line ~ /^topic read local\/v1\/cmd\/write\/[A-Z0-9-]+$/ \
-                  || line == "topic read local/v1/cmd/alive")) { print line >> acl; next }
-      if (line ~ /^user /) inuser = 0   # 거부한 user 뒤의 topic 줄이 앞 사용자에게 붙지 않게
-      print "[localbus] acl.drivers: rejected line: " line > "/dev/stderr"; bad++
-    }
-    END { if (bad > 0) print "[localbus] acl.drivers: " bad " line(s) rejected" > "/dev/stderr" }
-  ' "$RENDER/acl.drivers"
-fi
-echo "[localbus] accounts: base 4 + driver $n"
-chown -R mosquitto:mosquitto "$RUN"
-chmod 0700 "$PW" "$ACL"
-exec /docker-entrypoint.sh "$@"

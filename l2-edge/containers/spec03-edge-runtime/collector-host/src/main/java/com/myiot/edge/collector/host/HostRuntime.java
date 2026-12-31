@@ -1,6 +1,5 @@
 package com.myiot.edge.collector.host;
 
-import com.myiot.contracts.Topics;
 import com.myiot.contracts.driver.DriverManifest;
 import com.myiot.contracts.driver.DriverManifestValidator;
 import com.myiot.contracts.edgeconfig.EdgeConfig;
@@ -10,7 +9,6 @@ import com.myiot.edge.common.InternalApi;
 import com.myiot.edge.common.LocalBus;
 import com.myiot.edge.common.driver.DeviceContext;
 import com.myiot.edge.common.driver.DriverLoader;
-import com.myiot.edge.common.driver.WriteRoute;
 import io.micrometer.core.instrument.FunctionCounter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -19,17 +17,7 @@ import jakarta.annotation.PreDestroy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ThreadFactory;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -41,8 +29,9 @@ import org.springframework.stereotype.Component;
 /**
  * 수집 호스트 실행부 (B05, INTERFACES §1.4). 드라이버 팩 하나({@code COLLECTOR_DRIVER_DIR})를 검사하고 격리 클래스 로더로 올린 뒤,
  * 커넥터 파일 중 {@code connector == COLLECTOR_DRIVER}인 장치마다 수집 루프를 띄운다.
- * {@code COLLECTOR_ALLOW_WRITE=true}이고 팩이 write를 선언했으면 명령 영역이 있는 쓰기 대행 장치의 cmd/write를 받아 드라이버로 넘긴다.
- * driver.yaml 검사(이름, spiVersion, minHostVer, native, 자원 상한)에 실패하면 기동하지 않는다 (C15 헬스 게이트가 직전 버전으로 되돌린다).
+ * 3.0.0 (B16-4·5, INTERFACES-v2.3 §5): 읽기 전용. 로컬 버스에는 raw·birth·conn만 발행하고 아무것도 구독하지 않는다 (쓰기 대행 없음).
+ * driver.yaml 검사(apiVersion iiot/v2, 이름, spiVersion "2", minHostVer, native, 자원 상한)에 실패하거나
+ * 팩토리의 spiVersion이 "2"가 아니면 기동하지 않는다 (C15 헬스 게이트가 직전 버전으로 되돌린다).
  */
 @Component("ready")
 public class HostRuntime implements HealthIndicator {
@@ -51,7 +40,6 @@ public class HostRuntime implements HealthIndicator {
     @Value("${collector.driver}") String driver;
     @Value("${collector.driver-dir}") String driverDir;
     @Value("${collector.config-dir}") String configDir;
-    @Value("${collector.allow-write}") boolean allowWriteEnv;
     @Value("${collector.work-dir}") String workDir;
     @Value("${collector.local-bus.url}") String busUrl;
     @Value("${collector.local-bus.user}") String busUser;
@@ -60,28 +48,13 @@ public class HostRuntime implements HealthIndicator {
     private final MeterRegistry meters;
     private final AtomicLong errors = new AtomicLong();
     private final List<DeviceWorker> workers = new ArrayList<>();
-    private final Map<String, ExecutorService> writeExec = new ConcurrentHashMap<>();
-    private final ScheduledExecutorService sched;
     private DriverManifest manifest;
     private DriverLoader.Loaded loaded;
-    private WriteProxy proxy;
-    private boolean allowWrite;
     private LocalBus bus;
     private volatile boolean started;
 
     public HostRuntime(MeterRegistry meters) {
         this.meters = meters;
-        this.sched = Executors.newScheduledThreadPool(2, daemon("collector-sched", null));
-    }
-
-    private static ThreadFactory daemon(String name, ClassLoader tccl) {
-        AtomicLong n = new AtomicLong();
-        return r -> {
-            Thread t = new Thread(r, name + "-" + n.incrementAndGet());
-            t.setDaemon(true);
-            if (tccl != null) t.setContextClassLoader(tccl);
-            return t;
-        };
     }
 
     @PostConstruct
@@ -90,21 +63,18 @@ public class HostRuntime implements HealthIndicator {
             throw new IllegalStateException("COLLECTOR_DRIVER invalid: " + driver);
         }
         Path dir = Path.of(driverDir);
-        manifest = DriverManifestValidator.parse(Files.readString(dir.resolve("driver.yaml")));
-        List<String> errs = DriverManifestValidator.validate(manifest, driver, HostVersion.VERSION);
-        if (!errs.isEmpty()) throw new IllegalStateException("driver.yaml rejected: " + errs);
+        manifest = checkManifest(Files.readString(dir.resolve("driver.yaml")), driver);
         loaded = DriverLoader.load(dir, driver);
-        if (!HostVersion.SPI_VERSION.equals(loaded.factory().spiVersion())) {
-            throw new IllegalStateException("driver spiVersion " + loaded.factory().spiVersion() + " != " + HostVersion.SPI_VERSION);
+        try {
+            checkSpi(loaded.factory().spiVersion());
+        } catch (IllegalStateException e) {
+            loaded.close();
+            throw e;
         }
-        allowWrite = allowWriteEnv && manifest.canWrite();
-        if (allowWriteEnv && !manifest.canWrite()) log.warn("COLLECTOR_ALLOW_WRITE=true but driver {} does not declare write: ignored", driver);
 
         List<EdgeConfig.Device> devices = ConnectorFiles.load(Path.of(configDir)).stream()
                 .filter(d -> driver.equals(d.connector()) && d.tags() != null && !d.tags().isEmpty()).toList();
         if (devices.isEmpty()) log.warn("no {} devices in {}", driver, configDir);
-        Set<String> writeDevices = new LinkedHashSet<>();
-        if (allowWrite) for (EdgeConfig.Device d : devices) if (WriteRoute.viaDriver(d)) writeDevices.add(d.deviceId());
 
         FunctionCounter.builder("iiot_collector_errors_total", errors, AtomicLong::get).register(meters);
         Gauge.builder("iiot_collector_devices", workers, List::size).register(meters);
@@ -121,16 +91,8 @@ public class HostRuntime implements HealthIndicator {
             }, errors);
             workers.add(self[0]);
         }
-        Map<String, DeviceWorker> byId = new LinkedHashMap<>();
-        workers.forEach(w -> byId.put(w.deviceId(), w));
-        proxy = new WriteProxy(writeDevices, id -> byId.containsKey(id) ? byId.get(id).currentDriver() : null,
-                (t, p, r) -> bus.publish(t, p, r), System::currentTimeMillis);
-
-        List<String> filters = new ArrayList<>();
-        for (String id : writeDevices) filters.add(Topics.Local.cmdWrite(id));
-        if (!writeDevices.isEmpty()) filters.add(Topics.Local.CMD_ALIVE);
-        // 클라이언트 ID는 드라이버마다 다르게 (개발 모드에서 c01 계정을 여럿이 같이 쓸 때도 겹치지 않게)
-        bus = new LocalBus(busUrl, "collector-" + driver, busUser, LocalBus.password(busPasswordFile, ""), filters, 0, this::onMessage);
+        // 발행만 한다 (구독 없음). 클라이언트 ID는 드라이버마다 다르게 (개발 모드에서 c01 계정을 여럿이 같이 쓸 때도 겹치지 않게)
+        bus = new LocalBus(busUrl, "collector-" + driver, busUser, LocalBus.password(busPasswordFile, ""), List.of(), 0, (tp, pl) -> { });
 
         Thread t = new Thread(() -> {
             bus.connect();
@@ -140,26 +102,33 @@ public class HostRuntime implements HealthIndicator {
                 wt.setContextClassLoader(dl);
                 wt.start();
             }
-            for (String id : writeDevices) sched.scheduleWithFixedDelay(() -> exec(id).execute(() -> proxy.heartbeat(id)), 1, 1, TimeUnit.SECONDS);
             started = true;
-            log.info("collector-host {} started: driver={}@{} devices={} writeProxy={} (allowWrite={})", HostVersion.VERSION, driver,
-                    manifest.version(), devices.size(), writeDevices, allowWrite);
+            log.info("collector-host {} started: driver={}@{} (spi {}) devices={}", HostVersion.VERSION, driver,
+                    manifest.version(), HostVersion.SPI_VERSION, devices.size());
         }, "collector-start");
         t.setDaemon(true);
         t.start();
     }
 
-    private ExecutorService exec(String deviceId) {
-        return writeExec.computeIfAbsent(deviceId, k -> Executors.newSingleThreadExecutor(daemon("write-" + k, loaded.loader())));
+    /** driver.yaml 검사 (계약 2.0 DriverManifestValidator, 번들이 고정한 호스트 버전 기준). 실패하면 IllegalStateException. */
+    static DriverManifest checkManifest(String yaml, String name) {
+        DriverManifest m;
+        try {
+            m = DriverManifestValidator.parse(yaml);
+        } catch (RuntimeException e) {
+            throw new IllegalStateException("driver.yaml unreadable: " + e.getMessage(), e);
+        }
+        List<String> errs = DriverManifestValidator.validate(m, name, HostVersion.VERSION);
+        if (!errs.isEmpty()) throw new IllegalStateException("driver.yaml rejected: " + errs);
+        return m;
     }
 
-    private void onMessage(String topic, byte[] payload) {
-        if (Topics.Local.CMD_ALIVE.equals(topic)) {
-            proxy.onAlive(payload);
-            return;
+    /** 팩토리의 spiVersion은 "2"여야 한다 (B16-5: SPI 1 팩 거부). */
+    static void checkSpi(String spiVersion) {
+        if (!HostVersion.SPI_VERSION.equals(spiVersion)) {
+            throw new IllegalStateException("driver spiVersion " + spiVersion + " not supported by collector-host "
+                    + HostVersion.VERSION + " (want " + HostVersion.SPI_VERSION + ")");
         }
-        String dev = proxy.writeDevice(topic);
-        if (dev != null) exec(dev).execute(() -> proxy.onWrite(dev, payload)); // 장치별 직렬 실행
     }
 
     @Override
@@ -173,9 +142,9 @@ public class HostRuntime implements HealthIndicator {
     public CollectorApi.Stats stats() {
         long now = System.currentTimeMillis();
         List<CollectorApi.Device> devs = new ArrayList<>();
-        for (DeviceWorker w : List.copyOf(workers)) devs.add(w.stat(proxy != null && proxy.devices().contains(w.deviceId()), now));
+        for (DeviceWorker w : List.copyOf(workers)) devs.add(w.stat(now));
         return new CollectorApi.Stats("collector-" + driver, driver, manifest == null ? null : manifest.version(), HostVersion.VERSION,
-                allowWrite, errors.get(), devs);
+                errors.get(), devs);
     }
 
     /** 섀도 항목 적용: 장치별 수집 주기 (스펙 03 §9). */
@@ -190,8 +159,6 @@ public class HostRuntime implements HealthIndicator {
     @PreDestroy
     void stop() {
         workers.forEach(DeviceWorker::stop);
-        sched.shutdownNow();
-        writeExec.values().forEach(ExecutorService::shutdownNow);
         try {
             Thread.sleep(500); // conn(false) 발행과 드라이버 close() 여유
         } catch (InterruptedException e) {

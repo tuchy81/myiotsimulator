@@ -12,18 +12,22 @@ l1-equipment/spec01-equipment-simulator/
 ├── settings.gradle.kts …      Gradle 빌드 (계약 라이브러리 includeBuild)
 ├── simulator/                 Java 21, Spring Boot 3.3.5
 │   └── src/main/java/com/myiot/sim/
-│       ├── SimRuntime.java    설정 읽기, 100ms 틱, PLC별 서버 열기·닫기, 지표
+│       ├── SimRuntime.java    설정 읽기, 100ms 틱, PLC별 프로토콜 서버 열기·닫기(프로토콜 종류는 모름), 지표
 │       ├── config/            SimConfig (sim/v1 설정, 템플릿 풀기, 범용 템플릿 생성)
 │       ├── engine/            SignalEngine, VirtualPlc, Tag, Model (신호 모델 8종)
 │       ├── expr/              Expr (formula 모델과 인터록 조건의 수식 평가기)
 │       ├── command/           CommandProcessor (명령 영역 핸드셰이크·인터록), CmdField, CommandDriver (시험용 가상 엣지)
 │       ├── fault/             Fault, FaultService (장애 9종)
-│       ├── opcua/             PlcOpcUaServer, PlcNamespace (Eclipse Milo 0.6.14)
-│       ├── modbus/            ModbusTcpServer, WordCodec
+│       ├── protocol/          프로토콜 서버 SPI (B16-9): ProtocolServerFactory, ProtocolServer, ProtocolContext,
+│       │                      CommandAreaAccess, ProtocolFaults, ProtocolRegistry(ServiceLoader), ProtocolHost
+│       │   └── demo/          예제 프로토콜 서버 demo (줄 단위 TCP 텍스트)
+│       ├── opcua/             PlcOpcUaServer, PlcNamespace (Eclipse Milo 0.6.14), OpcUaProtocolFactory
+│       ├── modbus/            ModbusTcpServer, WordCodec, ModbusProtocolFactory
 │       ├── scenario/          ScenarioService (YAML 시간표 실행, 결과 JSON)
 │       ├── mqtt/              MqttModules (일반 MQTT 장치, LoRa LNS 흉내. 기본 꺼짐)
 │       └── api/               ApiController (제어 API)
 │   └── src/main/resources/builtin-templates.yaml   기본 템플릿 weld-robot(12), pump(8)
+│   └── src/main/resources/META-INF/services/com.myiot.sim.protocol.ProtocolServerFactory   내장 프로토콜 서버 등록 (opcua, modbus, demo)
 ├── ui/                        Vue 3 + TypeScript + Vite + vue-router + pinia + Element Plus (화면 5종)
 ├── config/
 │   ├── sim.yaml               기본 설정 (PLC-03 용접 로봇, PUMP-01 펌프)
@@ -170,6 +174,8 @@ PUMP-01(pump)은 `"DB30"."Pump"."…"` 8개(HR 200–217, 명령 2101 → `Speed
 | 키 | 뜻 |
 |---|---|
 | `plcs[].tagCount` | `template: generic`일 때 태그 수 (1–1000, 기본 100) |
+| `plcs[].protocol` | 이 PLC를 낼 프로토콜 서버 이름 하나 또는 목록 (`demo`, `[opcua, modbus, demo]`, `'opcua, demo'`). **없으면 `[opcua, modbus]`** (지금까지와 같음). §11 |
+| `plcs[].params.{프로토콜}` | 프로토콜별 값. `port`는 공통 키. opcua·modbus 포트는 기존 `opcua.port`·`modbus.port`를 쓴다 |
 | `plcs[].command.interlocks`, `.timing` | PLC별 인터록·타이밍. 없으면 템플릿의 것 |
 | `templates.{이름}.interlocks[]` | `{ when, nak, code? }`. `code`가 있으면 그 명령 번호에만 적용 |
 | `templates.{이름}.timing` | `{ ackDelayMs, doneDelayMs }` |
@@ -211,15 +217,16 @@ PUMP-01(pump)은 `"DB30"."Pump"."…"` 8개(HR 200–217, 명령 2101 → `Speed
 
 | kind | 추가 값 | 효과 |
 |---|---|---|
-| `disconnect` | | 그 PLC의 OPC UA·Modbus 서버를 닫는다 (접속 거부, 기존 접속 끊김). 끝나면 다시 연다 |
+| `disconnect` | | 그 PLC의 프로토콜 서버를 모두 닫는다 (접속 거부, 기존 접속 끊김). 끝나면 팩토리로 새로 만들어 연다 |
 | `quality` | `tag` 또는 `tags`, `quality`(BAD 기본, UNCERTAIN) | StatusCode 변경 |
 | `freeze` | `tag` 또는 `tags` | 값과 SourceTimestamp가 멈춘다 |
 | `clockSkew` | `skewMs`(기본 5000) | SourceTimestamp에 오차 |
-| `slow` | `delayMs`(기본 1000) | Modbus 응답과 OPC UA Read·Write 응답 지연 |
+| `slow` | `delayMs`(기본 1000) | Modbus·demo 응답과 OPC UA Read·Write 응답 지연 (프로토콜 서버는 `ProtocolFaults`로 받는다) |
 | `burst` | `tag` 또는 `tags` | 100ms마다 값이 반드시 바뀐다 |
 | `cmdTimeout` | | 명령에 ACK·NAK를 보내지 않는다 |
 | `cmdReject` | `reason`(기본 3) | 지정 사유로 NAK |
 | `readbackDrift` | `drift`(기본 5) | `CMD_RESULT` = 적용 값 + drift |
+| `noResponse` | | 접속은 두고 요청에 응답하지 않는다 (모든 프로토콜 서버, B16-9). Modbus·demo는 응답을 버리고, OPC UA는 Read·Write를 풀릴 때까지(최대 2분) 붙잡는다 |
 
 지표: `sim_plcs`, `sim_tags`, `sim_clients{plc,protocol}`, `sim_tick_jitter_ms`(p50·p95·p99), `sim_tick_jitter_p95_ms`(최근 60초), `sim_faults_active`, `sim_commands_total{plc,verdict}`.
 
@@ -266,6 +273,7 @@ flock /tmp/iiot-docker.lock bash l1-equipment/spec01-equipment-simulator/deploy/
 | `SignalEngineTest` | 같은 seed 같은 값 열(S1-04), 모델 8종, 수식, 값 지정·모델 변경, 20×250 규모, 기본 설정·시나리오 7종 읽기 |
 | `CommandProcessorTest` | 수락 흐름과 타이밍(S1-05), 사유 3·4·5·9, 무응답·cmdReject·재읽기 불일치(S1-06), 같은 SEQ(S1-07), Modbus 오프셋, 태그 장애 |
 | `ModbusServerTest` | REAL 2워드 코덱, j2mod 클라이언트로 읽기·쓰기·명령 핸드셰이크·예외 응답(S1-09) |
+| `ProtocolServerSpiTest` | ServiceLoader 발견, 설정 `protocol` 선택·포트 배정·오류, 기존 `sim.yaml` 기본값 유지, demo 서버로 태그 읽기·쓰기와 명령 영역 핸드셰이크(ACK·DONE, 인터록 NAK 3, R 필드 쓰기 거부), disconnect·slow·noResponse가 demo·Modbus에 전달, `SimRuntime`이 설정만으로 demo를 열고 `/api/faults` 경로로 닫았다 여는지 (S1-11) |
 | `OpcUaServerTest` | Milo 클라이언트로 접속·탐색·구독(S1-01), 네임스페이스·노드 ID·타입·품질·단위(S1-02), 명령 노드, Modbus와 값 일치(S1-09), 서버 내렸다 올린 뒤 재접속 |
 
 ## 9. 수용 기준
@@ -284,8 +292,13 @@ flock /tmp/iiot-docker.lock bash l1-equipment/spec01-equipment-simulator/deploy/
 | S1-08 | `disconnect` 10분 후 복귀 | 함 | 일부 | 시나리오를 60배속(끊김 10초)으로 통과. 끊긴 동안 호스트에서 접속이 끊기고 복귀 뒤 Modbus 읽기·OPC UA HEL 성공. 단위에서 Milo 클라이언트 재접속과 값 갱신 재개. **실시간 10분과 엣지 수집기의 자동 재연결(DDEATH/DBIRTH)은 보지 않음** |
 | S1-09 | Modbus REAL 읽기 = OPC UA 값 | 함 | 단위·스택 | 단위: j2mod로 읽은 REAL = Milo로 읽은 값. 스택: HR100–101 `0x4369 0x826F` = REST 233.5095 |
 | S1-10 | 시나리오 7종 | 함 | 스택 | 7종 모두 PASSED (54단계 전부 성공). `plc-outage-10min`은 60배속 |
+| S1-11 | `demo` 프로토콜 서버 플러그인 추가 (B16-9) | 함 | 단위·스택 | 2026-12-31. 단위 37건 통과. 이미지(`:b16` 태그)로 기본 설정에서 시나리오 7종 PASSED, `protocol: [opcua, modbus, demo]` 설정에서 demo TCP로 GET·명령 수락(DONE 624ms)·noResponse·disconnect 복귀. 이미지 밖에서 컴파일한 플러그인 jar(`ext-demo`)를 `/opt/sim/plugins`에 넣어 이미지 재빌드 없이 기동·읽기 확인 |
 
 ## 10. 스펙과 다르거나 하지 않은 것
+
+- (B16-9) `ProtocolServer`에 스펙의 `start`·`close` 말고 기본 구현 메서드 `isRunning`·`clients`·`endpoint`를 더했다 (화면·지표·시나리오 `minClients`용). 구현하지 않아도 된다.
+- (B16-9) `noResponse` 장애 종류를 새로 더했다. 스펙의 "무응답"을 프로토콜 계층에서 낸다 (명령 무응답 `cmdTimeout`과는 다르다). OPC UA 구독 알림은 막지 않는다.
+- (B16-9) `/api/plcs`의 `opcua`·`modbus` 키는 그 프로토콜을 끈 PLC에도 화면 호환을 위해 남기고 `enabled: false`로 표시한다. 전체 목록은 새 키 `protocols[]`.
 
 - **Modbus 서버를 직접 구현했다.** 스펙은 오픈소스 서버 라이브러리를 쓰라고 했지만, 접속 수 집계·접속 끊기·응답 지연·명령 영역 쓰기 처리를 한곳에서 다루려고 MBAP 처리(FC 03·04·06·16)를 `ModbusTcpServer`에 작게 구현했다. 검증은 j2mod 클라이언트로 한다. coil·discrete input은 없다.
 - **LNS "내장 브로커"가 없다.** LNS 모듈은 발행만 하고, 브로커는 compose의 `lns` 프로파일(mosquitto)이 대신한다. 두 MQTT 모듈은 코드와 설정만 있고 **실제 브로커에 붙여 실행해 보지 않았다.**
@@ -305,3 +318,101 @@ flock /tmp/iiot-docker.lock bash l1-equipment/spec01-equipment-simulator/deploy/
 - Modbus 워드 코덱과 타입별 워드 수 (`modbus/WordCodec`).
 - OPC UA 품질의 반대 방향 대응 (`Quality` → StatusCode `0x00000000`/`0x40000000`/`0x80000000`).
 - 인터록·NAK 사유 설명 문구, 시험용 가상 엣지 핸드셰이크 (`command/CommandDriver`).
+
+## 11. 새 프로토콜 서버 넣기 (B16-9)
+
+시뮬레이터는 가상 PLC를 프로토콜 서버 SPI(`com.myiot.sim.protocol`)로 노출한다. OPC UA·Modbus도 이 SPI 구현이다. `SimRuntime`은 프로토콜 이름을 모르므로 새 프로토콜을 넣을 때 고치지 않는다.
+
+### 인터페이스
+
+```java
+public interface ProtocolServerFactory {
+    String name();                              // 설정의 protocol 이름 (소문자 영숫자, '-')
+    ProtocolServer create(ProtocolContext ctx); // PLC 1대마다 한 번. 아직 열지 않는다
+    default int defaultPort() { return 0; }     // params.<name>.port 가 없을 때 시작 번호 (0 = 임의)
+}
+
+public interface ProtocolServer extends AutoCloseable {
+    void start() throws Exception;              // 리스너 열기
+    void close();                               // 리스너와 접속 모두 닫기. 닫은 객체는 다시 쓰지 않는다
+    default boolean isRunning() { return true; }
+    default int clients() { return 0; }         // 지표 sim_clients{plc,protocol}, 화면
+    default String endpoint() { return null; }  // 화면·로그
+}
+```
+
+`ProtocolContext`가 주는 것
+
+| 메서드 | 내용 |
+|---|---|
+| `plc()` / `plcs()` | 노출할 가상 PLC / 전체 목록. 태그는 `plc().tagNames()`, `tagDefs()`(이름·타입·단위·Modbus 주소), `read(name)`(값·품질·SourceTimestamp), `setManual(name, value, now)`(값 직접 지정, 모델 일시 정지). 워드 기반 프로토콜은 `readHolding`·`writeHolding`(명령 영역 포함 HR 이미지) |
+| `commandArea()` | 명령 영역 어댑터 `CommandAreaAccess`: `fields()`, `read("CMD_DONE")`, `write("CMD_REQ", 1)`, `writable(name)`, `words()`. R 필드 쓰기는 `NotWritable` |
+| `port()`, `params()`, `param(key, def)` | 배정된 포트(0이면 임의), 설정 `params.<name>` |
+| `advertisedHosts()` | 엔드포인트에 넣을 호스트 이름 (`SIM_OPCUA_HOSTS`) |
+| `faults()` | `ProtocolFaults`: `delayMs()`, `noResponse()`, `disconnected()`, `delayResponse()`, `dropResponse()` |
+
+### 등록
+
+1. `ProtocolServerFactory` 구현 클래스를 만든다 (예: `protocol/demo/DemoProtocolFactory`).
+2. `META-INF/services/com.myiot.sim.protocol.ProtocolServerFactory`에 클래스 이름을 한 줄 적는다.
+   - 시뮬레이터 소스 안: `simulator/src/main/resources/META-INF/services/…` 에 줄을 더하고 이미지를 다시 빌드한다.
+   - 이미지 밖 플러그인: 시뮬레이터 클래스(`app.jar`의 `BOOT-INF/classes`)를 컴파일 클래스패스로 jar를 만들고 컨테이너의 `/opt/sim/plugins`에 넣는다 (`LOADER_PATH=/opt/sim/plugins`, Spring Boot `PropertiesLauncher`). 이미지를 다시 빌드하지 않는다.
+
+```bash
+docker run ... -v $PWD/plugins:/opt/sim/plugins:ro -v $PWD/sim.yaml:/etc/sim/sim.yaml:ro iiot/equipment-simulator:dev
+# 기동 로그: "프로토콜 서버: [ext-demo, opcua, modbus, demo]", GET /api/info 의 protocolServers
+```
+
+### 설정
+
+```yaml
+plcs:
+  - deviceId: PLC-03
+    template: weld-robot
+    protocol: [opcua, modbus, demo]     # 없으면 [opcua, modbus]
+    opcua:  { port: 4842 }
+    modbus: { port: 504 }
+    params:
+      demo: { port: 7000 }              # 없으면 팩토리 defaultPort()부터 빈 번호
+```
+
+이름이 없는 프로토콜, 같은 PLC의 중복 이름, 다른 서버와 겹치는 `params.*.port`는 기동 오류다. compose는 4840–4859·502–521만 내보내므로 새 포트는 compose의 `ports`에 더한다.
+
+### 명령 영역 어댑터
+
+프로토콜 서버는 명령 영역 필드를 **읽고 쓰기만** 한다. `CMD_REQ` 0→1 판정, ACK·NAK·DONE 타이밍, 인터록, 같은 `CMD_SEQ` 처리, `HB_PLC` 증가는 공통 `command/CommandProcessor`가 한다. 그래서 어느 프로토콜로 써도 결과가 같다 (§3 명령 영역 표). 필드는 이름(`CommandAreaAccess.write("CMD_VALUE", 250)`)이나 워드(`plc().writeHolding(base+오프셋, …)`)로 다룰 수 있다. 엣지 R 필드에 쓰려 하면 이름 방식은 `NotWritable`을, 워드 방식은 조용히 무시한다 (Modbus 블록 쓰기 호환).
+
+### 장애
+
+공통 `/api/faults`가 프로토콜 서버에 전달된다.
+
+| 장애 | 서버가 할 일 |
+|---|---|
+| `disconnect` | 없음. `ProtocolHost`가 `close()`하고, 끝나면 팩토리 `create()` → `start()`로 새로 연다 |
+| `slow` | 응답 전에 `ctx.faults().delayResponse()` |
+| `noResponse` | 요청마다 `if (ctx.faults().dropResponse()) continue;` (지연을 적용한 뒤 응답을 버린다) |
+| `quality`·`freeze`·`clockSkew`·`burst` | 없음. `plc().read()` 결과에 이미 들어 있다 |
+| `cmdTimeout`·`cmdReject`·`readbackDrift` | 없음. 명령 영역 값에 이미 들어 있다 |
+
+### 예제 `demo`
+
+`protocol/demo/DemoTextServer` — 한 줄 요청, 한 줄 응답 (UTF-8).
+
+```
+PING → PONG             TAGS → OK 이름\t…        FIELDS → OK HB_EDGE\t…
+GET "DB10"."Weld"."Current" → OK 233.5 GOOD 1798699050834
+GET CMD_DONE                → OK true
+SET "DB10"."Run"."State" 1  → OK              (태그: 값 직접 지정)
+SET CMD_REQ 1               → OK              (명령 영역 W 필드)
+SET CMD_ACK 1               → ERR 읽기 전용: CMD_ACK
+QUIT → BYE
+```
+
+```bash
+printf 'GET "DB10"."Weld"."Current"\n' | nc -q1 localhost 17000
+```
+
+### 시험
+
+- 단위: `ProtocolServerSpiTest`를 본떠 `ProtocolRegistry.discover()`에 이름이 있는지, `ProtocolHost`로 열어 실제 소켓으로 읽기·명령 영역·장애를 확인한다. 포트는 `params.<name>.port: 0`(임의)으로 둔다.
+- 스택: 기존 시나리오 7종이 그대로 통과해야 한다 (§6, `deploy/smoke-test.sh`). 시나리오의 `connected`·`minClients`는 모든 프로토콜 서버를 합쳐 본다.

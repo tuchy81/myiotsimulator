@@ -49,6 +49,10 @@ type fakeDocker struct {
 	cs         []dockerx.Container
 	svcHash    map[string]string
 	composeVer string
+	signals    []string // docker kill -s 기록 ("HUP id-localbus")
+	order      []string // 호출 순서 ("up", "signal") — SIGHUP 이 up 앞인지 본다 (B16-7)
+	execs      []string // docker exec 기록
+	execCode   int      // mosquitto_sub 종료 코드 (0 이면 27 = 시간 초과로 본다)
 }
 
 type composeFile struct {
@@ -95,9 +99,10 @@ func (f *fakeDocker) load(p dockerx.Project) (composeFile, string, map[string]st
 	return cf, raw, env, nil
 }
 
-// serviceText 는 서비스 하나의 정의 원문이다 (바뀌면 compose 가 다시 만든다).
+// serviceText 는 서비스 하나의 정의 원문이다 (바뀌면 compose 가 다시 만든다). compose.cmd.yaml 의 덧씌움도 붙인다.
 func serviceText(dir, svc string) string {
-	for _, f := range []string{"compose.yaml", "render/compose.drivers.yaml"} {
+	out := ""
+	for _, f := range []string{"compose.yaml", "render/compose.drivers.yaml", "render/compose.cmd.yaml"} {
 		b, err := os.ReadFile(filepath.Join(dir, f))
 		if err != nil {
 			continue
@@ -107,11 +112,11 @@ func serviceText(dir, svc string) string {
 		}
 		yaml.Unmarshal(b, &m)
 		if s, ok := m.Services[svc]; ok {
-			out, _ := yaml.Marshal(s)
-			return string(out)
+			o, _ := yaml.Marshal(s)
+			out += string(o)
 		}
 	}
-	return ""
+	return out
 }
 
 func (f *fakeDocker) active(cf composeFile, env map[string]string) []string {
@@ -142,6 +147,7 @@ func (f *fakeDocker) ComposeUp(ctx context.Context, p dockerx.Project, wait int)
 	}
 	target, _ := os.Readlink(p.Dir)
 	f.ups = append(f.ups, filepath.Base(target))
+	f.order = append(f.order, "up")
 	if f.failMarker != "" && strings.Contains(raw, f.failMarker) {
 		return fmt.Errorf("container uplink is unhealthy")
 	}
@@ -238,6 +244,20 @@ func (f *fakeDocker) Remove(ctx context.Context, id string) error {
 	return nil
 }
 
+func (f *fakeDocker) Signal(ctx context.Context, id, sig string) error {
+	f.signals = append(f.signals, sig+" "+id)
+	f.order = append(f.order, "signal")
+	return nil
+}
+
+func (f *fakeDocker) Exec(ctx context.Context, id string, args ...string) (int, []byte, error) {
+	f.execs = append(f.execs, id+" "+strings.Join(args, " "))
+	if f.execCode != 0 {
+		return f.execCode, []byte("Connection error: Not authorised."), nil
+	}
+	return 27, nil, nil
+}
+
 func (f *fakeDocker) Version(ctx context.Context) string { return "27.3.1" }
 func (f *fakeDocker) Raw(ctx context.Context, args ...string) ([]byte, error) {
 	if len(args) >= 2 && args[0] == "compose" && args[1] == "version" {
@@ -307,7 +327,7 @@ func newEnv(t *testing.T) *env {
 }
 
 func edgeConfig(id, ring, profiles string) string {
-	return `apiVersion: iiot/v1
+	return `apiVersion: iiot/v2
 kind: EdgeConfig
 edgeNodeId: ` + id + `
 groupId: HHI-D01-P03
@@ -316,10 +336,10 @@ brokerUrl: mqtts://mqtt.p03.local:8883
 profiles: [` + profiles + `]
 devices:
   - deviceId: PLC-03
-    connector: opcua
+    connector: vendor
     endpoint: opc.tcp://10.20.3.13:4840
     tags:
-      - { tag: weld/current, nodeId: 'ns=3;s=x', type: Float }
+      - { tag: weld/current, addr: 'ns=3;s=x', type: Float }
 `
 }
 
@@ -332,7 +352,7 @@ func compose(extra string) string {
 	if strings.HasPrefix(extra, "    ") { // 마지막 서비스에 붙일 속성
 		prop = extra
 	}
-	return "# " + strings.TrimSpace(extra) + "\nservices:\n" + svc("uplink", "core") + svc("collector-opcua", "conn-opcua") + prop
+	return "# " + strings.TrimSpace(extra) + "\nservices:\n" + svc("uplink", "core") + svc("vendor-x", "vendor-x") + prop
 }
 
 func (e *env) pushConfig(yamlText string, sign bool) string {
@@ -351,10 +371,14 @@ func (e *env) pushConfig(yamlText string, sign bool) string {
 }
 
 func (e *env) pushBundle(ring, composeYAML, minAgentVer string, sign bool) string {
+	return e.pushBundleMeta(ring, composeYAML, "apiVersion: iiot/v2\nkind: EdgeBundle\nversion: 3.0.0\ncontractVer: \"2.0\"\nminAgentVer: "+minAgentVer+"\nservices: [uplink]\n", sign)
+}
+
+func (e *env) pushBundleMeta(ring, composeYAML, bundleYAML string, sign bool) string {
 	e.t.Helper()
 	dir := e.t.TempDir()
 	os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte(composeYAML), 0o644)
-	os.WriteFile(filepath.Join(dir, "bundle.yaml"), []byte("apiVersion: iiot/v1\nkind: EdgeBundle\nversion: 1.0.0\ncontractVer: \"1.0\"\nminAgentVer: "+minAgentVer+"\nservices: [uplink]\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "bundle.yaml"), []byte(bundleYAML), 0o644)
 	os.MkdirAll(filepath.Join(dir, "trust"), 0o755)
 	os.WriteFile(filepath.Join(dir, "trust", "cmd-sign-2026q4.pub"), []byte("pub"), 0o644)
 	tgz, err := oci.PackDir(dir)
@@ -395,7 +419,7 @@ func (e *env) current() string {
 // running 은 등록과 첫 적용까지 끝낸 환경을 만든다.
 func running(t *testing.T) (*env, string, string) {
 	e := newEnv(t)
-	cfg := e.pushConfig(edgeConfig(edge, "ring-25", "core, conn-opcua"), true)
+	cfg := e.pushConfig(edgeConfig(edge, "ring-25", "core, vendor-x"), true)
 	b := e.pushBundle("ring-25", compose("v1"), "1.0.0", true)
 	e.est.AddToken("tok-1", edge, 0, 0)
 	if err := e.enroll("tok-1"); err != nil {
@@ -421,7 +445,7 @@ func TestEnrollAndFirstSync(t *testing.T) {
 		t.Fatalf("cert: %v", err)
 	}
 	envFile, _ := os.ReadFile(filepath.Join(e.a.P.Current(), "render", ".env"))
-	if !strings.Contains(string(envFile), "COMPOSE_PROFILES=core,conn-opcua\n") || !strings.Contains(string(envFile), "IIOT_REGISTRY="+e.reg.Host()+"\n") ||
+	if !strings.Contains(string(envFile), "COMPOSE_PROFILES=core,vendor-x\n") || !strings.Contains(string(envFile), "IIOT_REGISTRY="+e.reg.Host()+"\n") ||
 		strings.Contains(string(envFile), edge) {
 		t.Fatalf(".env:\n%s", envFile)
 	}
@@ -467,7 +491,7 @@ func TestEnrollTokenErrors(t *testing.T) {
 		}
 	}
 	// 재사용: 한 번 쓴 토큰을 다른 PC 에서 다시 쓴다
-	e.pushConfig(edgeConfig(edge, "ring-25", "core, conn-opcua"), true)
+	e.pushConfig(edgeConfig(edge, "ring-25", "core, vendor-x"), true)
 	e.pushBundle("ring-25", compose("v1"), "1.0.0", true)
 	e.est.AddToken("once", edge, 0, 0)
 	if err := e.enroll("once"); err != nil {
@@ -543,7 +567,7 @@ func TestPolicyAndMinAgentVer(t *testing.T) {
 	e, b, _ := running(t)
 	bad := e.pushBundle("ring-25", compose("    ports: [\"8080:8080\"]\n"), "1.0.0", true)
 	err := e.a.Sync(context.Background())
-	if CodeOf(err) != ExitBundle || !strings.Contains(err.Error(), "R2 collector-opcua: ports is forbidden") {
+	if CodeOf(err) != ExitBundle || !strings.Contains(err.Error(), "R2 vendor-x: ports is forbidden") {
 		t.Fatalf("want R2, got %v", err)
 	}
 	if _, err := os.Stat(e.a.P.ReleaseDir(bad)); !os.IsNotExist(err) {
@@ -649,7 +673,7 @@ func TestProfileChange(t *testing.T) {
 	e, b, _ := running(t)
 	cfg2 := e.pushConfig(edgeConfig(edge, "ring-25", "core")+"", false)
 	_ = cfg2
-	// 장치가 conn-opcua 를 요구하므로 위 설정은 무효다 (서명도 없다) → CONFIG_INVALID
+	// 서명이 없는 설정 → CONFIG_INVALID
 	if err := e.a.Sync(context.Background()); CodeOf(err) != ExitBundle {
 		t.Fatalf("got %v", err)
 	}
@@ -665,14 +689,14 @@ func TestProfileChange(t *testing.T) {
 	if s.State != state.Running || s.ConfigRev != cfg3 || s.DeployRev != b {
 		t.Fatalf("%+v", s)
 	}
-	if len(e.d.removed) != 1 || e.d.removed[0] != "id-collector-opcua" || len(e.d.cs) != 1 || e.d.cs[0].Service != "uplink" {
+	if len(e.d.removed) != 1 || e.d.removed[0] != "id-vendor-x" || len(e.d.cs) != 1 || e.d.cs[0].Service != "uplink" {
 		t.Fatalf("removed=%v cs=%+v", e.d.removed, e.d.cs)
 	}
 	if _, err := os.Stat(filepath.Join(e.a.P.Current(), "render", "connectors", "PLC-03.yaml")); !os.IsNotExist(err) {
 		t.Fatal("connector file must be removed")
 	}
 	// 다시 켠다
-	e.pushConfig(edgeConfig(edge, "ring-25", "core, conn-opcua"), true)
+	e.pushConfig(edgeConfig(edge, "ring-25", "core, vendor-x"), true)
 	if err := e.a.Sync(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -684,7 +708,7 @@ func TestProfileChange(t *testing.T) {
 // S2-11: 다른 엣지의 설정 번들 → CONFIG_INVALID, 현재 설정 유지. 새 설정이 오면 회복.
 func TestOtherEdgeConfig(t *testing.T) {
 	e, b, cfg := running(t)
-	e.pushConfig(edgeConfig("WELD-EDGE-013", "ring-25", "core, conn-opcua"), true)
+	e.pushConfig(edgeConfig("WELD-EDGE-013", "ring-25", "core, vendor-x"), true)
 	err := e.a.Sync(context.Background())
 	if CodeOf(err) != ExitBundle || !strings.Contains(err.Error(), "does not match") {
 		t.Fatalf("got %v", err)
@@ -699,7 +723,7 @@ func TestOtherEdgeConfig(t *testing.T) {
 	if s := e.state(); s.State != state.ConfigInvalid || s.DeployRev != v2 || s.ConfigRev != cfg {
 		t.Fatalf("%+v", s)
 	}
-	cfg2 := e.pushConfig(edgeConfig(edge, "ring-25", "core, conn-opcua, cmd"), true)
+	cfg2 := e.pushConfig(edgeConfig(edge, "ring-25", "core, vendor-x, cmd"), true)
 	if err := e.a.Sync(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -837,7 +861,7 @@ func TestHealthTickAndMetrics(t *testing.T) {
 // S2-12: 잔여 30일 이하 → simplereenroll, uplink 재시작.
 func TestRenew(t *testing.T) {
 	e := newEnv(t)
-	e.pushConfig(edgeConfig(edge, "ring-25", "core, conn-opcua"), true)
+	e.pushConfig(edgeConfig(edge, "ring-25", "core, vendor-x"), true)
 	e.pushBundle("ring-25", compose("v1"), "1.0.0", true)
 	e.est.AddToken("short", edge, 0, 20) // 20일짜리 인증서
 	if err := e.enroll("short"); err != nil {

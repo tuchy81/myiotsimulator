@@ -1,0 +1,11 @@
+# cmdlink-tck 예시 장치 (계약 2.0 devices[] 원소). command {endpoint, base, params}가 schema/connector.schema.json을 통과해야 한다.
+deviceId: DEMO-01
+connector: demo
+endpoint: demo://tck-01
+tags:
+  - { tag: weld/current_sp, type: Float, engUnit: A, addr: sp }
+command:
+  link: demo
+  base: demo-area
+  params: { target: weld/current_sp, initial: 240.0, ackDelayMs: 100, doneDelayMs: 300 }
+  whitelist: [ { commandCode: 1201, tag: weld/current_sp, min: 80.0, max: 320.0 } ]

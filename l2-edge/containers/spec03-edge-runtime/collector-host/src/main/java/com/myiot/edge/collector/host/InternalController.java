@@ -9,7 +9,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
-/** edge-internal 전용 API: C05가 장치별 수집 상태를 읽고(INTERFACES §1.4) 섀도 항목을 적용한다. C04는 allowWrite·writeProxy를 본다. */
+/** edge-internal 전용 API: C05가 장치별 수집 상태를 읽고(INTERFACES §1.4) 섀도 항목을 적용한다. */
 @RestController
 public class InternalController {
     private final HostRuntime runtime;

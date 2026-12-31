@@ -25,7 +25,7 @@ class RawRecordsTest {
         Map<String, String> h = new HashMap<>();
         for (Header x : r.headers()) h.put(x.key(), new String(x.value(), StandardCharsets.UTF_8));
         assertEquals(Map.of("site", "HHI-D01-P03", "groupId", "HHI-D01-P03", "edgeNodeId", "GEN-EDGE-001", "deviceId", "PLC-01",
-                "msgType", "DDATA", "seq", "42", "brokerRecvTs", "1795400006102", "bridgeId", "bridge-HHI-D01-P03", "contractVer", "1.1"), h);
+                "msgType", "DDATA", "seq", "42", "brokerRecvTs", "1795400006102", "bridgeId", "bridge-HHI-D01-P03", "contractVer", "2.0"), h);
         ProducerRecord<String, byte[]> node = RawRecords.record("iiot.device.health", "GEN-EDGE-001", new byte[] {1}, "HHI-D01-P03",
                 "GEN-EDGE-001", null, MsgType.NDATA, 1, 1L, "bridge-HHI-D01-P03");
         assertNull(node.headers().lastHeader("deviceId"), "노드 메시지에는 deviceId 헤더가 없다");

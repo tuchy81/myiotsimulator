@@ -12,6 +12,11 @@ v2.2에서 더한 것 (사이트 쪽, 구현 사양서 B14 (4)(6)·B05·B04 일�
 C20의 갱신 횟수 제한(1시간 3회 → 429)·토큰 사용 기록·대체 인증서 표시, 드라이버 카탈로그 D11과 게시 검사(S4-25), `iiot-site edge` 명령(S4-24).
 4장의 "v2.2" 절과 6장의 S4-24·S4-25에 정리했다.
 
+B16(계약 2.0, `docs/specs-v2.2/B16-collector-generalization.md` B16-8, `INTERFACES-v2.3.md` §3·§7·§8)에서 바꾼 것: 엣지 설정은 `iiot/v2`만 받는다.
+검증·게시는 `EdgeConfigValidator.check(yaml, edge, catalog)`이고 catalog는 미러의 수집 드라이버·명령 링크 팩의 `schema/connector.schema.json`이다(S4-26, D-4).
+계약 1.x 때 저장한 `iiot/v1` 설정은 그대로 읽히지만 게시는 거부하고 "2.0으로 변환"(`POST /api/edges/{edge}/config/migrate`, `iiot-site edge config migrate`)을 안내한다(S4-27).
+D11은 수집 드라이버·명령 링크 탭, 종류·저장소 검사, 스키마 표를 보여 준다. `iiot-site cmdlink list|show`. 4장의 "B16" 절과 6장의 S4-26·S4-27에 정리했다.
+
 ## 1. 구성
 
 ```
@@ -85,7 +90,7 @@ for m in bridge est-proxy ext-adapter console:api testkit:edge-stub; do
     --build-arg SPEC_DIR=l35-dmz/spec04-site-stack --build-arg MODULE=$m .
 done
 
-# v2.2 사이트 쪽 e2e (S4-24·S4-25): 콘솔 API·C20 이미지를 p4e2e 태그로 만든 뒤
+# v2.2·B16 사이트 쪽 e2e (S4-24·S4-25·S4-26·S4-27): 콘솔 API·C20 이미지를 p4e2e 태그로 만든 뒤
 for m in est-proxy console:api; do t=$(echo $m | sed 's/console:api/site-console-api/')
   flock /tmp/iiot-docker.lock docker build -f build-support/docker/java.Dockerfile --target runtime \
     --build-arg SPEC_DIR=l35-dmz/spec04-site-stack --build-arg MODULE=$m -t iiot/$t:p4e2e .; done
@@ -106,7 +111,7 @@ flock /tmp/iiot-docker.lock bash l35-dmz/spec04-site-stack/testkit/smoke/ha-smok
 |---|---|
 | bridge | `RoutingTest`(라우팅 표, key, 헤더, lifecycle·health JSON, 하향 대상·다른 사이트 버림), `EdgeSessionsTest`(seq 순환, 누락 시 Rebirth, 엣지별 60초 제한, 세션 큐를 비운 뒤의 강제 Rebirth), `MessageTraceTest`(v1.1: 최근 200건, 최대 5대·6번째 거부, 30분 뒤 자동 중지, 머리 정보 항목만, is_historical 판정), `KafkaHealthRuleTest`(5초 offline, 10초 회복), `KafkaConnectionTest`(접속 패키지 검증, mTLS PEM 설정, 프로듀서 설정), v2.2: `DataAckAggregatorTest`(범위 병합, 1초·1,000건, 조각 jid는 전 조각 성공 + 병합 창 뒤에만, poison, 발행 실패 버림), `BackfillGovernorTest`(동시 10대, 256KB/s·1MB/s, 실시간 p95 ≥ 1초 신규 허가 중단, 허가 회수), `BirthlessDdataTest`(jid·tier 헤더, Kafka 성공 뒤 ack, BIRTH 없는 DDATA 버림·재정렬 대기 5초 뒤 Rebirth, N-1 jid 없음), `KafkaGroupLeaderElectorTest`(MockConsumer: 배정·회수·분실, 하트비트 지연 강등, failover 탈퇴·재참여, B03 컨슈머 설정) — 64개 |
 | est-proxy | `EnrollServiceTest`(정상 발급과 프로파일, 401·403·409·503, 토큰 1회용, 갱신과 폐기, PKCS#7, 개발 모드 잠금, v2.2: 토큰 사용 기록(토큰 ID·IP·CSR 공개키 지문), 대체 인증서 표시, 4번째 갱신 429 + Retry-After와 창이 지난 뒤 회복, 구르는 창 규칙) |
-| console:api | v2.2 `EnrollPackAndDriverTest`(꾸러미 조립·site.yaml `edgeEndpoints`·raCaSha256, 등록 대기 상태, 재발급 순서(폐기 → banned 2건 → 세션 종료 → 새 토큰), 삭제가 인증서 폐기, ban 해제, 가짜 미러로 드라이버 카탈로그(버전·ring·driver.yaml·서명: 드라이버 키 통과·번들 키 거부·무서명·native 거부), tar 읽기, S4-25 검사 5종), `RegistryRulesTest`(토큰 수명 주기, 엣지 ID, 설정 검증·CSV, 게시 아티팩트와 서명 형식, ACL 생성, 접속 패키지 검증), `BrokerOpsRulesTest`(v1.1: 설치 템플릿에서 기대 설정 읽기, 어긋남 세 종류, ACL 규칙 비교, site.yaml 편집, 한도 값 검증, retained 허용 범위, 라이선스 경보 기준, 발행 API 차단) |
+| console:api | B16 `B16ConsoleTest`(카탈로그 스키마 읽기·스키마 없음·스키마 표, 명령 링크 탭: 드라이버 키 서명·리뷰 1인 거부·종류 불일치 3종(명령 링크 저장소의 드라이버 팩, 드라이버 저장소의 명령 링크 layer, `kind` 불일치)·번들 키 거부, S4-26 장치·경로별 오류와 스키마 없는 팩·종류 불일치 링크 거부, 게시 거부가 레지스트리 전에 멈춤, S4-27 v1 행 로드·게시 거부, 계약 벡터 `migrate/001`·`002`로 변환 미리보기·저장·변환 실패 시 저장 거부), v2.2 `EnrollPackAndDriverTest`(꾸러미 조립·site.yaml `edgeEndpoints`·raCaSha256, 등록 대기 상태, 재발급 순서(폐기 → banned 2건 → 세션 종료 → 새 토큰), 삭제가 인증서 폐기, ban 해제, 가짜 미러로 드라이버 카탈로그(버전·ring·driver.yaml v2·서명: 드라이버 키 통과·번들 키 거부·무서명·native 거부), tar 읽기, S4-25 검사 6종(ring 태그로 풀기 포함)), `RegistryRulesTest`(토큰 수명 주기, 엣지 ID, 설정 검증(v2 템플릿, 1.x 필드 필드별 거부)·CSV v2, 게시 아티팩트와 서명 형식, ACL 생성, 접속 패키지 검증), `BrokerOpsRulesTest`(v1.1: 설치 템플릿에서 기대 설정 읽기, 어긋남 세 종류, ACL 규칙 비교, site.yaml 편집, 한도 값 검증, retained 허용 범위, 라이선스 경보 기준, 발행 API 차단) |
 | ext-adapter | `MapperTest`, `VirtualEdgeTest`, `SpoolTest` |
 | edge-stub | `EdgeCoreTest`, `DevCaIssuerTest`, v2.2 `EdgeCoreJidTest`(jid 단조 증가·tier live/backfill, data/ack로 미확인 정리, N-1 모드) |
 
@@ -283,11 +288,13 @@ B02 스텁의 한계: 저널이 없어 ack를 받아도 지우는 것은 메모�
 | POST · DELETE | `/api/edges/{edge}/tokens`, `/api/edges/{edge}/tokens/{id}`, `/api/tokens/{id}` | operator |
 | PUT | `/api/edges/{edge}/config` | operator |
 | POST | `/api/edges/{edge}/config/validate`, `/config/import-csv`, `/config/publish` | operator |
+| POST | **B16** `/api/edges/{edge}/config/migrate[?apply=true]` (본문 `{yaml}` 선택) — iiot/v1 → v2 미리보기·저장 | operator |
 | POST | `/api/edges/{edge}/rebirth`, `/api/edges/{edge}/disconnect` | operator |
 | POST | **v2.2** `/api/edges/{edge}/pack` — 등록 꾸러미(EnrollPack JSON 본문) | operator |
 | POST | **v2.2** `/api/edges/{edge}/reissue` — 유효 인증서 폐기 + 새 꾸러미 (`X-Revoked-Serials`) | operator |
 | POST | **v2.2** `/api/edges/{edge}/revoke` `{reason}` — 엣지의 인증서 전부 폐기 + 세션 종료·접속 금지 | operator |
-| GET | **v2.2** `/api/drivers[?refresh=true]`, `/api/drivers/{name}` — 드라이버 카탈로그 D11 | viewer |
+| GET | **v2.2** `/api/drivers[?refresh=true]`, `/api/drivers/{name}` — D11 수집 드라이버 (B16: 스키마 표·종류 검사) | viewer |
+| GET | **B16** `/api/cmdlinks[?refresh=true]`, `/api/cmdlinks/{name}` — D11 명령 링크 | viewer |
 | GET | `/api/registry/export` | operator |
 | GET | `/api/broker/listeners`, `/metrics`, `/clients`, `/acl-denials`, `/config` | viewer |
 | PUT · POST | `/api/broker/limits`, `/api/broker/apply` | admin |
@@ -328,13 +335,24 @@ B02 스텁의 한계: 저널이 없어 ack를 받아도 지우는 것은 메모�
 | C20 대체 인증서 | 갱신 성공 시 이전 인증서에 `cert.replaced_by`·`replaced_at`, `cert_event`에 `action=replace`(`serial`=새 것, `replaced_serial`=이전 것). 폐기는 하지 않는다 (B14 (9): 폐기 반영이 되면 폐기 목록 대상) |
 | DB | Flyway `V2__v22_enroll_pack_ban.sql` (`cert_event` 3열, `cert` 2열, `edge_ban`). C20은 `Registry` 인터페이스(`recordEvent(Event)`, `markReplaced`, `successTimes`)로 쓴다 |
 
-### v2.2 드라이버 카탈로그 D11 (B05, INTERFACES §1.1·§5)
+### 팩 카탈로그 D11 (B05, B16-8, INTERFACES-v2.3 §3·§7)
 
-- `GET /api/drivers[?refresh=true]`, `GET /api/drivers/{name}` (viewer). 미러(`REGISTRY_URL`)를 OCI Distribution API로 읽는다: `/v2/_catalog`(페이지 따라감)에서 `iiot/edge-driver/*` → `tags/list` → semver 태그마다 manifest(`artifactType`·layer 미디어 타입 확인) → layer 블롭(다이제스트 확인) → tar.gz 안의 루트 `driver.yaml`(`./` 접두어 허용) → `DriverManifestValidator.validate(m, 이름, null)` + 태그·version 일치. ring 태그는 가리키는 다이제스트로 버전에 묶는다.
-- 서명: 콘솔이 엣지 설정 서명에 쓰는 것과 같은 `OciPublisher.verify`(simple signing payload의 다이제스트 + ECDSA P-256)이고, 키는 `CONSOLE_DRIVER_TRUST_DIR`(기본 `/trust`, compose는 `${IIOT_PKI_DIR}/trust` 마운트)의 `driver-sign-*.pub`뿐이다. 번들 키(cosign)로 서명한 팩은 "서명 없음"이다 (S3-20과 같은 규칙). 어느 키로 검증됐는지(`signedBy`)를 보여 준다.
-- 쓰는 엣지 수: 저장된 엣지 설정의 `effectiveDrivers()`(drivers[] + profiles `conn-*`). 미러에 없지만 설정이 쓰는 드라이버도 행으로 보인다(내장 3종은 "내장으로 허용").
-- 캐시 30초(`CONSOLE_DRIVER_CACHE_MS`). 화면 D11과 엣지 설정 편집기의 드라이버 표(카탈로그에서 고르기, 버전 고정, 쓰기 허용은 write 팩만)를 더했다. 설정 표의 connector 선택지는 그 설정의 드라이버 목록이다.
-- 게시 검사 (S4-25): `publish`는 미러를 **반드시** 다시 읽고 `EdgeConfigValidator.validate(c, edge, catalog)`로 검사한다. catalog = 드라이버마다 서명·검사를 통과한 가장 높은 버전의 `driver.yaml`. 여기에 콘솔이 "고정 버전이 미러에 없음"을 더한다. 미러에 닿지 않으면 게시하지 않는다(502). 검증·저장은 미러에 닿으면 같은 검사, 닿지 않으면 팩 쪽 검사 없이 한다.
+- `GET /api/drivers[?refresh=true]`, `/api/drivers/{name}`, `GET /api/cmdlinks[?refresh=true]`, `/api/cmdlinks/{name}` (viewer). 미러(`REGISTRY_URL`)를 OCI Distribution API로 한 번 읽어(`/v2/_catalog`, 페이지 따라감) `iiot/edge-driver/*`(수집 드라이버)와 `iiot/edge-cmdlink/*`(명령 링크)를 나눈다 → `tags/list` → semver 태그마다 manifest(`artifactType`·layer 미디어 타입) → layer 블롭(다이제스트 확인) → tar.gz 안의 `driver.yaml`/`cmdlink.yaml`(`./` 접두어 허용)과 `schema/connector.schema.json`. 매니페스트는 계약 `DriverManifestValidator`/`CommandLinkManifestValidator`(명령 링크는 `review.reviewers ≥ 2`)와 태그·version 일치로 검사한다. ring 태그는 가리키는 다이제스트로 버전에 묶는다.
+- 종류·저장소 검사: 드라이버 저장소에 명령 링크 `artifactType`·layer 미디어 타입·`cmdlink.yaml`·`kind: EdgeCommandLink`가 있거나 그 반대면 "종류 불일치"로 그 버전은 쓸 수 없고 D11에 무효로 보인다.
+- 서명: `OciPublisher.verify`(simple signing payload의 다이제스트 + ECDSA P-256), 키는 `CONSOLE_DRIVER_TRUST_DIR`(기본 `/trust`)의 `driver-sign-*.pub`뿐 — 명령 링크도 같은 키(D-7). 번들 키(cosign)로 서명한 팩은 "서명 없음"(S3-20과 같은 규칙). `signedBy`를 보여 준다.
+- 스키마(D-4): `ConnectorSchema.parse`(프로파일 v1). 없거나 프로파일 밖이면 `schemaError`로 보이고, 그 버전을 쓰는 설정은 게시되지 않는다. 상세 화면의 스키마 표(필드 경로·타입·필수·허용 값·패턴·범위·설명)는 `SchemaTable`이 스키마에서 펼친다(`tags[].addr`, anyOf·oneOf 분기 표시).
+- 쓰는 엣지: 저장된 설정의 `drivers[]`/`commandLinks[]`와 그 팩을 쓰는 장치 수. 아직 변환하지 않은 `iiot/v1` 설정은 "v1 (변환 필요)"로 표시한다(드라이버는 옛 `drivers[]`·`conn-*`에서 읽음, 안내용). 미러에 없지만 설정이 쓰는 이름도 행으로 보인다(무효). 내장 드라이버 특별 취급(`BUILTIN_DRIVERS`)은 없앴다.
+- 캐시 30초(`CONSOLE_DRIVER_CACHE_MS`).
+
+### 엣지 설정 검증·게시 (계약 2.0, B16-1·B16-2·B16-8)
+
+- 검사: `EdgeConfigValidator.check(yaml, edge, catalog)` — 구조(옛 필드·알 수 없는 필드·`iiot/v1`·`conn-*` 거부, 필드별 사유) → 공통 검사 → 팩 스키마. 콘솔은 여기에 "groupId = 이 사이트"를 더한다.
+- catalog (`DriverService.resolve`): 설정의 `drivers`·`commandLinks`마다 `version`이 있으면 그 태그, 없으면 설정 `ring`(없으면 엣지 등록 ring)의 태그가 가리키는 버전. 그 버전이 서명·매니페스트·종류 검사를 통과했을 때만 넣는다. 못 풀면(미러에 없음, ring 태그 없음, 버전 없음, 쓸 수 없음, 스키마 프로파일 위반) 계약 검증기의 `not in catalog`/`pack has no schema` 뒤에 콘솔이 한국어 사유를 덧붙인다.
+- 응답 `Validation{valid, errors, needsMigration, issues[]}`: `issues`는 오류를 `scope`(`devices[PLC-07]`, `drivers[x]`, `commandLinks[x]`, `config`)·`path`(`params.unitId`, `tags[weld/current].addr`, `command.base`)·`message`로 나눈 것 (S4-26). 화면·CLI가 장치·경로별로 묶어 보여 준다.
+- `publish`는 미러를 **반드시** 다시 읽는다(못 읽으면 게시하지 않음). `iiot/v1`이면 검사 전에 "2.0으로 변환" 안내로 거부한다. 검증·저장은 미러에 닿으면 같은 검사, 닿지 않으면 팩 쪽 검사 없이 한다.
+- 변환 (S4-27, INTERFACES-v2.3 §8): `POST /api/edges/{edge}/config/migrate` = 계약 `EdgeConfigMigrator.v1ToV2`. 응답 `{changed, yaml, problems, validation, applied}`. `apply=true`는 변환 실패(`problems`)가 없을 때만 저장한다(게시는 따로). 변환 실패가 있으면 화면은 "편집기로 가져오기"로 결과를 편집기에 넣어 사람이 고친 뒤 보통 저장한다. DB의 기존 v1 행은 그대로 읽히고 `GET …/config`의 `needsMigration=true`로 안내한다.
+- 시작 템플릿·CSV는 v2를 낸다: CSV 머리글 `deviceId,connector,endpoint,scanIntervalMs,tag,addr,type,engUnit` (+ `params.{키}`·`tagParams.{키}`, connector가 drivers에 없으면 더함). 1.x 열(`nodeId`·`address`·`words`·`field`)은 거부한다. modbus `host:port` 특별 처리는 없앴다.
+- 편집기: 수집 드라이버·명령 링크 표(카탈로그에서 고르기, 버전 고정 또는 ring 따름, 게시 검사에 쓸 버전과 스키마 유무 표시), 장치 표의 `params`(JSON 한 줄)·태그 `addr`·`params`, 장치별 "명령 받음" + `command.link`(commandLinks 중 선택)·`base`·`params`. 명령 링크를 고르면 `profiles`에 `cmd`를 더한다. `iiot/v1` 설정에는 변환 배너·버튼을 띄우고 게시·CSV·표 편집을 막는다.
 
 ### v2.2 `iiot-site edge` (B14 (4), S4-24)
 
@@ -345,6 +363,9 @@ export IIOT_SITE_USER=operator IIOT_SITE_PASSWORD=operator      # 또는 ~/.conf
 ./iiot-site edge config put WELD-EDGE-012 -f edge-config.yaml   # 검증 결과도 출력 (틀리면 종료 1, 저장은 됨)
 ./iiot-site edge validate WELD-EDGE-012 [-f FILE]               # = edge config validate
 ./iiot-site edge publish WELD-EDGE-012                          # = edge config publish
+./iiot-site edge config migrate WELD-EDGE-012 [-o v2.yaml]      # B16: iiot/v1 → v2 미리보기 (변환 실패가 있으면 종료 1)
+./iiot-site edge config migrate WELD-EDGE-012 --apply           # 변환 실패가 없을 때 저장 (게시는 따로)
+./iiot-site cmdlink list | show xgt [--json]                    # B16: 명령 링크 카탈로그 (= edge cmdlink …). 수집 드라이버는 edge driver list|show
 ./iiot-site edge pack WELD-EDGE-012 [-o pack.json]              # 파일은 권한 600. 없으면 표준 출력 (→ iiot-agent enroll --pack -)
 ./iiot-site edge list | show WELD-EDGE-012 [--json]
 ./iiot-site edge revoke WELD-EDGE-012 [--reason …]
@@ -398,11 +419,13 @@ export IIOT_SITE_USER=operator IIOT_SITE_PASSWORD=operator      # 또는 ~/.conf
 | S4-21 | 세션 큐 비우기 | 예 | 확인. ① 브리지를 멈추고 잘못된 메시지 5건을 큐에 넣은 상태: 버려질 건수 표시(5건) → 확인 토큰으로 다시 확인 → 세션과 큐가 사라짐 ② 떠 있는 브리지 세션: 건수 표시(0건) → 다시 확인 → 실행 → 브리지가 새 세션으로 다시 붙고 온라인 엣지 3대(스텁 2 + 가상 엣지 1) 전부에 Rebirth. 틀린 토큰·재사용·사유 없음·다른 세션은 400. 한계는 8장 |
 | S4-22 | 메시지 흐름 추적 | 예 | 확인. 응답 항목이 머리 정보 8개뿐(이름·값 없음), 5대까지 켜지고 6번째는 409, 중지하면 자리가 남. 자동 중지는 60초로 줄여 확인했고(운영 30분으로는 돌려 보지 않았다), 30분 규칙 자체는 단위 시험으로 확인 |
 | S4-23 | 라이선스 만료 30일 전, 접속 수 80% | 대체값으로 | 확인(개발용 대체값: 만료 20일 뒤, 접속 한도 4): `LICENSE_EXPIRY`, `CONN_LIMIT` 경보, D1·D5에 만료일. 30일·80% 경계는 단위 시험. 실제 EMQX Enterprise 라이선스(`GET /license`)로는 확인하지 못했다 |
-| S4-24 | `iiot-site edge` 명령만으로 신규 등록, 감사 기록 | 예 (사이트 쪽) | 확인 (2026-12-31, `testkit/edge-v22/e2e.sh`, 격리 스택: EMQX·PostgreSQL·registry:2·콘솔 API·C20, PASS 29 / FAIL 0, 기동 포함 90초): `add` → `config put`·`validate`·`publish` → `pack -o`(권한 600, registry·ra·raCaSha256 확인) → 꾸러미 토큰으로 EST 200 → 8883 접속 → `list` 등록 대기 PENDING→USED → `revoke`(EMQX banned 2건, 재접속 거부) → `reissue`(409 없이 발급, 3초 안에 ban 해제, 재접속) → operator `remove` 거부(종료 3) → admin `remove`(인증서 폐기, 재접속 거부), 감사 기록에 pack·reissue·revoke·publish·DELETE. EST 단계는 openssl·curl로 대신했고 실제 `iiot-agent enroll --pack -`(P2)와는 붙여 보지 않았다. 콘솔 화면(3001) 경유가 아니라 API 포트에 직접 붙였다 |
-| S4-25 | `drivers`에 없는 `connector`를 쓴 설정 게시 | 예 | 확인 (같은 e2e + 단위 시험): drivers에 없는 connector 게시 거부, 미러에 없는 드라이버 거부, 번들 키로만 서명된 팩은 거부, 드라이버 키로 서명된 팩을 올린 뒤 통과. D11 카탈로그가 1.1.0 서명 검증(`driver-sign-2027`)·1.0.0 무서명·ring-25→1.1.0·쓰는 엣지 1을 보여 줌. 실제 `bundlectl push-driver`(P2)가 만든 팩이 아니라 같은 형식을 흉내 낸 시험 스크립트(`push_driver.py`)로 올렸다 |
+| S4-24 | `iiot-site edge` 명령만으로 신규 등록, 감사 기록 | 예 (사이트 쪽) | 확인 (2026-12-31, `testkit/edge-v22/e2e.sh`, 격리 스택: EMQX·PostgreSQL·registry:2·콘솔 API·C20. B16 반영 후 다시 돌림: PASS 46 / FAIL 0, 기동 포함 68초): `add` → `config put`·`validate`·`publish` → `pack -o`(권한 600, registry·ra·raCaSha256 확인) → 꾸러미 토큰으로 EST 200 → 8883 접속 → `list` 등록 대기 PENDING→USED → `revoke`(EMQX banned 2건, 재접속 거부) → `reissue`(409 없이 발급, 3초 안에 ban 해제, 재접속) → operator `remove` 거부(종료 3) → admin `remove`(인증서 폐기, 재접속 거부), 감사 기록에 pack·reissue·revoke·publish·DELETE. EST 단계는 openssl·curl로 대신했고 실제 `iiot-agent enroll --pack -`(P2)와는 붙여 보지 않았다. 콘솔 화면(3001) 경유가 아니라 API 포트에 직접 붙였다 |
+| S4-25 | `drivers`에 없는 `connector`를 쓴 설정 게시 | 예 | 확인 (같은 e2e + 단위 시험, v2 설정): drivers에 없는 connector 게시 거부, 미러에 없는 드라이버 거부, 번들 키로만 서명된 팩은 거부, 드라이버 키로 서명된 팩을 올린 뒤 통과. D11 카탈로그가 1.1.0 서명 검증(`driver-sign-2027`)·스키마 있음·1.0.0 무서명·ring-25→1.1.0·쓰는 엣지 1을 보여 줌. 실제 `bundlectl push-driver`(P2)가 만든 팩이 아니라 같은 형식을 흉내 낸 시험 스크립트(`push_driver.py`, 계약 2.0 매니페스트)로 올렸다 |
+| S4-26 | 스키마 위반 설정을 콘솔에서 게시 | 예 | 확인 (같은 e2e + `B16ConsoleTest`): 드라이버 스키마 위반(`params.unitId` 범위, 모르는 `params.speed`, `tags[…].addr` 패턴)과 명령 링크 스키마 위반(`command.base`) 게시 거부, `validate`가 `devices[PLC-07]` 아래 경로별로 사유 표시. 스키마 없는 팩(D-4)·종류가 어긋난 명령 링크 팩을 쓴 설정도 거부. 통과 설정(드라이버 + `command.link`)은 게시됨. 팩은 시험 스크립트로 만든 것이고 P3 공식 팩 2.0.0의 실제 스키마로는 돌려 보지 않았다 |
+| S4-27 | 콘솔 "2.0으로 변환" | 예 (API·CLI) | 확인 (같은 e2e + `B16ConsoleTest`, 계약 벡터 `migrate/001`·`002` 입력): DB에 넣은 v1 행이 그대로 읽히고 `needsMigration`, 게시·검증 거부(변환 안내), `config migrate` 미리보기는 저장하지 않음, 변환 실패(명령 링크를 정할 수 없는 connector)가 있으면 `--apply` 거부, `--apply` 뒤 v2·검증 통과·게시, 감사 기록에 `/config/migrate`. 화면 버튼·미리보기 대화상자는 `vue-tsc`·`vite build`까지만 |
 | (B14 (6)·(9)) | C20 갱신 제한·토큰 사용 기록·대체 표시, 폐기 반영 | 예 | 확인 (같은 e2e): 3회 200 뒤 4번째 429 + `Retry-After`, `cert_event`에 토큰 ID·CSR 공개키 지문·출발지 IP, 대체 3건. 폐기 → EMQX banned·재접속 거부("Banned"), 새 인증서 발급 뒤 해제 |
 
-화면(D1–D11)은 이미지 빌드와 타입 검사까지만 했다 (v2.2: D4의 꾸러미·재발급·폐기·등록 대기, D11, 설정 편집기의 드라이버 표도 `vue-tsc`·`vite build` 통과까지). 브라우저에서 눌러 보지 않았다 (v1.1에서 더한 D1·D3·D5 부분도 같다. API는 위 표대로 스모크 시험으로 확인했다).
+화면(D1–D11)은 이미지 빌드와 타입 검사까지만 했다 (v2.2: D4의 꾸러미·재발급·폐기·등록 대기, D11, 설정 편집기의 드라이버 표도, B16: D11 탭·스키마 표, 편집기의 명령 링크 표·`command.link`·변환 대화상자·경로별 오류 표도 `vue-tsc`·`vite build` 통과까지). 브라우저에서 눌러 보지 않았다 (v1.1에서 더한 D1·D3·D5 부분도 같다. API는 위 표대로 스모크 시험으로 확인했다).
 
 ## 7. 개발 환경에서 대신한 것
 
@@ -423,7 +446,8 @@ export IIOT_SITE_USER=operator IIOT_SITE_PASSWORD=operator      # 또는 ~/.conf
 - NTP(chrony)와 로그 수집기(Loki 게이트웨이): Compose에 넣지 않았다. 운영 설치에서는 DMZ에 chrony 2대와 Loki 게이트웨이 1대를 두고, 각 컨테이너의 표준 출력을 수집기로 보낸다. 사전 점검의 "시각 동기"는 레지스트리 응답의 Date 헤더와 초 단위로 비교하는 정도다.
 - 사내 PKI 연동(`ra.mode: pki`)은 가정한 REST 계약으로 구현만 했다. 폐기 요청을 PKI로 넘기는 것도 없다 (콘솔 DB에 폐기를 기록해 C20이 갱신을 거부하고, 브로커 접속을 끊는 데까지).
 - 브로커는 인증서 폐기(CRL·OCSP)를 보지 않는다. v2.2의 개발 대체: 폐기 즉시 세션을 끊고 EMQX `banned`(clientid `edge-{E}`, username `{E}`)로 재접속을 막는다. 한계 ① ban은 인증서가 아니라 엣지 ID 단위라, 갱신으로 받은 다른 유효 인증서도 같이 막힌다(인증서 하나만 폐기해도 그 엣지 전체가 막히고, 새 인증서가 발급돼야 풀린다) ② 재발급으로 새 인증서가 발급돼 ban이 풀리면 폐기된 옛 인증서도 만료 전까지 다시 붙을 수 있다 ③ ban 등록이 EMQX 장애로 실패하면 다시 시도하지 않는다(응답의 `banned=false`로만 알린다) ④ EMQX `banned`의 기본 만료(`until` 미지정)를 따른다. 운영은 B04 CRL/OCSP. PKI로 폐기 전달도 아직 없다.
-- v2.2에서 하지 않은 것: `iiot-site edge pack --qr`, 운영 OIDC 장치 코드 흐름, 꾸러미 `hosts`를 콘솔 화면에서 편집(`site.yaml`의 `edgeEndpoints.hosts`를 손으로 쓴다), 드라이버 팩의 `schema/connector.schema.json`으로 장치 고유 항목 검증(SHOULD), D11에서 드라이버 거부 목록(`driver-denylist.yaml`) 표시, 갱신 횟수 제한의 다중 인스턴스 경합(같은 순간 동시 요청은 4번째가 통과할 수 있다).
+- v2.2에서 하지 않은 것: `iiot-site edge pack --qr`, 운영 OIDC 장치 코드 흐름, 꾸러미 `hosts`를 콘솔 화면에서 편집(`site.yaml`의 `edgeEndpoints.hosts`를 손으로 쓴다), D11에서 드라이버 거부 목록(`driver-denylist.yaml`) 표시, 갱신 횟수 제한의 다중 인스턴스 경합(같은 순간 동시 요청은 4번째가 통과할 수 있다).
+- B16에서 하지 않은 것·한계: ① 화면은 브라우저에서 눌러 보지 않았다(타입 검사·빌드까지) ② 통합 스택(`iiot-site`)의 콘솔 DB에 있는 실제 v1 설정은 변환하지 않았다 — 통합 전환(B16-11 3단계)에서 리드가 `migrate`로 바꾼다 ③ P3 공식 팩 2.0.0이 미러에 올라오기 전에는 opcua·modbus·lora를 쓰는 설정이 "미러에 팩이 없습니다"로 게시 거부된다(내장 드라이버 허용을 없앴다) ④ 명령 링크 팩 C15 쪽 검사·적용(P2)과 콘솔이 같은 결과를 내는지는 실제 `bundlectl push-cmdlink` 팩으로 맞춰 보지 않았다 ⑤ 스키마 표는 `properties`·`items`·`anyOf`/`oneOf`를 펼치고 `not`은 한 줄 요약만 한다 ⑥ 접속 패키지 `contractVer`는 주 버전 비교라 계약 1.x로 만든 Kafka 접속 패키지(`contractVer: 1.0`)는 마법사에서 "호환 안 됨"이 된다(D-1a, P5가 2.0으로 다시 내야 한다).
 - C20은 콘솔 DB에 기록이 없는 인증서(예: dev-pki 스크립트가 만든 `WELD-EDGE-012`)의 갱신을, 엣지가 등록되어 있으면 받아 준다.
 - 마법사 3단계의 "쓰기·읽기 권한 확인"은 브리지가 패키지의 토픽을 describe 하는 것까지다. 실제 쓰기는 6단계에서 확인된다. mTLS Kafka(P5)와는 붙여 보지 않았다 (`auth: mtls` 설정은 단위 시험만).
 - 엣지별 "발행률 한도 도달" 경보는 EMQX 오픈소스에서 맞는 지표를 찾지 못해 사실상 비어 있다.

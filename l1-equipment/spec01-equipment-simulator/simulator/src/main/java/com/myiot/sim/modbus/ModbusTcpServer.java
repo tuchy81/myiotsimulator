@@ -1,6 +1,9 @@
 package com.myiot.sim.modbus;
 
 import com.myiot.sim.engine.VirtualPlc;
+import com.myiot.sim.protocol.ProtocolContext;
+import com.myiot.sim.protocol.ProtocolFaults;
+import com.myiot.sim.protocol.ProtocolServer;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -16,20 +19,34 @@ import org.slf4j.LoggerFactory;
  * 가상 PLC 1대의 Modbus TCP 서버 (스펙 00 §3.2, 스펙 01 §2).
  * holding register만 다룬다: FC03·FC04 읽기, FC06·FC16 쓰기. unit id는 가리지 않는다.
  * 접속 수 집계, 접속 끊기·응답 지연 장애를 직접 다루려고 MBAP 처리를 작게 구현했다.
+ * 프로토콜 서버 SPI 이름은 {@code modbus} ({@link ModbusProtocolFactory}, B16-9).
  */
-public final class ModbusTcpServer {
+public final class ModbusTcpServer implements ProtocolServer {
     private static final Logger log = LoggerFactory.getLogger(ModbusTcpServer.class);
 
     private final VirtualPlc plc;
     private final int port;
+    private final ProtocolFaults faults;
+    private final String host;
     private final Set<Socket> clients = ConcurrentHashMap.newKeySet();
     private volatile ServerSocket server;
 
     public ModbusTcpServer(VirtualPlc plc, int port) {
-        this.plc = plc;
-        this.port = port;
+        this(plc, port, ProtocolFaults.of(plc), "");
     }
 
+    public ModbusTcpServer(ProtocolContext ctx) {
+        this(ctx.plc(), ctx.port(), ctx.faults(), ctx.advertisedHosts().isEmpty() ? "" : ctx.advertisedHosts().get(0));
+    }
+
+    private ModbusTcpServer(VirtualPlc plc, int port, ProtocolFaults faults, String host) {
+        this.plc = plc;
+        this.port = port;
+        this.faults = faults;
+        this.host = host;
+    }
+
+    @Override
     public synchronized void start() throws IOException {
         if (server != null) return;
         ServerSocket s = new ServerSocket();
@@ -48,11 +65,21 @@ public final class ModbusTcpServer {
         clients.clear();
     }
 
+    @Override
+    public void close() { stop(); }
+
+    @Override
     public boolean isRunning() { return server != null; }
 
     public int port() { return server != null ? server.getLocalPort() : port; }
 
     public int connections() { return clients.size(); }
+
+    @Override
+    public int clients() { return connections(); }
+
+    @Override
+    public String endpoint() { return "modbus-tcp://" + host + ":" + port(); }
 
     private void acceptLoop(ServerSocket s) {
         while (!s.isClosed()) {
@@ -80,7 +107,7 @@ public final class ModbusTcpServer {
                 int unit = in.readUnsignedByte();
                 byte[] pdu = new byte[len - 1];
                 in.readFully(pdu);
-                plc.sleepIfSlow();
+                if (faults.dropResponse()) continue;   // slow 지연 뒤, noResponse면 답하지 않는다
                 byte[] resp = handle(pdu);
                 byte[] frame = new byte[7 + resp.length];
                 frame[0] = (byte) (tx >> 8);

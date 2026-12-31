@@ -8,6 +8,7 @@ import com.myiot.contracts.bundle.BundlePolicy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -17,10 +18,12 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 공통 배포 번들 검사 (스펙 03 §10 "검사", S3-16). 계약의 R1–R12({@link BundlePolicy})에 더해
- * 스펙 03 §2 표(이미지·프로파일·네트워크·한도·oom_score_adj), 네트워크 규칙, 허용된 .env 키, bundle.yaml 형식(2.0.0, INTERFACES §1.2),
- * 드라이버 서비스 템플릿(config/driver-service.tmpl.yaml을 예시 값으로 채워 R1–R12와 템플릿 규칙)을 본다.
+ * 공통 배포 번들 검사 (스펙 03 §10 "검사", S3-16). 계약의 R1–R13({@link BundlePolicy})에 더해
+ * 스펙 03 §2 표(이미지·프로파일·네트워크·한도·oom_score_adj), 네트워크 규칙, 허용된 .env 키, bundle.yaml 형식(3.0.0, INTERFACES-v2.3 §2),
+ * 수집 드라이버 서비스 템플릿(config/driver-service.tmpl.yaml을 예시 값으로 채워 R1–R12와 템플릿 규칙),
+ * 명령 링크 덧씌움 템플릿(config/cmd-links.tmpl.yaml을 링크 0개·2개로 채워 R13과 덧씌움 규칙)을 본다.
  * 번들 2.0.0부터 compose.yaml에는 정적 서비스 4개만 있고 collector-*는 C15가 템플릿으로 만든다 (S3-31).
+ * 번들 3.0.0부터 명령 링크 마운트는 compose.yaml에 두지 않고 덧씌움으로만 붙인다 (B16-4).
  */
 public final class PolicyCheck {
     /** 서비스별 기대값 (스펙 03 §2). */
@@ -37,8 +40,10 @@ public final class PolicyCheck {
 
     /** bundle.yaml driverTemplate 값 (INTERFACES §1.2). */
     public static final String DRIVER_TEMPLATE = "config/driver-service.tmpl.yaml";
-    /** 템플릿 변수 (INTERFACES §1.2 표). */
-    public static final List<String> TEMPLATE_VARS = List.of("Name", "Version", "Digest", "HostImage", "Cpus", "Memory", "AllowWrite");
+    /** bundle.yaml cmdLinkTemplate 값 (INTERFACES-v2.3 §2). */
+    public static final String CMDLINK_TEMPLATE = "config/cmd-links.tmpl.yaml";
+    /** 수집 드라이버 템플릿 변수 (INTERFACES §1.2 표, v2.3: AllowWrite 없음). */
+    public static final List<String> TEMPLATE_VARS = List.of("Name", "Version", "Digest", "HostImage", "Cpus", "Memory");
 
     private static final Pattern VAR = Pattern.compile("\\$\\{([A-Za-z_][A-Za-z0-9_]*)[^}]*}|\\$([A-Za-z_][A-Za-z0-9_]*)");
     public static final String ZERO_DIGEST = "0".repeat(64);
@@ -104,7 +109,7 @@ public final class PolicyCheck {
         } catch (Exception e) {
             return List.of("B0 bundle.yaml is not valid YAML: " + e.getMessage());
         }
-        if (!"iiot/v1".equals(b.path("apiVersion").asText())) v.add("B1 apiVersion must be iiot/v1");
+        if (!"iiot/v2".equals(b.path("apiVersion").asText())) v.add("B1 apiVersion must be iiot/v2");
         if (!"EdgeBundle".equals(b.path("kind").asText())) v.add("B1 kind must be EdgeBundle");
         if (!b.path("version").asText("").matches("\\d+\\.\\d+\\.\\d+")) v.add("B2 version must be x.y.z");
         if (!ContractVersion.CURRENT.equals(b.path("contractVer").asText())) v.add("B3 contractVer must be " + ContractVersion.CURRENT);
@@ -116,6 +121,8 @@ public final class PolicyCheck {
         if (requireRealDigests && host.endsWith(ZERO_DIGEST)) v.add("B6 collectorHost digest placeholder not replaced");
         if (!b.path("collectorHost").path("version").asText("").matches("\\d+\\.\\d+\\.\\d+")) v.add("B6 collectorHost.version must be x.y.z");
         if (!DRIVER_TEMPLATE.equals(b.path("driverTemplate").asText())) v.add("B7 driverTemplate must be " + DRIVER_TEMPLATE);
+        if (!b.path("cmd").path("version").asText("").matches("\\d+\\.\\d+\\.\\d+")) v.add("B8 cmd.version must be x.y.z");
+        if (!CMDLINK_TEMPLATE.equals(b.path("cmdLinkTemplate").asText())) v.add("B9 cmdLinkTemplate must be " + CMDLINK_TEMPLATE);
         return v;
     }
 
@@ -139,7 +146,6 @@ public final class PolicyCheck {
         vars.put("HostImage", BundlePolicy.REGISTRY_VAR + "/" + BundleSpec.COLLECTOR_HOST_REPO + "@sha256:" + "cd".repeat(32));
         vars.put("Cpus", "0.5");
         vars.put("Memory", "512m");
-        vars.put("AllowWrite", "true");
         String doc = renderTemplate(tmpl, vars);
         JsonNode root;
         try {
@@ -154,7 +160,7 @@ public final class PolicyCheck {
         JsonNode s = services.path("collector-xgt");
         JsonNode env = s.path("environment");
         Map<String, String> wantEnv = Map.of("COLLECTOR_DRIVER", "xgt", "COLLECTOR_DRIVER_DIR", "/opt/iiot/driver",
-                "COLLECTOR_CONFIG_DIR", "/opt/iiot/current/render/connectors", "LOCAL_BUS_USER", "c01-xgt", "COLLECTOR_ALLOW_WRITE", "true");
+                "COLLECTOR_CONFIG_DIR", "/opt/iiot/current/render/connectors", "LOCAL_BUS_USER", "c01-xgt");
         wantEnv.forEach((k, val) -> {
             if (!val.equals(env.path(k).asText(null))) v.add("T3 environment " + k + " must be " + val);
         });
@@ -172,6 +178,50 @@ public final class PolicyCheck {
         if (!"0.5".equals(s.path("cpus").asText()) || !"512m".equals(s.path("mem_limit").asText())) v.add("T7 cpus/mem_limit must come from {{.Cpus}}/{{.Memory}}");
         for (String k : List.of("ports", "privileged", "cap_add", "devices", "security_opt", "network_mode", "pid", "ipc", "profiles"))
             if (s.has(k)) v.add("T8 " + k + " not allowed in driver service");
+        for (Iterator<String> it = env.fieldNames(); it.hasNext(); ) {
+            String k = it.next();
+            if (!wantEnv.containsKey(k)) v.add("T3 environment " + k + " not allowed (read-only collector, B16-4)");
+        }
+        return v;
+    }
+
+    /**
+     * 명령 링크 덧씌움 템플릿 검사 (INTERFACES-v2.3 §2, R13). 링크 0개면 services: {}, 2개면 cmd 서비스 하나에
+     * CMD_LINKS와 링크마다 읽기 전용 마운트 하나만 있고, R13을 통과해야 한다.
+     */
+    public static List<String> checkCmdLinkTemplate(String tmpl) {
+        List<String> v = new ArrayList<>();
+        String empty, two;
+        String d1 = "ab".repeat(32), d2 = "cd".repeat(32);
+        try {
+            empty = MiniTemplate.render(tmpl, Map.of("Links", List.of()));
+            two = MiniTemplate.render(tmpl, Map.of("Links", List.of(Map.of("Name", "opcua", "Version", "2.0.0", "Digest", d1),
+                    Map.of("Name", "demo", "Version", "2.0.0", "Digest", d2))));
+        } catch (IllegalArgumentException e) {
+            return List.of("L0 " + e.getMessage());
+        }
+        try {
+            JsonNode e = Yaml.MAPPER.readTree(empty);
+            if (e == null || !e.path("services").isObject() || !e.path("services").isEmpty() || e.size() != 1)
+                v.add("L1 no links must render exactly 'services: {}' (" + empty.trim() + ")");
+            JsonNode t = Yaml.MAPPER.readTree(two);
+            JsonNode services = t.path("services");
+            if (services.size() != 1 || !services.has(BundlePolicy.CMD_SERVICE) || t.size() != 1)
+                v.add("L2 links must override only service " + BundlePolicy.CMD_SERVICE);
+            JsonNode cmd = services.path(BundlePolicy.CMD_SERVICE);
+            if (!"opcua,demo".equals(cmd.path("environment").path("CMD_LINKS").asText(null)) || cmd.path("environment").size() != 1)
+                v.add("L3 environment must be exactly CMD_LINKS=opcua,demo");
+            List<String> want = List.of("/opt/iiot/cmdlinks/opcua/" + d1 + ":/opt/iiot/cmdlinks/opcua:ro",
+                    "/opt/iiot/cmdlinks/demo/" + d2 + ":/opt/iiot/cmdlinks/demo:ro");
+            if (!texts(cmd.path("volumes")).equals(want)) v.add("L4 volumes must be exactly " + want + " " + texts(cmd.path("volumes")));
+            for (Iterator<String> it = cmd.fieldNames(); it.hasNext(); ) {
+                String k = it.next();
+                if (!k.equals("environment") && !k.equals("volumes")) v.add("L5 " + k + " not allowed in command link override");
+            }
+            v.addAll(BundlePolicy.checkCmdLinkMounts(BundlePolicy.CMD_SERVICE, cmd).stream().map(x -> "L6 " + x).toList());
+        } catch (Exception e) {
+            v.add("L0 rendered template is not valid YAML: " + e.getMessage());
+        }
         return v;
     }
 
@@ -191,14 +241,17 @@ public final class PolicyCheck {
         String compose = TestkitApplication.arg(a, "compose", null);
         String bundle = TestkitApplication.arg(a, "bundle", null);
         String template = TestkitApplication.arg(a, "template", null);
+        String cmdTemplate = TestkitApplication.arg(a, "cmd-template", null);
         if (compose == null) {
-            System.err.println("usage: policy-check --compose compose.yaml [--bundle bundle.yaml] [--template config/driver-service.tmpl.yaml] [--final]");
+            System.err.println("usage: policy-check --compose compose.yaml [--bundle bundle.yaml] [--template config/driver-service.tmpl.yaml]"
+                    + " [--cmd-template config/cmd-links.tmpl.yaml] [--final]");
             return 2;
         }
         boolean fin = TestkitApplication.flag(a, "final");
         List<String> v = new ArrayList<>(checkCompose(Files.readString(Path.of(compose)), fin));
         if (bundle != null) v.addAll(checkBundleYaml(Files.readString(Path.of(bundle)), fin));
         if (template != null) v.addAll(checkDriverTemplate(Files.readString(Path.of(template))));
+        if (cmdTemplate != null) v.addAll(checkCmdLinkTemplate(Files.readString(Path.of(cmdTemplate))));
         v.forEach(System.out::println);
         System.out.println(v.isEmpty() ? "policy check passed: 0 violations" : "policy check FAILED: " + v.size() + " violations");
         return v.isEmpty() ? 0 : 1;

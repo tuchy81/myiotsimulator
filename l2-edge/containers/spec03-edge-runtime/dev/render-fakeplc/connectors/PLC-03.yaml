@@ -1,15 +1,17 @@
-# 시뮬레이터 없이 엣지 단독으로 돌릴 때의 커넥터 설정: 시험 키트의 가짜 PLC (Modbus TCP 504, 명령 영역 베이스 2000)
+# 시뮬레이터 없이 엣지 단독으로 돌릴 때의 커넥터 설정 (계약 2.0 정규형): 시험 키트의 가짜 PLC (Modbus TCP 504, 명령 영역 베이스 2000)
+# 수집은 modbus 수집 드라이버 팩, 명령은 C04의 modbus 명령 링크 팩 (B16-4, 개발 모드 DEV_CMD_LINKS=modbus)
 deviceId: PLC-03
 connector: modbus
-host: fake-plc
-port: 504
-unitId: 1
+endpoint: tcp://fake-plc:504
 scanIntervalMs: 1000
+params: { unitId: 1 }
 tags:
-  - { tag: weld/current,    address: 100, words: 2, type: Float, engUnit: A }
-  - { tag: weld/voltage,    address: 102, words: 2, type: Float, engUnit: V }
-  - { tag: weld/current_sp, address: 104, words: 2, type: Float, engUnit: A }
-  - { tag: run/state,       address: 110, words: 2, type: Int32 }
+  - { tag: weld/current,    type: Float, engUnit: A, addr: "100", params: { words: 2 } }
+  - { tag: weld/voltage,    type: Float, engUnit: V, addr: "102", params: { words: 2 } }
+  - { tag: weld/current_sp, type: Float, engUnit: A, addr: "104", params: { words: 2 } }
+  - { tag: run/state,       type: Int32, addr: "110", params: { words: 2 } }
 command:
+  link: modbus
   base: '2000'
+  params: {}
   whitelist: [ { commandCode: 1201, tag: weld/current_sp, min: 80.0, max: 320.0 } ]

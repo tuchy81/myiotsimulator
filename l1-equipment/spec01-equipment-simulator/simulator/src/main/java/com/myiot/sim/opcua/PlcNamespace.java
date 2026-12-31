@@ -7,6 +7,8 @@ import com.myiot.sim.command.CmdField;
 import com.myiot.sim.engine.Tag;
 import com.myiot.sim.engine.TagSnapshot;
 import com.myiot.sim.engine.VirtualPlc;
+import com.myiot.sim.protocol.CommandAreaAccess;
+import com.myiot.sim.protocol.ProtocolFaults;
 import java.util.Date;
 import java.util.List;
 import org.eclipse.milo.opcua.sdk.core.AccessLevel;
@@ -44,12 +46,19 @@ final class PlcNamespace extends ManagedNamespaceWithLifecycle {
     private static final long UNCERTAIN = 0x40000000L;
     private static final long BAD = 0x80000000L;
 
+    /** noResponse 장애 중 Read·Write를 붙잡아 두는 최대 시간. 그 뒤에는 응답한다 (Milo 요청 누수 방지). */
+    private static final long NO_RESPONSE_MAX_MS = 120_000;
+
     private final VirtualPlc plc;
+    private final CommandAreaAccess cmd;
+    private final ProtocolFaults faults;
     private final SubscriptionModel subscriptionModel;
 
-    PlcNamespace(OpcUaServer server, VirtualPlc plc) {
+    PlcNamespace(OpcUaServer server, VirtualPlc plc, CommandAreaAccess cmd, ProtocolFaults faults) {
         super(server, URI_PREFIX + plc.deviceId);
         this.plc = plc;
+        this.cmd = cmd;
+        this.faults = faults;
         this.subscriptionModel = new SubscriptionModel(server, this);
         getLifecycleManager().addLifecycle(subscriptionModel);
         getLifecycleManager().addStartupTask(this::createNodes);
@@ -101,7 +110,7 @@ final class PlcNamespace extends ManagedNamespaceWithLifecycle {
                     .build();
             node.getFilterChain().addLast(
                     AttributeFilters.getValue(ctx -> cmdValue(f)),
-                    AttributeFilters.setValue((ctx, dv) -> plc.writeCmd(f, dv.getValue().getValue(), System.currentTimeMillis())));
+                    AttributeFilters.setValue((ctx, dv) -> cmd.write(f, dv.getValue().getValue())));
             getNodeManager().addNode(node);
             cmdFolder.addOrganizes(node);
         }
@@ -150,7 +159,7 @@ final class PlcNamespace extends ManagedNamespaceWithLifecycle {
 
     private DataValue cmdValue(CmdField f) {
         long now = System.currentTimeMillis();
-        Object v = plc.readCmd(f, now);
+        Object v = cmd.read(f);
         Object typed = switch (f.kind) {
             case UINT16 -> Unsigned.ushort((Integer) v);
             default -> v;
@@ -158,17 +167,30 @@ final class PlcNamespace extends ManagedNamespaceWithLifecycle {
         return new DataValue(new Variant(typed), StatusCode.GOOD, new DateTime(new Date(now + plc.skewMs())), DateTime.now());
     }
 
-    // slow 장애: Read·Write 서비스 응답을 늦춘다 (스펙 01 §5)
+    // slow 장애: Read·Write 서비스 응답을 늦춘다 (스펙 01 §5). noResponse: 풀릴 때까지 (최대 2분) 답하지 않는다 (B16-9)
     @Override
     public void read(ReadContext context, Double maxAge, TimestampsToReturn timestamps, List<ReadValueId> readValueIds) {
-        plc.sleepIfSlow();
+        holdIfFaulted();
         super.read(context, maxAge, timestamps, readValueIds);
     }
 
     @Override
     public void write(WriteContext context, List<WriteValue> writeValues) {
-        plc.sleepIfSlow();
+        holdIfFaulted();
         super.write(context, writeValues);
+    }
+
+    private void holdIfFaulted() {
+        faults.delayResponse();
+        long until = System.currentTimeMillis() + NO_RESPONSE_MAX_MS;
+        while (faults.noResponse() && System.currentTimeMillis() < until) {
+            try {
+                Thread.sleep(100);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
     }
 
     @Override

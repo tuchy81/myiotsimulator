@@ -48,6 +48,9 @@ COPY --from=build /out/app.jar /app/app.jar
 # 기본 설정·시나리오·예제 CSV. compose에서 같은 경로에 볼륨을 덮어쓸 수 있다.
 COPY ${SPEC_DIR}/config /etc/sim
 COPY ${SPEC_DIR}/csv /var/sim/csv
+# 프로토콜 서버 플러그인 jar를 놓는 곳 (B16-9). 이미지를 다시 빌드하지 않고 볼륨으로 넣는다.
+RUN mkdir -p /opt/sim/plugins
+ENV LOADER_PATH=/opt/sim/plugins
 # Modbus 502–521 (1024 미만) 바인딩 때문에 root로 돈다. 개발·시험 환경 전용이다 (스펙 01 §9).
 ENV JAVA_OPTS="-XX:MaxRAMPercentage=65 -XX:+UseSerialGC -Xss512k"
 EXPOSE 8090 4840-4859 502-521

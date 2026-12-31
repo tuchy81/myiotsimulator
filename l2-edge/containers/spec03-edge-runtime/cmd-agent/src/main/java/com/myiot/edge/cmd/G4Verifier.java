@@ -5,7 +5,6 @@ import com.myiot.contracts.jws.CommandJws;
 import com.myiot.contracts.jws.JwsException;
 import com.myiot.contracts.payload.CommandClaims;
 import com.myiot.contracts.payload.ReasonCodes;
-import com.myiot.edge.cmd.plc.PlcLink;
 import java.security.PublicKey;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
@@ -14,7 +13,7 @@ import java.util.function.Supplier;
 /**
  * G4 검증 (스펙 03 §8.1). 순서대로 보고 하나라도 실패하면 그 사유로 끝낸다.
  * 1 서명·kid → 2 대상 → 3 만료 → 4 중복 → 5 로컬 스위치 → 6 화이트리스트 → 7 precondition.
- * 1–6은 수신할 때, 7은 PLC에 쓰기 직전에 본다 (현재값을 읽어야 하므로).
+ * 1–6은 수신할 때, 7은 PLC에 쓰기 직전에 본다 (현재값을 읽어야 하므로). 프로토콜을 모른다 (B16-4).
  */
 public final class G4Verifier {
     /** reason이 null이면 통과. whitelist·targetTag는 통과했을 때만 채워진다. */
@@ -92,14 +91,10 @@ public final class G4Verifier {
         return new Verdict(c, null, null, dev, wl, tag);
     }
 
-    /** 태그 현재값 읽기 (내장 경로는 PlcLink, 쓰기 대행 경로는 로컬 버스의 최근 수집값). */
+    /** 태그 현재값 읽기 (로컬 버스의 최근 수집값, 없으면 명령 링크 readTag — CommandProcessor). */
     @FunctionalInterface
     public interface TagReader {
         double read(EdgeConfig.Tag tag) throws Exception;
-    }
-
-    public static String precondition(Verdict v, PlcLink plc) {
-        return precondition(v, (TagReader) plc::readTag);
     }
 
     /** 검사 7: precondition의 태그 현재값이 equals ± tolerance 안인가. 통과하면 null, 아니면 사유 설명. */

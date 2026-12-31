@@ -1,0 +1,2 @@
+{ "name": "additionalProperties must be boolean in profile v1", "profileValid": false,
+  "schema": { "type": "object", "additionalProperties": {"type": "string"} } }

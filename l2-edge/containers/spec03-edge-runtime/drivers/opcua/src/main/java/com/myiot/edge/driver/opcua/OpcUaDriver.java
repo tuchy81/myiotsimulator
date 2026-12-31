@@ -2,16 +2,14 @@ package com.myiot.edge.driver.opcua;
 
 import static org.eclipse.milo.opcua.stack.core.types.builtin.unsigned.Unsigned.uint;
 
-import com.myiot.edge.driver.cmdarea.CommandAreaDriver;
 import com.myiot.edge.spi.CollectorDriver;
-import com.myiot.edge.spi.CommandWrite;
 import com.myiot.edge.spi.DriverContext;
 import com.myiot.edge.spi.DriverException;
 import com.myiot.edge.spi.DriverHealth;
+import com.myiot.edge.spi.Params;
 import com.myiot.edge.spi.SampleSink;
 import com.myiot.edge.spi.TagDescriptor;
 import com.myiot.edge.spi.TagSample;
-import com.myiot.edge.spi.WriteOutcome;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -38,7 +36,8 @@ import org.eclipse.milo.opcua.stack.core.types.structured.ReadValueId;
 /**
  * OPC UA 드라이버 (스펙 03 §5.2, B05로 팩 분리). 구독형: MonitoredItem의 samplingInterval = scanIntervalMs.
  * 값 변환·변경분 판정·토픽은 호스트가 한다. 구독은 값이 안 바뀌면 조용하므로 5초마다 서버 상태를 읽어 세션을 확인하고,
- * 실패하면 sink.disconnected()로 알린다 (호스트가 다시 연결). 명령 영역 쓰기는 수집 세션과 따로 연결한다.
+ * 실패하면 sink.disconnected()로 알린다 (호스트가 다시 연결).
+ * 2.0.0 (B16-5·6): 수집 SPI 2, 읽기 전용. 태그 addr = NodeId, 장치 params.security. 명령 영역 쓰기는 C04 명령 링크 opcua가 한다.
  */
 final class OpcUaDriver implements CollectorDriver {
     static final long LIVENESS_MS = 5000;
@@ -46,7 +45,6 @@ final class OpcUaDriver implements CollectorDriver {
     private final DriverContext ctx;
     private final AtomicLong errors = new AtomicLong();
     private final Deque<TagSample> early = new ArrayDeque<>();
-    private final CommandAreaDriver cmd;
     private volatile OpcUaClient client;
     private volatile SampleSink sink;
     private volatile String reason;
@@ -54,19 +52,12 @@ final class OpcUaDriver implements CollectorDriver {
 
     OpcUaDriver(DriverContext ctx) {
         this.ctx = ctx;
-        this.cmd = new CommandAreaDriver(() -> {
-            try {
-                return OpcUaCmdLink.open(ctx.endpoint(), ctx.commandBase(), ctx.deviceId());
-            } catch (DriverException e) {
-                throw new IllegalStateException(e);
-            }
-        });
     }
 
     @Override
     public void connect() throws DriverException {
-        Object sec = ctx.params().get("security");
-        if (sec != null && !"none".equalsIgnoreCase(String.valueOf(sec))) {
+        String sec = Params.string(ctx.params(), "security", "none");
+        if (!"none".equalsIgnoreCase(sec)) {
             throw new DriverException("security", "OPC UA security '" + sec + "' is not supported in this build");
         }
         OpcUaClient c = OpcUaConnect.connect(ctx.endpoint(), "iiot-driver-opcua", "urn:iiot:driver:opcua:" + ctx.deviceId(), 5000);
@@ -77,7 +68,9 @@ final class OpcUaDriver implements CollectorDriver {
             List<MonitoredItemCreateRequest> reqs = new ArrayList<>();
             List<DriverContext.TagConfig> tags = ctx.tags();
             for (int i = 0; i < tags.size(); i++) {
-                ReadValueId rv = new ReadValueId(NodeId.parse(tags.get(i).nodeId()), AttributeId.Value.uid(), null, QualifiedName.NULL_VALUE);
+                String addr = tags.get(i).addr();
+                if (addr == null || addr.isBlank()) throw new DriverException("config", "tags[" + tags.get(i).tag() + "].addr (NodeId) is required");
+                ReadValueId rv = new ReadValueId(NodeId.parse(addr), AttributeId.Value.uid(), null, QualifiedName.NULL_VALUE);
                 reqs.add(new MonitoredItemCreateRequest(rv, MonitoringMode.Reporting,
                         new MonitoringParameters(uint(i + 1), (double) scanMs, null, uint(1), true)));
             }
@@ -90,6 +83,10 @@ final class OpcUaDriver implements CollectorDriver {
                 if (items.get(i).getStatusCode().isBad()) deliver(new TagSample(tags.get(i).tag(), null, "BAD", System.currentTimeMillis()));
             }
             reason = null;
+        } catch (DriverException e) {
+            errors.incrementAndGet();
+            close();
+            throw e;
         } catch (Exception e) {
             errors.incrementAndGet();
             close();
@@ -164,16 +161,6 @@ final class OpcUaDriver implements CollectorDriver {
     }
 
     @Override
-    public WriteOutcome write(CommandWrite c) throws DriverException {
-        return cmd.write(c);
-    }
-
-    @Override
-    public void heartbeat(long counter) throws DriverException {
-        cmd.heartbeat(counter);
-    }
-
-    @Override
     public DriverHealth health() {
         return new DriverHealth(client != null && reason == null, reason, errors.get(), OpcUaDriverFactory.VERSION);
     }
@@ -186,6 +173,5 @@ final class OpcUaDriver implements CollectorDriver {
         OpcUaClient c = client;
         client = null;
         OpcUaConnect.disconnect(c);
-        cmd.close();
     }
 }

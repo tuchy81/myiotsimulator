@@ -33,6 +33,8 @@ public final class VirtualPlc implements CommandProcessor.Host {
     public final int modbusPort;
     public final String commandBase;
     public final int commandModbusBase;
+    private final List<String> protocols;
+    private final Map<String, Map<String, Object>> protocolParams;
 
     private final Path csvDir;
     private final Map<String, Tag> tags = new LinkedHashMap<>();
@@ -43,6 +45,7 @@ public final class VirtualPlc implements CommandProcessor.Host {
     private long tick;
 
     private volatile boolean disconnected;
+    private volatile boolean noResponse;
     private volatile long skewMs;
     private volatile long delayMs;
 
@@ -60,6 +63,8 @@ public final class VirtualPlc implements CommandProcessor.Host {
         this.modbusPort = def.modbusPort();
         this.commandBase = def.commandBase();
         this.commandModbusBase = def.commandModbusBase();
+        this.protocols = def.protocols() == null ? SimConfig.DEFAULT_PROTOCOLS : List.copyOf(def.protocols());
+        this.protocolParams = def.params() == null ? Map.of() : def.params();
         this.csvDir = csvDir;
 
         int size = commandModbusBase + CommandArea.WORDS;
@@ -134,6 +139,17 @@ public final class VirtualPlc implements CommandProcessor.Host {
         ordered.clear();
         for (Tag t : tags.values()) if (!t.model.isFormula()) ordered.add(t);
         for (Tag t : tags.values()) if (t.model.isFormula()) ordered.add(t);
+    }
+
+    // ---- 프로토콜 서버 (B16-9) ----
+
+    /** 이 PLC를 낼 프로토콜 서버 이름 (설정 {@code protocol:}, 기본 opcua·modbus). */
+    public List<String> protocols() { return protocols; }
+
+    /** 설정 {@code params.<protocol>}. 없으면 빈 맵. */
+    public Map<String, Object> protocolParams(String protocol) {
+        Map<String, Object> m = protocolParams.get(protocol);
+        return m == null ? Map.of() : m;
     }
 
     // ---- 조회 ----
@@ -308,7 +324,7 @@ public final class VirtualPlc implements CommandProcessor.Host {
     // ---- 장애 (스펙 01 §5) ----
 
     public synchronized void applyFaults(Collection<Fault> active) {
-        boolean dis = false, cmdTimeout = false;
+        boolean dis = false, cmdTimeout = false, noResp = false;
         long skew = 0, delay = 0;
         int reject = 0;
         double drift = 0;
@@ -321,6 +337,7 @@ public final class VirtualPlc implements CommandProcessor.Host {
             if (!f.matches(deviceId)) continue;
             switch (f.kind) {
                 case "disconnect" -> dis = true;
+                case "noResponse" -> noResp = true;
                 case "clockSkew" -> skew += f.skewMs == null ? 5000 : f.skewMs;
                 case "slow" -> delay = Math.max(delay, f.delayMs == null ? 1000 : f.delayMs);
                 case "cmdTimeout" -> cmdTimeout = true;
@@ -340,12 +357,16 @@ public final class VirtualPlc implements CommandProcessor.Host {
             }
         }
         disconnected = dis;
+        noResponse = noResp;
         skewMs = skew;
         delayMs = delay;
         cmd.setFaults(cmdTimeout, reject, drift);
     }
 
     public boolean isDisconnected() { return disconnected; }
+
+    /** noResponse 장애: 프로토콜 서버가 접속은 두고 응답하지 않는다 (B16-9). */
+    public boolean isNoResponse() { return noResponse; }
 
     public long skewMs() { return skewMs; }
 

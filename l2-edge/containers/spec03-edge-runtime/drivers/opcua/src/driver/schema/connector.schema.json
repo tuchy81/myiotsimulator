@@ -1,22 +1,38 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:iiot:edge-driver:opcua:connector",
-  "title": "opcua 드라이버 장치 설정 (edge-config devices[] 원소)",
+  "$id": "urn:iiot:edge-driver:opcua:connector:2",
+  "title": "opcua 수집 드라이버 장치 설정 (계약 2.0 devices[] 원소, 커넥터 스키마 프로파일 v1)",
+  "description": "B16-3: 옛 하드코딩 검사(endpoint opc.tcp://, 태그 nodeId 필수)를 이 스키마가 대신한다. 태그 addr = NodeId.",
   "type": "object",
   "required": ["deviceId", "connector", "endpoint", "tags"],
+  "additionalProperties": false,
   "properties": {
+    "deviceId": { "type": "string" },
     "connector": { "const": "opcua" },
-    "endpoint": { "type": "string", "pattern": "^opc\\.tcp://" },
-    "security": { "enum": ["none", "None"] },
-    "scanIntervalMs": { "type": "integer", "minimum": 100 },
-    "tags": {
-      "type": "array", "minItems": 1,
-      "items": { "type": "object", "required": ["tag", "nodeId", "type"],
-                 "properties": { "nodeId": { "type": "string" } } }
-    },
-    "command": {
+    "endpoint": { "type": "string", "pattern": "^opc\\.tcp://[^/:]+(:[0-9]{1,5})?(/.*)?$", "description": "opc.tcp://host[:port][/path]" },
+    "scanIntervalMs": { "type": "integer", "minimum": 100, "maximum": 3600000 },
+    "params": {
       "type": "object",
-      "properties": { "base": { "type": "string", "description": "명령 영역 베이스 노드 (예: ns=3;s=\"DB20\".\"Cmd\")" } }
+      "additionalProperties": false,
+      "properties": {
+        "security": { "enum": ["none"], "description": "이 빌드는 SecurityPolicy None만 지원한다" }
+      }
+    },
+    "tags": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["tag", "type", "addr"],
+        "additionalProperties": false,
+        "properties": {
+          "tag": { "type": "string" },
+          "type": { "type": "string" },
+          "engUnit": { "type": "string" },
+          "addr": { "type": "string", "minLength": 3, "pattern": "^(ns=[0-9]+;)?[isgb]=.+$", "description": "NodeId 문자열 (예: ns=3;s=\"DB10\".\"Weld\".\"Current\")" },
+          "params": { "type": "object", "additionalProperties": false, "properties": {} }
+        }
+      }
     }
   }
 }

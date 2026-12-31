@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:iiot:edge-cmdlink:opcua:connector:2",
+  "title": "opcua 명령 링크 설정 (장치 endpoint·params + command.base·params, 커넥터 스키마 프로파일 v1)",
+  "description": "base는 명령 영역 베이스 NodeId (예: ns=3;s=\"DB20\".\"Cmd\"). 필드 노드는 base + .\"CMD_REQ\" 처럼 같은 이름. 이 빌드는 보안 정책 None만.",
+  "type": "object",
+  "required": ["endpoint", "base"],
+  "additionalProperties": false,
+  "properties": {
+    "endpoint": { "type": "string", "pattern": "^opc\\.tcp://[^/:]+(:[0-9]{1,5})?(/.*)?$" },
+    "base": { "type": "string", "pattern": "^ns=[0-9]+;s=.+$", "description": "문자열 식별자 NodeId" },
+    "deviceParams": { "type": "object", "description": "장치 params (키는 수집 드라이버 스키마가 정함). 링크는 security만 읽는다 (command.params가 우선)", "properties": { "security": { "enum": ["none"] } } },
+    "params": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "security": { "enum": ["none"], "description": "보안 정책 (이 빌드는 none만)" },
+        "requestTimeoutMs": { "type": "integer", "minimum": 100, "maximum": 30000 },
+        "ackTimeoutMs": { "type": "integer", "minimum": 100, "maximum": 60000, "description": "C04 ACK·NAK 대기 (기본 2000)" },
+        "doneTimeoutMs": { "type": "integer", "minimum": 100, "maximum": 600000, "description": "C04 DONE 대기 (기본 10000)" },
+        "readbackTolerance": { "type": "number", "minimum": 0, "description": "C04 재읽기 허용오차 (기본 목표값의 0.1%)" }
+      }
+    }
+  }
+}

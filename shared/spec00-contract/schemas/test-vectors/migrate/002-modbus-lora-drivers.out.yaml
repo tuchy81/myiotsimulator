@@ -1,0 +1,30 @@
+apiVersion: iiot/v2
+kind: EdgeConfig
+edgeNodeId: PUMP-EDGE-001
+groupId: HHI-D01-P03
+ring: ring-5
+brokerUrl: mqtts://mqtt.p03.local:8883
+profiles: [core]
+drivers:
+  - { name: modbus }
+  - { name: lora, version: 1.0.0 }
+  - { name: xgt, version: 1.2.0 }
+devices:
+  - deviceId: PUMP-01
+    connector: modbus
+    params: { host: 10.0.0.5, port: 502, unitId: 1 }
+    tags:
+      - { tag: pump/flow, type: Float, addr: "40001", params: { words: 2 } }
+  - deviceId: A84041000181C061
+    connector: lora
+    params: { brokerUrl: "tcp://lns:1883", topicFilter: application/+/device/+/event/up, devEui: a84041000181c061, expectedIntervalSec: 60 }
+    tags:
+      - { tag: env/temp, type: Float, engUnit: C, addr: temperature }
+  - deviceId: PLC-07
+    connector: xgt
+    endpoint: 10.20.3.17:2004
+    tags:
+      - { tag: weld/current, type: Float, addr: "%DW100" }
+    command:
+      base: "%DW500"
+      whitelist: [ { commandCode: 1201, tag: weld/current, min: 0, max: 10 } ]

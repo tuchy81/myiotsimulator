@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/myiot/iiot-agent/internal/cmdlinkpack"
+	"github.com/myiot/iiot-agent/internal/connschema"
 	"github.com/myiot/iiot-agent/internal/driverpack"
 	"github.com/myiot/iiot-agent/internal/edgeconfig"
 	"github.com/myiot/iiot-agent/internal/oci"
@@ -22,9 +24,15 @@ const usage = `bundlectl — IIoT 번들 도구 (CONVENTIONS §8)
   bundlectl push-bundle --dir <번들 디렉터리> --ref <registry>/iiot/edge-bundle:<ring> --key cosign.key [--plain-http] [--no-sign] [--no-policy]
   bundlectl push-config --file edge-config.yaml --ref <registry>/iiot/edge-config/<edge>:current --key cosign.key [--plain-http] [--no-sign] [--no-validate]
   bundlectl verify --ref <ref> --pub cosign.pub [--plain-http]
-  bundlectl policy --compose compose.yaml [--drivers compose.drivers.yaml]   # R1–R12 (합친 결과), 위반이면 종료 코드 1
+  bundlectl policy --compose compose.yaml [--drivers compose.drivers.yaml] [--cmd compose.cmd.yaml]   # R1–R13 (합친 결과), 위반이면 종료 코드 1
   bundlectl push-driver (--dir <팩 디렉터리> | --file driver.tar.gz) --registry <host> --key driver-sign.key [--ring ring-5] [--plain-http] [--no-sign] [--no-validate]
-  bundlectl verify-driver --ref <registry>/iiot/edge-driver/<name>:<tag> --pub driver-sign.pub [--plain-http] [--host-ver 2.0.0]
+  bundlectl verify-driver --ref <registry>/iiot/edge-driver/<name>:<tag> --pub driver-sign.pub [--plain-http] [--host-ver 3.0.0]
+  bundlectl push-cmdlink (--dir <팩 디렉터리> | --file cmdlink.tar.gz) --registry <host> --key driver-sign.key [--ring ring-5] [--plain-http] [--no-sign] [--no-validate]
+  bundlectl verify-cmdlink --ref <registry>/iiot/edge-cmdlink/<name>:<tag> --pub driver-sign.pub [--plain-http] [--cmd-ver 3.0.0]
+  bundlectl migrate-config --file in.yaml [-o out.yaml]   # iiot/v1 → iiot/v2 (계약 2.0). 0 문제 없음, 3 변환했지만 사람이 고칠 곳 있음, 1 오류
+
+팩(드라이버·명령 링크)은 schema/connector.schema.json(커넥터 스키마 프로파일 v1)이 없거나 프로파일 밖이면 게시를 거부한다 (D-4).
+명령 링크는 드라이버 서명 키로 서명하고(D-7) cmdlink.yaml 의 review.reviewers 가 2 이상이어야 한다.
 
 저장소 이름은 소문자로 바꿔 쓴다 (OCI 규칙). 예: iiot/edge-config/WELD-EDGE-012 → iiot/edge-config/weld-edge-012
 레지스트리 인증이 필요하면 환경변수 BUNDLECTL_USER / BUNDLECTL_PASSWORD (Basic).
@@ -58,6 +66,9 @@ func main() {
 	noValidate := fs.Bool("no-validate", false, "push-config 에서 스키마 검증을 건너뛴다 (시험용)")
 	compose := fs.String("compose", "", "compose.yaml")
 	drivers := fs.String("drivers", "", "policy: 함께 검사할 render/compose.drivers.yaml")
+	cmdOv := fs.String("cmd", "", "policy: 함께 검사할 render/compose.cmd.yaml (명령 링크 덧씌움, R13)")
+	cmdVer := fs.String("cmd-ver", "", "verify-cmdlink: cmd(C04) 버전 (minCmdVer 검사)")
+	outFile := fs.String("o", "", "migrate-config: 출력 파일 (없으면 표준 출력)")
 	registry := fs.String("registry", "", "push-driver: 레지스트리 host[:port]")
 	ring := fs.String("ring", "", "push-driver: 옮길 ring 태그 (예 ring-5)")
 	hostVer := fs.String("host-ver", "", "verify-driver: 수집 호스트 버전 (minHostVer 검사)")
@@ -128,11 +139,8 @@ func main() {
 			die("%v", err)
 		}
 		if !*noValidate {
-			ec, err := edgeconfig.Parse(data)
-			if err != nil {
-				die("%v", err)
-			}
-			if errs := edgeconfig.Validate(ec, ""); len(errs) > 0 {
+			// 구조(iiot/v1·옛 필드·알 수 없는 필드) + 공통 검사. 팩 스키마 검사는 콘솔(D11 카탈로그)과 C15 가 한다
+			if errs := edgeconfig.Check(data, "", nil); len(errs) > 0 {
 				die("edge-config 검증 실패: %s", strings.Join(errs, "; "))
 			}
 		}
@@ -159,9 +167,15 @@ func main() {
 		}
 		fmt.Printf("OK %s@%s\n", ref.Registry+"/"+ref.Repo, digest)
 	case "push-driver":
-		pushDriver(ctx, client(*plain), *dir, *file, *registry, *key, *ring, *noSign, *noValidate)
+		pushPack(ctx, client(*plain), driverKind, *dir, *file, *registry, *key, *ring, *noSign, *noValidate)
 	case "verify-driver":
-		verifyDriver(ctx, client(*plain), *refS, *pub, *hostVer)
+		verifyPack(ctx, client(*plain), driverKind, *refS, *pub, *hostVer)
+	case "push-cmdlink":
+		pushPack(ctx, client(*plain), cmdlinkKind, *dir, *file, *registry, *key, *ring, *noSign, *noValidate)
+	case "verify-cmdlink":
+		verifyPack(ctx, client(*plain), cmdlinkKind, *refS, *pub, *cmdVer)
+	case "migrate-config":
+		migrateConfig(*file, *outFile)
 	case "policy":
 		if *compose == "" {
 			die("--compose 가 필요하다")
@@ -177,6 +191,16 @@ func main() {
 			}
 			if comp, err = policy.Merge(comp, d); err != nil {
 				fmt.Println("R12 " + err.Error())
+				os.Exit(1)
+			}
+		}
+		if *cmdOv != "" {
+			d, err := os.ReadFile(*cmdOv)
+			if err != nil {
+				die("%v", err)
+			}
+			if comp, err = policy.MergeCmdOverlay(comp, d); err != nil {
+				fmt.Println("R13 " + err.Error())
 				os.Exit(1)
 			}
 		}
@@ -196,9 +220,62 @@ func main() {
 	}
 }
 
-// pushDriver 는 드라이버 팩을 iiot/edge-driver/{name}:{version} 으로 올리고 드라이버 서명 키로 서명한다 (INTERFACES §1.1).
+// packKind 는 팩 종류 하나의 게시 규칙이다 (수집 드라이버 INTERFACES §1.1, 명령 링크 v2.3 §3).
+type packKind struct {
+	what, repoPrefix, artifactType, layerType, manifest, other, title string
+	maxBytes                                                          int64
+	// check 는 매니페스트를 검사하고 이름·버전을 돌려준다. ver 는 수집 호스트 / cmd 버전 (비면 생략).
+	check func(raw []byte, expectedName, ver string) (name, version string, errs []string, err error)
+}
+
+var driverKind = packKind{what: "driver", repoPrefix: driverpack.RepoPrefix, artifactType: driverpack.ArtifactType,
+	layerType: driverpack.LayerType, manifest: driverpack.File, other: cmdlinkpack.File, title: "driver.tar.gz", maxBytes: driverpack.MaxPackBytes,
+	check: func(raw []byte, name, ver string) (string, string, []string, error) {
+		m, err := driverpack.Parse(raw)
+		if err != nil {
+			return "", "", nil, err
+		}
+		return m.Name, m.Version, driverpack.Validate(m, name, ver), nil
+	}}
+
+var cmdlinkKind = packKind{what: "command link", repoPrefix: cmdlinkpack.RepoPrefix, artifactType: cmdlinkpack.ArtifactType,
+	layerType: cmdlinkpack.LayerType, manifest: cmdlinkpack.File, other: driverpack.File, title: "cmdlink.tar.gz", maxBytes: cmdlinkpack.MaxPackBytes,
+	check: func(raw []byte, name, ver string) (string, string, []string, error) {
+		m, err := cmdlinkpack.Parse(raw)
+		if err != nil {
+			return "", "", nil, err
+		}
+		return m.Name, m.Version, cmdlinkpack.Validate(m, name, ver), nil
+	}}
+
+// checkPackFiles 는 팩 내용을 검사한다: 종류(매니페스트), 매니페스트 규칙, 스키마 필수·프로파일 v1 (D-4).
+func checkPackFiles(k packKind, files []oci.BundleFile, expectedName, ver string) (name, version string, errs []string) {
+	raw := oci.FindFile(files, k.manifest)
+	if raw == nil {
+		if oci.FindFile(files, k.other) != nil {
+			return "", "", []string{fmt.Sprintf("팩에 %s 가 있다: %s 팩이 아니다", k.other, k.what)}
+		}
+		return "", "", []string{"팩에 " + k.manifest + " 이 없다"}
+	}
+	if oci.FindFile(files, k.other) != nil {
+		errs = append(errs, fmt.Sprintf("팩에 %s 와 %s 가 함께 있다", k.manifest, k.other))
+	}
+	name, version, verrs, err := k.check(raw, expectedName, ver)
+	if err != nil {
+		return "", "", append(errs, err.Error())
+	}
+	errs = append(errs, verrs...)
+	if s := oci.FindFile(files, driverpack.SchemaFile); s == nil {
+		errs = append(errs, "팩에 "+driverpack.SchemaFile+" 이 없다 (D-4 필수)")
+	} else if pe := connschema.ProfileErrors(s); len(pe) > 0 {
+		errs = append(errs, pe...)
+	}
+	return name, version, errs
+}
+
+// pushPack 은 팩을 {repoPrefix}{name}:{version} 으로 올리고 드라이버 서명 키로 서명한다 (명령 링크도 같은 키, D-7).
 // version 태그는 바꾸지 않는다: 이미 다른 내용이 있으면 거부한다. --ring 이면 ring 태그를 이 다이제스트로 옮긴다.
-func pushDriver(ctx context.Context, c *oci.Client, dir, file, registry, key, ring string, noSign, noValidate bool) {
+func pushPack(ctx context.Context, c *oci.Client, k packKind, dir, file, registry, key, ring string, noSign, noValidate bool) {
 	if registry == "" || (dir == "") == (file == "") {
 		die("--registry 와 --dir 또는 --file 중 하나가 필요하다")
 	}
@@ -216,23 +293,21 @@ func pushDriver(ctx context.Context, c *oci.Client, dir, file, registry, key, ri
 	if err != nil {
 		die("%v", err)
 	}
-	raw := oci.FindFile(files, driverpack.File)
-	if raw == nil {
-		die("팩에 driver.yaml 이 없다")
+	name, version, errs := checkPackFiles(k, files, "", "")
+	if len(errs) > 0 {
+		for _, e := range errs {
+			fmt.Fprintln(os.Stderr, "검사:", e)
+		}
+		if !noValidate || name == "" {
+			die("%s 팩 검사 실패 %d건 (엣지가 거부한다). 시험용이면 --no-validate", k.what, len(errs))
+		}
 	}
-	m, err := driverpack.Parse(raw)
-	if err != nil {
-		die("%v", err)
+	if !driverpack.IsName(name) {
+		die("팩 이름이 맞지 않는다: %s", name)
 	}
-	if errs := driverpack.Validate(m, "", ""); len(errs) > 0 && !noValidate {
-		die("driver.yaml 검사 실패: %s", strings.Join(errs, "; "))
-	}
-	if !driverpack.IsName(m.Name) {
-		die("드라이버 이름이 맞지 않는다: %s", m.Name)
-	}
-	repo := driverpack.Repo(m.Name)
-	ref := oci.Ref{Registry: registry, Repo: repo, Tag: m.Version}
-	digest, err := oci.PushArtifactConfig(ctx, c, ref, driverpack.ArtifactType, driverpack.LayerType, "driver.tar.gz", tgz, nil, true)
+	repo := k.repoPrefix + name
+	ref := oci.Ref{Registry: registry, Repo: repo, Tag: version}
+	digest, err := oci.PushArtifactConfig(ctx, c, ref, k.artifactType, k.layerType, k.title, tgz, nil, true)
 	if err != nil {
 		die("push: %v", err)
 	}
@@ -240,11 +315,11 @@ func pushDriver(ctx context.Context, c *oci.Client, dir, file, registry, key, ri
 		if key == "" {
 			die("--key 가 필요하다 (또는 --no-sign)")
 		}
-		k, err := oci.LoadPrivateKey(key)
+		pk, err := oci.LoadPrivateKey(key)
 		if err != nil {
 			die("key: %v", err)
 		}
-		if err := oci.Sign(ctx, c, registry, repo, digest, k); err != nil {
+		if err := oci.Sign(ctx, c, registry, repo, digest, pk); err != nil {
 			die("sign: %v", err)
 		}
 	}
@@ -258,17 +333,20 @@ func pushDriver(ctx context.Context, c *oci.Client, dir, file, registry, key, ri
 		}
 	}
 	fmt.Printf("%s@%s\n", registry+"/"+repo, digest)
-	fmt.Fprintf(os.Stderr, "pushed %s:%s (%s, signed=%v, ring=%s)\n", repo, m.Version, digest, !noSign, ring)
+	fmt.Fprintf(os.Stderr, "pushed %s:%s (%s, signed=%v, ring=%s)\n", repo, version, digest, !noSign, ring)
 }
 
-// verifyDriver 는 드라이버 서명(드라이버 키)과 driver.yaml 을 검사한다.
-func verifyDriver(ctx context.Context, c *oci.Client, refS, pub, hostVer string) {
+// verifyPack 은 서명(드라이버 키)·종류(저장소·artifactType·layer·매니페스트)·매니페스트·스키마를 검사한다.
+func verifyPack(ctx context.Context, c *oci.Client, k packKind, refS, pub, ver string) {
 	if refS == "" || pub == "" {
 		die("--ref 와 --pub 가 필요하다")
 	}
 	ref, err := oci.ParseRef(refS)
 	if err != nil {
 		die("%v", err)
+	}
+	if !strings.HasPrefix(ref.Repo, k.repoPrefix) {
+		die("%s 팩의 저장소는 %s{name} 이어야 한다: %s", k.what, k.repoPrefix, ref.Repo)
 	}
 	pubs, err := oci.LoadPublicKeys(pub)
 	if err != nil {
@@ -281,21 +359,53 @@ func verifyDriver(ctx context.Context, c *oci.Client, refS, pub, hostVer string)
 	if err := oci.Verify(ctx, c, ref.Registry, ref.Repo, digest, pubs); err != nil {
 		die("%v", err)
 	}
-	tgz, err := oci.FetchArtifact(ctx, c, ref.Registry, ref.Repo, digest, driverpack.ArtifactType, driverpack.LayerType, driverpack.MaxPackBytes)
+	tgz, err := oci.FetchArtifact(ctx, c, ref.Registry, ref.Repo, digest, k.artifactType, k.layerType, k.maxBytes)
 	if err != nil {
-		die("%v", err)
+		die("%s 팩이 아니다: %v", k.what, err)
 	}
 	files, err := oci.ReadBundle(tgz)
 	if err != nil {
 		die("%v", err)
 	}
-	m, err := driverpack.Parse(oci.FindFile(files, driverpack.File))
+	name, version, errs := checkPackFiles(k, files, strings.TrimPrefix(ref.Repo, k.repoPrefix), ver)
+	if len(errs) > 0 {
+		die("%s 팩 검사 실패: %s", k.what, strings.Join(errs, "; "))
+	}
+	fmt.Printf("OK %s@%s %s %s\n", ref.Registry+"/"+ref.Repo, digest, name, version)
+}
+
+// migrateConfig 는 iiot/v1 엣지 설정을 iiot/v2 로 바꾼다 (계약 EdgeConfigMigrator 와 같은 규칙, D-1a).
+// 문제(사람이 고칠 곳)가 있으면 표준 오류에 적고 결과는 그대로 쓴 뒤 종료 코드 3.
+func migrateConfig(file, out string) {
+	if file == "" {
+		die("--file 이 필요하다")
+	}
+	data, err := os.ReadFile(file)
 	if err != nil {
 		die("%v", err)
 	}
-	name := strings.TrimPrefix(ref.Repo, driverpack.RepoPrefix)
-	if errs := driverpack.Validate(m, name, hostVer); len(errs) > 0 {
-		die("driver.yaml 검사 실패: %s", strings.Join(errs, "; "))
+	r := edgeconfig.MigrateV1ToV2(data)
+	if !r.Changed && !r.OK() {
+		die("변환 실패: %s", strings.Join(r.Problems, "; "))
 	}
-	fmt.Printf("OK %s@%s %s %s\n", ref.Registry+"/"+ref.Repo, digest, m.Name, m.Version)
+	if !r.Changed {
+		fmt.Fprintln(os.Stderr, "이미 iiot/v2 다. 그대로 둔다.")
+	}
+	if out == "" {
+		os.Stdout.Write(r.YAML)
+	} else if err := os.WriteFile(out, r.YAML, 0o644); err != nil {
+		die("%v", err)
+	}
+	for _, p := range r.Problems {
+		fmt.Fprintln(os.Stderr, "고칠 곳:", p)
+	}
+	if !r.OK() {
+		os.Exit(3)
+	}
+	if errs := edgeconfig.Check(r.YAML, "", nil); len(errs) > 0 {
+		for _, e := range errs {
+			fmt.Fprintln(os.Stderr, "검증:", e)
+		}
+		os.Exit(3)
+	}
 }

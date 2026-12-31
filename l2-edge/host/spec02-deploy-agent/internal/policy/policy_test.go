@@ -132,10 +132,55 @@ func TestR12DriverService(t *testing.T) {
 			t.Errorf("missing %q in\n%s", want, v)
 		}
 	}
-	// 내장 이름(collector-opcua)은 COLLECTOR_DRIVER 가 없으면 R12 대상이 아니다 (번들 1.x)
+	// 계약 2.0: 이름(collector-opcua)으로 특별 취급하지 않는다 (B16-3). collector-* 는 모두 R12 대상
 	legacy := strings.NewReplacer("collector-xgt", "collector-opcua", "    environment: { COLLECTOR_DRIVER: xgt }\n", "", "read_only: true", "read_only: false").Replace(good)
-	if v := Check([]byte(legacy)); len(v) != 0 {
+	if v := strings.Join(Check([]byte(legacy)), "\n"); !strings.Contains(v, "R12 collector-opcua: read_only: true required") {
 		t.Fatalf("%v", v)
+	}
+}
+
+// R13 (B16-4): 명령 링크 디렉터리는 cmd 서비스에만, /opt/iiot/cmdlinks/{name}/{digest}:/opt/iiot/cmdlinks/{name}:ro 로만.
+func TestR13CmdLinkMounts(t *testing.T) {
+	hex := strings.Repeat("b", 64)
+	svc := func(name, vols string) string {
+		return "  " + name + ":\n    image: ${IIOT_REGISTRY}/iiot/" + name + "@sha256:" + strings.Repeat("a", 64) +
+			"\n    restart: unless-stopped\n    healthcheck: { test: [\"CMD\", \"true\"] }\n    cpus: 0.5\n    mem_limit: 512m\n    volumes:\n" + vols
+	}
+	good := "services:\n" + svc("cmd", "      - /opt/iiot/cmdlinks/opcua/"+hex+":/opt/iiot/cmdlinks/opcua:ro\n")
+	if v := Check([]byte(good)); len(v) != 0 {
+		t.Fatalf("%v", v)
+	}
+	bad := "services:\n" + svc("cmd", "      - /opt/iiot/cmdlinks/opcua/"+hex+":/opt/iiot/cmdlinks/opcua\n      - /opt/iiot/cmdlinks/opcua/"+hex+":/opt/iiot/cmdlinks/modbus:ro\n      - /opt/iiot/cmdlinks:/x:ro\n") +
+		svc("uplink", "      - /opt/iiot/cmdlinks/opcua/"+hex+":/opt/iiot/cmdlinks/opcua:ro\n")
+	v := strings.Join(Check([]byte(bad)), "\n")
+	for _, want := range []string{
+		"R13 cmd: command link mount must be /opt/iiot/cmdlinks/{name}/{digest}:/opt/iiot/cmdlinks/{name}:ro (/opt/iiot/cmdlinks/opcua/" + hex + ":/opt/iiot/cmdlinks/opcua)",
+		"R13 cmd: command link mount must be /opt/iiot/cmdlinks/{name}/{digest}:/opt/iiot/cmdlinks/{name}:ro (/opt/iiot/cmdlinks/opcua/" + hex + ":/opt/iiot/cmdlinks/modbus:ro)",
+		"R13 cmd: command link mount must be /opt/iiot/cmdlinks/{name}/{digest}:/opt/iiot/cmdlinks/{name}:ro (/opt/iiot/cmdlinks:/x:ro)",
+		"R13 uplink: command link directories may be mounted only into cmd",
+	} {
+		if !strings.Contains(v, want) {
+			t.Errorf("missing %q in\n%s", want, v)
+		}
+	}
+	// 덧씌움 합치기: cmd 의 environment·volumes 만
+	base := "services:\n" + svc("cmd", "      - /opt/iiot/current/render:/r:ro\n") + "    environment: { CMD_X: \"1\" }\n"
+	ov := "services:\n  cmd:\n    environment:\n      CMD_LINKS: \"opcua\"\n    volumes:\n      - /opt/iiot/cmdlinks/opcua/" + hex + ":/opt/iiot/cmdlinks/opcua:ro\n"
+	m, err := MergeCmdOverlay([]byte(base), []byte(ov))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := Check(m); len(v) != 0 || !strings.Contains(string(m), "CMD_LINKS") || !strings.Contains(string(m), "CMD_X") || !strings.Contains(string(m), "/r:ro") {
+		t.Fatalf("%v\n%s", v, m)
+	}
+	if _, err := MergeCmdOverlay([]byte(base), []byte("services:\n  uplink:\n    volumes: [/a:/b]\n")); err == nil {
+		t.Fatal("other service must be refused")
+	}
+	if _, err := MergeCmdOverlay([]byte(base), []byte("services:\n  cmd:\n    privileged: true\n")); err == nil {
+		t.Fatal("other keys must be refused")
+	}
+	if m, err := MergeCmdOverlay([]byte(base), []byte("services: {}\n")); err != nil || string(m) != base {
+		t.Fatal("empty overlay")
 	}
 }
 

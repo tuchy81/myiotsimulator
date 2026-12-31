@@ -1,5 +1,5 @@
-# 드라이버 xgt 추가 (S3-19): collector-xgt 만 생기고 다른 컨테이너는 그대로
-apiVersion: iiot/v1
+# 드라이버 xgt 추가 (S3-19): collector-xgt 만 생기고 다른 컨테이너는 재시작 0 (로컬 버스는 SIGHUP)
+apiVersion: iiot/v2
 kind: EdgeConfig
 edgeNodeId: WELD-EDGE-012
 groupId: HHI-D01-P03
@@ -9,7 +9,6 @@ profiles: [core]
 drivers:
   - name: opcua
   - name: xgt
-    allowWrite: false
 uplink:
   tagGroups: [{name: weld, tier: realtime, tags: ["weld/*"]}]
 devices:
@@ -17,11 +16,12 @@ devices:
     connector: opcua
     endpoint: opc.tcp://plc-sim:4840
     scanIntervalMs: 1000
+    params: { security: none }
     tags:
-      - { tag: weld/current, nodeId: 'ns=3;s="DB10"."Weld"."Current"', type: Float, engUnit: A }
+      - { tag: weld/current, type: Float, engUnit: A, addr: 'ns=3;s="DB10"."Weld"."Current"' }
   - deviceId: PLC-07
     connector: xgt
     endpoint: 10.20.3.17:2004
     scanIntervalMs: 1000
     tags:
-      - { tag: weld/current, addr: "%DW100", type: Float, engUnit: A }
+      - { tag: weld/current, type: Float, engUnit: A, addr: "%DW100" }

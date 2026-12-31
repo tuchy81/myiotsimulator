@@ -18,15 +18,17 @@ cmd:
   switch-file: ${CMD_SWITCH_FILE:/etc/iiot/local/cmd-switch}
   config-dir: ${CMD_CONFIG_DIR:/opt/iiot/current/render/connectors}
   data-dir: ${CMD_DATA_DIR:/var/lib/iiot/cmd}
+  # 명령 링크 팩 (B16-4, INTERFACES-v2.3 §2·§4): C15가 render/compose.cmd.yaml로 CMD_LINKS와 /opt/iiot/cmdlinks/{name}:ro 마운트를 준다
+  links: ${CMD_LINKS:}
+  links-dir: ${CMD_LINKS_DIR:/opt/iiot/cmdlinks}
   local-bus:
     url: ${IIOT_LOCAL_BUS_URL:tcp://localbus:1883}
     user: ${LOCAL_BUS_USER:c04}
     password-file: ${LOCAL_BUS_PASSWORD_FILE:/etc/iiot-localbus/c04}
+  # 핸드셰이크 기본 시간 (장치 command.params.ackTimeoutMs·doneTimeoutMs가 덮어쓴다)
   ack-timeout-ms: ${CMD_ACK_TIMEOUT_MS:2000}
   done-timeout-ms: ${CMD_DONE_TIMEOUT_MS:10000}
   readback-timeout-ms: ${CMD_READBACK_TIMEOUT_MS:2000}
-  # 쓰기 대행 허용 여부를 물어볼 수집 호스트 (%s = 드라이버 이름, INTERFACES §1.5)
-  collector-url-template: ${CMD_COLLECTOR_URL_TEMPLATE:http://collector-%s:8080}
 logging:
   level:
     org.eclipse.milo: warn

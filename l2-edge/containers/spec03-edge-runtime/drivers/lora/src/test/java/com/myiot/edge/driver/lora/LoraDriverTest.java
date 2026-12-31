@@ -18,8 +18,8 @@ import org.junit.jupiter.api.Test;
 
 /** LoRa 드라이버 팩 (스펙 03 §5.2): 등록 devEUI만, LNS 시각, RSSI·SNR·배터리 태그, 무수신 감시, 브로커 공유. */
 class LoraDriverTest {
-    record Ctx(String deviceId, String endpoint, String host, Integer port, Integer unitId, int scanIntervalMs, List<TagConfig> tags,
-               Map<String, Object> params, String commandBase, Path workDir, DriverLogger log) implements DriverContext {}
+    record Ctx(String deviceId, String endpoint, int scanIntervalMs, Map<String, Object> params, List<TagConfig> tags,
+               Path workDir, DriverLogger log) implements DriverContext {}
 
     static final DriverLogger NOLOG = new DriverLogger() {
         public void info(String m) {}
@@ -54,11 +54,11 @@ class LoraDriverTest {
     });
 
     static Ctx sensor(String eui, int intervalSec) {
-        return new Ctx(eui, null, null, null, null, 1000, List.of(
-                new DriverContext.TagConfig("temp", "Float", "degC", null, null, null, "temperature", null, Map.of()),
-                new DriverContext.TagConfig("door/open", "Boolean", null, null, null, null, "door.open", null, Map.of())),
+        return new Ctx(eui, null, 1000,
                 Map.of("brokerUrl", "tcp://lns:1883", "topicFilter", "application/+/device/+/event/up", "devEui", eui.toLowerCase(),
-                        "expectedIntervalSec", intervalSec), null, null, NOLOG);
+                        "expectedIntervalSec", intervalSec), List.of(
+                new DriverContext.TagConfig("temp", "Float", "degC", "temperature", Map.of()),
+                new DriverContext.TagConfig("door/open", "Boolean", null, "door.open", Map.of())), null, NOLOG);
     }
 
     static final class Sink implements SampleSink {
@@ -157,8 +157,8 @@ class LoraDriverTest {
         DriverException e = assertThrows(DriverException.class, d::connect);
         assertEquals("lns-unreachable", e.reason());
         assertTrue(brokers.get(0).closed);
-        DriverException cfg = assertThrows(DriverException.class, () -> new LoraDriver(new Ctx("A84041000181C061", null, null, null, null,
-                1000, List.of(), Map.of(), null, null, NOLOG), h).connect());
+        DriverException cfg = assertThrows(DriverException.class, () -> new LoraDriver(new Ctx("A84041000181C061", null,
+                1000, Map.of(), List.of(), null, NOLOG), h).connect());
         assertEquals("config", cfg.reason());
     }
 }

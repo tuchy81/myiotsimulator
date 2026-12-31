@@ -1,12 +1,8 @@
-# driver-tck용 장치: 닿지 않는 주소라 connect()가 DriverException으로 끝나야 한다
+# driver-tck용 장치 (계약 2.0 정규형): 닿지 않는 주소라 connect()가 DriverException으로 끝나야 한다. 스키마도 통과해야 한다.
 deviceId: TCK-01
 connector: modbus
-host: 127.0.0.1
-port: 1
-unitId: 1
 scanIntervalMs: 1000
+params: { host: 127.0.0.1, port: 1, unitId: 1 }
 tags:
-  - { tag: tck/value, address: 100, words: 2, type: Float, engUnit: A }
-  - { tag: tck/state, address: 110, words: 2, type: Int32 }
-command:
-  base: '2000'
+  - { tag: tck/value, type: Float, engUnit: A, addr: "100", params: { words: 2 } }
+  - { tag: tck/state, type: Int32, addr: "110", params: { words: 2 } }

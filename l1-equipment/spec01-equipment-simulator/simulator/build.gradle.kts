@@ -33,3 +33,9 @@ tasks.withType<Test>().configureEach {
     maxHeapSize = "384m"
     testLogging { events("failed"); showStandardStreams = false }
 }
+
+// 프로토콜 서버 플러그인 (B16-9): PropertiesLauncher라서 LOADER_PATH(또는 -Dloader.path)의 jar도 클래스패스에 들어가고
+// ServiceLoader가 그 안의 META-INF/services/com.myiot.sim.protocol.ProtocolServerFactory 를 찾는다.
+tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {
+    manifest { attributes("Main-Class" to "org.springframework.boot.loader.launch.PropertiesLauncher") }
+}

@@ -252,9 +252,11 @@ public class EdgeService {
 
     // ---- 엣지 설정 ----
 
-    /** 검증·저장용: 미러를 읽을 수 있으면 드라이버 카탈로그까지, 못 읽으면 팩 쪽 검사 없이 (게시 때 다시 엄격히 검사한다). */
+    /** 검증·저장용: 미러를 읽을 수 있으면 팩 카탈로그(스키마)까지, 못 읽으면 팩 쪽 검사 없이 (게시 때 다시 엄격히 검사한다). */
     public EdgeConfigs.Validation validateConfig(String yaml, String edge) {
-        return EdgeConfigs.validate(yaml, edge, props.site(), drivers.catalogOrNull(), drivers.usableVersions());
+        Map<String, Object> e = db.row("select ring from edge where edge_node_id = ?", edge);
+        String ring = e == null ? null : (String) e.get("ring");
+        return EdgeConfigs.validate(yaml, edge, props.site(), drivers.resolve(yaml, ring));
     }
 
     public Map<String, Object> config(String edge) {
@@ -267,11 +269,18 @@ public class EdgeService {
             m.put("yaml", yaml);
             m.put("valid", v.valid());
             m.put("errors", v.errors());
+            m.put("issues", v.issues());
+            m.put("template", true);
         } else {
+            List<String> errors = e.get("configErrors") == null ? List.of() : Json.readList(((String) e.get("configErrors")).getBytes(StandardCharsets.UTF_8), String.class);
             m.put("yaml", yaml);
             m.put("valid", Boolean.TRUE.equals(e.get("configValid")));
-            m.put("errors", e.get("configErrors") == null ? List.of() : Json.readList(((String) e.get("configErrors")).getBytes(StandardCharsets.UTF_8), String.class));
+            m.put("errors", errors);
+            m.put("issues", EdgeConfigs.issues(errors));
+            m.put("template", false);
         }
+        // S4-27: 계약 1.x 때 저장한 설정(iiot/v1)은 그대로 읽히고, 게시 대신 "2.0으로 변환"을 안내한다
+        m.put("needsMigration", EdgeConfigs.isV1(yaml));
         m.put("updatedAt", e.get("configUpdatedAt"));
         m.put("updatedBy", e.get("configUpdatedBy"));
         m.put("publishedDigest", e.get("publishedDigest"));
@@ -289,13 +298,48 @@ public class EdgeService {
         return config(edge);
     }
 
+    /**
+     * iiot/v1 → iiot/v2 변환 (B16-8, S4-27, INTERFACES-v2.3 §8). yaml이 없으면 저장된 설정을 쓴다.
+     * apply=false: 미리보기 (변환 결과, 변환 실패 항목, 변환 결과의 검증). apply=true: 변환 실패가 없을 때만 저장한다 (게시는 따로).
+     * 변환 실패가 있으면 결과를 편집기로 가져가 고친 뒤 보통 저장으로 저장한다.
+     */
+    public Map<String, Object> migrateConfig(String edge, String yaml, boolean apply, String actor) {
+        Map<String, Object> e = require(edge);
+        String src = yaml != null && !yaml.isBlank() ? yaml : (String) e.get("configYaml");
+        if (src == null) throw new IllegalArgumentException("저장된 설정이 없습니다");
+        com.myiot.contracts.edgeconfig.EdgeConfigMigrator.Result r = EdgeConfigs.migrate(src);
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("changed", r.changed());
+        m.put("yaml", r.yaml());
+        m.put("problems", r.problems());
+        EdgeConfigs.Validation v = r.changed() || !EdgeConfigs.isV1(src) ? validateConfig(r.yaml(), edge) : null;
+        m.put("validation", v);
+        m.put("applied", false);
+        if (apply) {
+            if (!r.changed()) {
+                if (!r.problems().isEmpty()) throw new IllegalArgumentException("변환할 수 없습니다: " + r.problems());
+                m.put("message", "이미 iiot/v2 설정입니다. 바꿀 것이 없습니다");
+                return m;
+            }
+            if (!r.problems().isEmpty())
+                throw new IllegalArgumentException("변환 실패 항목이 있어 저장하지 않았습니다. 미리보기 결과를 편집기에서 고친 뒤 저장하세요: " + r.problems());
+            saveConfig(edge, r.yaml(), actor);
+            AuditService.detail(edge, "config migrated iiot/v1 -> iiot/v2 valid=" + (v != null && v.valid()));
+            m.put("applied", true);
+        }
+        return m;
+    }
+
     /** 서명해서 미러에 올린다 (iiot/edge-config/{edge 소문자}:current + 서명 태그). */
     public Map<String, Object> publish(String edge, String actor) {
         Map<String, Object> e = require(edge);
         String yaml = (String) e.get("configYaml");
         if (yaml == null) throw new IllegalArgumentException("저장된 설정이 없습니다");
-        // S4-25: 드라이버 카탈로그(미러)를 반드시 읽어서 검사한다. 미러를 못 읽으면 게시하지 않는다
-        EdgeConfigs.Validation v = EdgeConfigs.validate(yaml, edge, props.site(), drivers.catalogStrict(), drivers.usableVersions());
+        // S4-27: 계약 1.x 설정은 게시하지 않는다 (먼저 변환)
+        if (EdgeConfigs.isV1(yaml))
+            throw new IllegalArgumentException("iiot/v1 설정은 계약 2.0에서 게시할 수 없습니다. 먼저 \"2.0으로 변환\"하세요 (iiot-site edge config migrate " + edge + ")");
+        // S4-25·S4-26: 팩 카탈로그(미러)를 반드시 새로 읽어 스키마까지 검사한다. 미러를 못 읽으면 게시하지 않는다
+        EdgeConfigs.Validation v = EdgeConfigs.validate(yaml, edge, props.site(), drivers.resolveStrict(yaml, (String) e.get("ring")));
         if (!v.valid()) {
             db.update("update edge set config_valid = false, config_errors = ? where edge_node_id = ?", Json.writeString(v.errors()), edge);
             throw new IllegalArgumentException("검증에 실패한 설정은 게시할 수 없습니다: " + v.errors());

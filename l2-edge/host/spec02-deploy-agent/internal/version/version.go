@@ -8,7 +8,7 @@ import (
 )
 
 // Version 은 빌드 때 -ldflags "-X .../version.Version=1.0.0" 으로 바꿀 수 있다.
-var Version = "1.1.0"
+var Version = "2.0.0"
 
 func parse(v string) ([3]int, error) {
 	var out [3]int

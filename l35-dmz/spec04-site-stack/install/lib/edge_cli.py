@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-"""iiot-site edge — 사이트 콘솔 REST를 감싼 엣지 등록·관리 명령 (B14 (4), INTERFACES §5, S4-24).
+"""iiot-site edge — 사이트 콘솔 REST를 감싼 엣지 등록·관리 명령 (B14 (4), INTERFACES §5, S4-24, B16-8).
 
   iiot-site edge login [--user U] [--password-stdin]      로그인(세션 쿠키 저장). 다른 명령은 필요하면 스스로 로그인한다
   iiot-site edge logout | whoami
   iiot-site edge add EDGE --ring ring-25 [--org ORG] [--description TEXT]
   iiot-site edge config put EDGE -f edge-config.yaml        저장 (검증 결과 함께 표시. 틀린 설정도 저장은 되지만 게시는 안 된다)
   iiot-site edge config get EDGE [-o FILE]
-  iiot-site edge [config] validate EDGE [-f FILE]           -f가 없으면 저장된 설정을 검증 (드라이버 카탈로그 포함)
-  iiot-site edge [config] publish EDGE                      서명해서 미러에 게시 (S4-25: 카탈로그에 없는 드라이버는 거부)
+  iiot-site edge [config] validate EDGE [-f FILE]           -f가 없으면 저장된 설정을 검증 (계약 2.0 + 팩 스키마, 장치·경로별 오류)
+  iiot-site edge [config] publish EDGE                      서명해서 미러에 게시 (S4-25·S4-26: 카탈로그에 없는 팩·스키마 위반·iiot/v1은 거부)
+  iiot-site edge config migrate EDGE [--apply] [-o FILE]    iiot/v1 → v2 변환 미리보기. --apply면 변환 실패가 없을 때 저장 (게시는 따로, S4-27)
+  iiot-site cmdlink list [--json] | show NAME [--json]      명령 링크 팩 카탈로그 (D11, iiot/edge-cmdlink/*)
+  iiot-site edge driver list [--json] | show NAME [--json]  수집 드라이버 팩 카탈로그 (D11, iiot/edge-driver/*)
   iiot-site edge pack EDGE [-o FILE]                        등록 꾸러미(새 토큰). -o 없으면 표준 출력 → iiot-agent enroll --pack -
   iiot-site edge list [--json] | show EDGE [--json]
   iiot-site edge revoke EDGE [--reason TEXT]                인증서 전부 폐기 + 브로커 세션 종료·접속 금지
@@ -154,9 +157,112 @@ def print_validation(v):
         return 0
     errs = v.get("errors") or []
     print(f"검증 오류 {len(errs)}건:")
-    for e in errs:
-        print(f"  - {e}")
+    issues = v.get("issues")
+    if issues:
+        # 장치·경로별로 묶어 보여 준다 (S4-26)
+        by = {}
+        for i in issues:
+            by.setdefault(i.get("scope") or "config", []).append(i)
+        for scope, items in by.items():
+            print(f"  {'설정' if scope == 'config' else scope}")
+            for i in items:
+                path = i.get("path") or "-"
+                print(f"    - {path + ': ' if path != '-' else ''}{i.get('message')}")
+    else:
+        for e in errs:
+            print(f"  - {e}")
+    if v.get("needsMigration"):
+        print("  → iiot/v1 설정입니다. 변환: iiot-site edge config migrate <EDGE> [--apply]")
     return 1
+
+
+def migrate(args, c):
+    body = None
+    if getattr(args, "file", None):
+        body = {"yaml": open(args.file, encoding="utf-8").read()}
+    path = ep(args.edge) + "/config/migrate" + ("?apply=true" if args.apply else "")
+    if args.apply and args.out:
+        raise CliError("--apply와 -o는 함께 쓰지 않습니다", 2)
+    r, _ = c.call("POST", path, body)
+    if not r.get("changed"):
+        probs = r.get("problems") or []
+        if probs:
+            print("변환할 수 없습니다:")
+            for p in probs:
+                print(f"  - {p}")
+            return 1
+        print(r.get("message") or "이미 iiot/v2 설정입니다. 바꿀 것이 없습니다")
+        return 0
+    if args.out:
+        open(args.out, "w", encoding="utf-8").write(r.get("yaml") or "")
+        print(f"변환 결과를 {args.out} 에 썼습니다 (저장 안 함)", file=sys.stderr)
+    elif not args.apply:
+        sys.stdout.write(r.get("yaml") or "")
+    probs = r.get("problems") or []
+    if probs:
+        print(f"변환 실패 {len(probs)}건 (사람이 고쳐야 합니다):", file=sys.stderr)
+        for p in probs:
+            print(f"  - {p}", file=sys.stderr)
+    v = r.get("validation")
+    if v and not v.get("valid"):
+        print(f"변환 결과의 검증 오류 {len(v.get('errors') or [])}건 (고치기 전에는 게시할 수 없습니다):", file=sys.stderr)
+        for e in v.get("errors") or []:
+            print(f"  - {e}", file=sys.stderr)
+    if args.apply:
+        print("변환 결과를 저장했습니다 (게시는 iiot-site edge publish " + args.edge + ")")
+        return 0
+    if not probs:
+        print("미리보기입니다. 저장하려면 --apply", file=sys.stderr)
+    return 1 if probs else 0
+
+
+def pack_list(kind, args, c):
+    """D11 카탈로그 (kind: drivers | cmdlinks)."""
+    r, _ = c.call("GET", "/" + kind + ("?refresh=true" if getattr(args, "refresh", False) else ""))
+    if args.json:
+        print(json.dumps(r, ensure_ascii=False, indent=2))
+        return 0
+    print(f"미러 {r.get('registry')} ({'연결' if r.get('reachable') else '불통'}) 저장소 {r.get('repoPrefix')}*  서명 키 {', '.join(r.get('keys') or []) or '없음'}")
+    if r.get("message"):
+        print(f"  주의: {r.get('message')}")
+    print(f"{'이름':<12} {'유효':<4} {'최신':<10} {'ring 태그':<28} {'엣지':<4} 버전(서명/스키마)")
+    for p in r.get(kind) or []:
+        rings = " ".join(f"{k}→{v or '?'}" for k, v in (p.get("rings") or {}).items()) or "-"
+        vers = " ".join(f"{v.get('version')}({'S' if v.get('signed') else '-'}{'' if v.get('usable') else '!'}/{'스키마' if v.get('hasSchema') else '없음'})"
+                        for v in p.get("versions") or []) or "-"
+        print(f"{p.get('name',''):<12} {'예' if p.get('valid') else '아니오':<4} {p.get('latest') or '-':<10} {rings:<28} {p.get('edgeCount',0):<4} {vers}")
+        for pr in p.get("problems") or []:
+            print(f"    ! {pr}")
+    return 0
+
+
+def pack_show(kind, args, c):
+    d, _ = c.call("GET", f"/{kind}/" + urllib.parse.quote(args.name, safe=""))
+    if args.json:
+        print(json.dumps(d, ensure_ascii=False, indent=2))
+        return 0
+    print(f"{d.get('name')}  {d.get('repo')}  유효={'예' if d.get('valid') else '아니오'}  최신={d.get('latest') or '-'}")
+    for pr in d.get("problems") or []:
+        print(f"  ! {pr}")
+    for v in d.get("versions") or []:
+        rv = v.get("review") or {}
+        print(f"\n버전 {v.get('version')}  {(v.get('digest') or '')[:19]}  서명={'검증됨 ' + (v.get('signedBy') or '') if v.get('signed') else '없음'}"
+              f"  ring={','.join(v.get('rings') or []) or '-'}  검수={rv.get('id') or '-'}({rv.get('reviewers') or '-'}인)")
+        for e in v.get("errors") or []:
+            print(f"  오류: {e}")
+        if v.get("schemaError"):
+            print(f"  스키마: {v.get('schemaError')}")
+        rows = v.get("schemaRows") or []
+        if rows:
+            print(f"  {'필드':<28} {'타입':<8} {'필수':<4} {'허용 값':<24} {'패턴':<24} 범위")
+            for s in rows:
+                print(f"  {s.get('path',''):<28} {s.get('type') or '-':<8} {'예' if s.get('required') else '':<4} "
+                      f"{s.get('allowed') or '':<24} {s.get('pattern') or '':<24} {s.get('range') or ''}")
+    print(f"\n쓰는 엣지 {d.get('edgeCount', 0)}:")
+    for u in d.get("edges") or []:
+        print(f"  {u.get('edgeNodeId'):<18} {u.get('version') or (str(u.get('ring')) + ' 따름'):<14} 장치 {u.get('devices', 0)}"
+              f"{'  (v1 설정 — 변환 필요)' if u.get('needsMigration') else ''}{'  게시됨' if u.get('published') else ''}")
+    return 0
 
 
 def cmd(args, c):
@@ -199,6 +305,11 @@ def cmd(args, c):
             return validate(args, c)
         if sub == "publish":
             return publish(args, c)
+        if sub == "migrate":
+            return migrate(args, c)
+    if a in ("cmdlink", "driver"):
+        kind = "cmdlinks" if a == "cmdlink" else "drivers"
+        return pack_list(kind, args, c) if args.sub == "list" else pack_show(kind, args, c)
     if a == "validate":
         return validate(args, c)
     if a == "publish":
@@ -289,6 +400,12 @@ def parser():
     y = cs.add_parser("get"); y.add_argument("edge"); y.add_argument("-o", "--out")
     y = cs.add_parser("validate"); y.add_argument("edge"); y.add_argument("-f", "--file")
     y = cs.add_parser("publish"); y.add_argument("edge")
+    y = cs.add_parser("migrate", help="iiot/v1 → v2 변환 (미리보기, --apply면 저장)"); y.add_argument("edge")
+    y.add_argument("--apply", action="store_true"); y.add_argument("-f", "--file", help="저장된 설정 대신 이 파일을 변환"); y.add_argument("-o", "--out")
+    for name in ("cmdlink", "driver"):
+        x = s.add_parser(name); ks = x.add_subparsers(dest="sub", required=True)
+        y = ks.add_parser("list"); y.add_argument("--json", action="store_true"); y.add_argument("--refresh", action="store_true")
+        y = ks.add_parser("show"); y.add_argument("name"); y.add_argument("--json", action="store_true")
     x = s.add_parser("validate"); x.add_argument("edge"); x.add_argument("-f", "--file")
     x = s.add_parser("publish"); x.add_argument("edge")
     x = s.add_parser("pack"); x.add_argument("edge"); x.add_argument("-o", "--out")

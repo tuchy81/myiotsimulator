@@ -1,9 +1,10 @@
-# driver-tck용 장치: LNS 브로커에 닿지 않으므로 connect()가 DriverException으로 끝나야 한다
+# driver-tck용 장치 (계약 2.0 정규형): LNS 브로커에 닿지 않으므로 connect()가 DriverException으로 끝나야 한다. 스키마도 통과해야 한다.
 deviceId: A84041000181C061
 connector: lora
-brokerUrl: tcp://127.0.0.1:1
-topicFilter: application/+/device/+/event/up
-devEui: a84041000181c061
-expectedIntervalSec: 60
+params:
+  brokerUrl: tcp://127.0.0.1:1
+  topicFilter: application/+/device/+/event/up
+  devEui: a84041000181c061
+  expectedIntervalSec: 60
 tags:
-  - { tag: temp, field: temperature, type: Float, engUnit: degC }
+  - { tag: temp, type: Float, engUnit: degC, addr: temperature }

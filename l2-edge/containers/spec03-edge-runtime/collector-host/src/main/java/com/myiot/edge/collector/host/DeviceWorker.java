@@ -56,7 +56,6 @@ public final class DeviceWorker implements Runnable {
     private volatile long lastCollectTs;
     private volatile int tagCount;
     private volatile int tagsGood;
-    private volatile CollectorDriver current;
     private Boolean lastConn;
 
     public DeviceWorker(EdgeConfig.Device cfg, BusPublisher bus, IntFunction<CollectorDriver> driverFactory, AtomicLong errors) {
@@ -76,11 +75,6 @@ public final class DeviceWorker implements Runnable {
         return cfg;
     }
 
-    /** 연결되어 있는 드라이버 (쓰기 대행용). 연결 전이면 null. */
-    public CollectorDriver currentDriver() {
-        return current;
-    }
-
     public void stop() {
         running = false;
     }
@@ -98,11 +92,11 @@ public final class DeviceWorker implements Runnable {
         return scanMs;
     }
 
-    public synchronized CollectorApi.Device stat(boolean writeProxy, long now) {
+    public synchronized CollectorApi.Device stat(long now) {
         while (!rate.isEmpty() && now - rate.peekFirst()[0] > RATE_WINDOW_MS) rate.removeFirst();
         long n = rate.stream().mapToLong(r -> r[1]).sum();
         return new CollectorApi.Device(cfg.deviceId(), connected, connected ? null : reason, lastCollectTs > 0 ? lastCollectTs : null,
-                tagCount, tagsGood, Math.round(n * 10.0 / (RATE_WINDOW_MS / 1000.0)) / 10.0, deviceErrors.get(), scanMs, writeProxy);
+                tagCount, tagsGood, Math.round(n * 10.0 / (RATE_WINDOW_MS / 1000.0)) / 10.0, deviceErrors.get(), scanMs);
     }
 
     /** 구독형 드라이버가 값을 넘기는 곳. 끊김 알림은 다음 주기에 재연결로 이어진다. */
@@ -146,13 +140,11 @@ public final class DeviceWorker implements Runnable {
                 last.clear();
                 publishBirth(desc);
                 publishConn(true, null);
-                current = driver;
                 log.info("{} connected ({}, {} tags, {})", cfg.deviceId(), cfg.connector(), t.size(), driver.mode());
                 backoff = 1000;
                 if (driver.mode() == CollectorDriver.Mode.SUBSCRIBE) subscribeLoop(driver);
                 else pollLoop(driver);
                 if (reconfigure && running) {
-                    current = null;
                     closeQuietly(driver);
                     driver = null;
                     continue;
@@ -166,7 +158,6 @@ public final class DeviceWorker implements Runnable {
                 if (e instanceof VirtualMachineError vme && !(e instanceof StackOverflowError)) throw vme;
                 failed(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage(), e);
             } finally {
-                current = null;
                 if (driver != null) closeQuietly(driver);
             }
             if (!running) break;

@@ -201,10 +201,20 @@ class EnrollPackAndDriverTest {
 
         /** bundlectl push-driver와 같은 모양으로 올린다. 다이제스트를 돌려준다. */
         String pushDriver(String name, String version, String driverYaml, String fileName) throws Exception {
-            String repo = BundleSpec.driverRepo(name);
+            return push(BundleSpec.driverRepo(name), version, fileName, driverYaml, SCHEMA, BundleSpec.DRIVER_ARTIFACT_TYPE, BundleSpec.DRIVER_LAYER_MEDIA_TYPE);
+        }
+
+        /** bundlectl push-cmdlink와 같은 모양 (INTERFACES-v2.3 §3). */
+        String pushCmdLink(String name, String version, String cmdlinkYaml, String schema) throws Exception {
+            return push(BundleSpec.cmdlinkRepo(name), version, BundleSpec.CMDLINK_FILE, cmdlinkYaml, schema, BundleSpec.CMDLINK_ARTIFACT_TYPE, BundleSpec.CMDLINK_LAYER_MEDIA_TYPE);
+        }
+
+        /** 저장소·파일·미디어 타입을 마음대로 섞어 올린다 (종류 불일치 시험용). schema가 null이면 schema/connector.schema.json을 넣지 않는다. */
+        String push(String repo, String version, String fileName, String manifestYaml, String schema, String artifactType, String layerType) throws Exception {
             Map<String, byte[]> files = new LinkedHashMap<>();
-            files.put(fileName, driverYaml.getBytes(StandardCharsets.UTF_8));
-            files.put("lib/" + name + "-driver.jar", new byte[]{1, 2, 3});
+            files.put(fileName, manifestYaml.getBytes(StandardCharsets.UTF_8));
+            files.put("lib/pack.jar", new byte[]{1, 2, 3});
+            if (schema != null) files.put(BundleSpec.CONNECTOR_SCHEMA_FILE, schema.getBytes(StandardCharsets.UTF_8));
             byte[] tgz = DriverCatalog.tarGz(files);
             byte[] empty = "{}".getBytes(StandardCharsets.UTF_8);
             putBlob(repo, OciPublisher.digest(empty), empty);
@@ -212,32 +222,60 @@ class EnrollPackAndDriverTest {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("schemaVersion", 2);
             m.put("mediaType", OciPublisher.MANIFEST_TYPE);
-            m.put("artifactType", BundleSpec.DRIVER_ARTIFACT_TYPE);
+            m.put("artifactType", artifactType);
             m.put("config", Map.of("mediaType", OciPublisher.EMPTY_TYPE, "digest", OciPublisher.digest(empty), "size", empty.length));
-            m.put("layers", List.of(Map.of("mediaType", BundleSpec.DRIVER_LAYER_MEDIA_TYPE, "digest", OciPublisher.digest(tgz), "size", tgz.length)));
+            m.put("layers", List.of(Map.of("mediaType", layerType, "digest", OciPublisher.digest(tgz), "size", tgz.length)));
             byte[] mb = Json.write(m);
             putManifest(repo, version, OciPublisher.MANIFEST_TYPE, mb);
             return OciPublisher.digest(mb);
         }
     }
 
-    static String driverYaml(String name, String version, String caps, String reviewLevel) {
+    /** 시험용 수집 드라이버 스키마 (프로파일 v1): endpoint host:port, params.unitId 1–247, 태그 addr 필수. */
+    static final String SCHEMA = """
+            { "type": "object", "required": ["endpoint", "tags"],
+              "properties": {
+                "endpoint": { "type": "string", "pattern": "^[^:/]+:[0-9]+$", "description": "host:port" },
+                "params": { "type": "object", "additionalProperties": false,
+                            "properties": { "unitId": { "type": "integer", "minimum": 1, "maximum": 247 },
+                                            "mode": { "enum": ["fast", "safe"] } } },
+                "tags": { "type": "array", "minItems": 1,
+                          "items": { "type": "object", "required": ["addr"],
+                                     "properties": { "addr": { "type": "string", "pattern": "^%[A-Z]+[0-9]+$" } } } } } }
+            """;
+
+    static String driverYaml(String name, String version) {
         return """
-                apiVersion: iiot/v1
+                apiVersion: iiot/v2
                 kind: EdgeDriver
                 name: %s
                 version: %s
-                spiVersion: "1"
-                minHostVer: 2.0.0
+                spiVersion: "2"
+                minHostVer: 3.0.0
                 maker: 시험 벤더
                 mode: poll
-                capabilities: %s
                 egress:
                   - { proto: tcp, port: 2004 }
                 resources: { cpus: "0.5", memory: 512m }
                 native: false
-                review: { id: DRV-2027-0012, level: %s }
-                """.formatted(name, version, caps, reviewLevel);
+                review: { id: DRV-2027-0012, reviewers: 1 }
+                """.formatted(name, version);
+    }
+
+    static String cmdlinkYaml(String name, String version, int reviewers) {
+        return """
+                apiVersion: iiot/v2
+                kind: EdgeCommandLink
+                name: %s
+                version: %s
+                spiVersion: "1"
+                minCmdVer: 3.0.0
+                maker: 시험 벤더
+                egress:
+                  - { proto: tcp, port: 2004 }
+                native: false
+                review: { id: LNK-2027-0003, reviewers: %d }
+                """.formatted(name, version, reviewers);
     }
 
     @Test
@@ -247,14 +285,14 @@ class EnrollPackAndDriverTest {
         FakeMirror mirror = new FakeMirror();
         OciPublisher signer = new OciPublisher(mirror, "harbor.p03.local:5000");
         // xgt 1.0.0: 드라이버 키로 서명, ring-25가 가리킴 / 1.1.0: 번들 키로 서명 (S3-20과 같은 규칙: 서명 없음)
-        String d100 = mirror.pushDriver("xgt", "1.0.0", driverYaml("xgt", "1.0.0", "[read]", "read"), "./driver.yaml");
+        String d100 = mirror.pushDriver("xgt", "1.0.0", driverYaml("xgt", "1.0.0"), "./driver.yaml");
         signer.sign(BundleSpec.driverRepo("xgt"), d100, driverKey.getPrivate());
         mirror.putManifest(BundleSpec.driverRepo("xgt"), "ring-25", OciPublisher.MANIFEST_TYPE, mirror.manifest(BundleSpec.driverRepo("xgt"), "1.0.0"));
-        String d110 = mirror.pushDriver("xgt", "1.1.0", driverYaml("xgt", "1.1.0", "[read]", "read"), "driver.yaml");
+        String d110 = mirror.pushDriver("xgt", "1.1.0", driverYaml("xgt", "1.1.0"), "driver.yaml");
         signer.sign(BundleSpec.driverRepo("xgt"), d110, cosignKey.getPrivate());
         // cimon 1.0.0: 서명 없음 / s7 1.0.0: 서명은 맞지만 native: true
-        mirror.pushDriver("cimon", "1.0.0", driverYaml("cimon", "1.0.0", "[read]", "read"), "driver.yaml");
-        String s7 = mirror.pushDriver("s7", "1.0.0", driverYaml("s7", "1.0.0", "[read, write]", "write").replace("native: false", "native: true"), "driver.yaml");
+        mirror.pushDriver("cimon", "1.0.0", driverYaml("cimon", "1.0.0"), "driver.yaml");
+        String s7 = mirror.pushDriver("s7", "1.0.0", driverYaml("s7", "1.0.0").replace("native: false", "native: true"), "driver.yaml");
         signer.sign(BundleSpec.driverRepo("s7"), s7, driverKey.getPrivate());
         // 드라이버가 아닌 저장소는 무시
         new OciPublisher(mirror, "harbor.p03.local:5000").publishConfig(EDGE, "x: 1".getBytes(), cosignKey.getPrivate());
@@ -293,11 +331,11 @@ class EnrollPackAndDriverTest {
         assertNull(DriverCatalog.tarEntry(DriverCatalog.tarGz(Map.of("sub/driver.yaml", "c".getBytes())), "driver.yaml"));
     }
 
-    // ---------------------------------------------------------------- S4-25
+    // ---------------------------------------------------------------- S4-25 (계약 2.0)
 
     static String config(String drivers, String device) {
         return """
-                apiVersion: iiot/v1
+                apiVersion: iiot/v2
                 kind: EdgeConfig
                 edgeNodeId: WELD-EDGE-012
                 groupId: HHI-D01-P03
@@ -316,28 +354,41 @@ class EnrollPackAndDriverTest {
     }
 
     @Test
-    void s425PublishCheckUsesDriverCatalog() throws Exception {
-        DriverManifest xgtRead = Yaml.read(driverYaml("xgt", "1.0.0", "[read]", "read"), DriverManifest.class);
-        Map<String, DriverManifest> cat = Map.of("xgt", xgtRead);
-        Map<String, List<String>> versions = Map.of("xgt", List.of("1.0.0"));
-        // 통과: 카탈로그에 있는 드라이버
-        EdgeConfigs.Validation ok = EdgeConfigs.validate(config("drivers: [{ name: xgt }]", "xgt"), EDGE, SITE, cat, versions);
+    void s425PublishCheckUsesPackCatalog() throws Exception {
+        KeyPair driverKey = ec();
+        FakeMirror mirror = new FakeMirror();
+        OciPublisher signer = new OciPublisher(mirror, "harbor.p03.local:5000");
+        String d = mirror.pushDriver("xgt", "1.0.0", driverYaml("xgt", "1.0.0"), "driver.yaml");
+        signer.sign(BundleSpec.driverRepo("xgt"), d, driverKey.getPrivate());
+        mirror.putManifest(BundleSpec.driverRepo("xgt"), "ring-25", OciPublisher.MANIFEST_TYPE, mirror.manifest(BundleSpec.driverRepo("xgt"), "1.0.0"));
+        DriverService.Snapshot snap = DriverService.scan(mirror, Map.of("driver-sign-2027", driverKey.getPublic()));
+        // 통과: 카탈로그에 있는 드라이버 (ring-25 태그로 풀림)
+        String okYaml = config("drivers: [{ name: xgt }]", "xgt");
+        EdgeConfigs.Validation ok = EdgeConfigs.validate(okYaml, EDGE, SITE, DriverService.resolve(snap, okYaml, null));
         assertTrue(ok.valid(), ok.errors().toString());
         // S4-25: drivers에 없는 connector
-        EdgeConfigs.Validation noDriver = EdgeConfigs.validate(config("drivers: [{ name: opcua }]", "xgt"), EDGE, SITE, cat, versions);
-        assertFalse(noDriver.valid());
-        assertTrue(noDriver.errors().stream().anyMatch(e -> e.contains("not in drivers")), noDriver.errors().toString());
-        // 카탈로그에 없는 드라이버
-        EdgeConfigs.Validation notInMirror = EdgeConfigs.validate(config("drivers: [{ name: cimon }]", "cimon"), EDGE, SITE, cat, versions);
-        assertTrue(notInMirror.errors().stream().anyMatch(e -> e.contains("not in driver catalog")), notInMirror.errors().toString());
-        // 읽기 전용 팩에 allowWrite
-        EdgeConfigs.Validation write = EdgeConfigs.validate(config("drivers: [{ name: xgt, allowWrite: true }]", "xgt"), EDGE, SITE, cat, versions);
-        assertTrue(write.errors().stream().anyMatch(e -> e.contains("allowWrite requires write capability")), write.errors().toString());
+        String noDriver = config("drivers: [{ name: xgt }]", "cimon");
+        EdgeConfigs.Validation v1 = EdgeConfigs.validate(noDriver, EDGE, SITE, DriverService.resolve(snap, noDriver, null));
+        assertTrue(v1.errors().stream().anyMatch(e -> e.contains("not in drivers")), v1.errors().toString());
+        // 미러에 없는 드라이버
+        String notInMirror = config("drivers: [{ name: cimon }]", "cimon");
+        EdgeConfigs.Validation v2 = EdgeConfigs.validate(notInMirror, EDGE, SITE, DriverService.resolve(snap, notInMirror, null));
+        assertTrue(v2.errors().stream().anyMatch(e -> e.contains("drivers[cimon]: not in catalog")), v2.errors().toString());
+        assertTrue(v2.errors().stream().anyMatch(e -> e.contains("미러에 팩이 없습니다")), v2.errors().toString());
+        // 계약 2.0: allowWrite는 필드 자체가 없다 (S0-22)
+        String write = config("drivers: [{ name: xgt, allowWrite: true }]", "xgt");
+        EdgeConfigs.Validation v3 = EdgeConfigs.validate(write, EDGE, SITE, DriverService.resolve(snap, write, null));
+        assertTrue(v3.errors().stream().anyMatch(e -> e.contains("field allowWrite is not allowed in iiot/v2")), v3.errors().toString());
         // 미러에 없는 버전 고정
-        EdgeConfigs.Validation pinned = EdgeConfigs.validate(config("drivers: [{ name: xgt, version: 2.0.0 }]", "xgt"), EDGE, SITE, cat, versions);
-        assertTrue(pinned.errors().stream().anyMatch(e -> e.contains("version 2.0.0 is not in driver catalog")), pinned.errors().toString());
+        String pinned = config("drivers: [{ name: xgt, version: 2.0.0 }]", "xgt");
+        EdgeConfigs.Validation v4 = EdgeConfigs.validate(pinned, EDGE, SITE, DriverService.resolve(snap, pinned, null));
+        assertTrue(v4.errors().stream().anyMatch(e -> e.contains("버전 2.0.0이 미러에 없습니다")), v4.errors().toString());
+        // ring 태그가 없는 ring의 엣지
+        String ring5 = okYaml.replace("ring-25", "ring-5");
+        EdgeConfigs.Validation v5 = EdgeConfigs.validate(ring5, EDGE, SITE, DriverService.resolve(snap, ring5, null));
+        assertTrue(v5.errors().stream().anyMatch(e -> e.contains("ring-5 태그가 없습니다")), v5.errors().toString());
         // 카탈로그 없이(미러 불통) 검증하면 팩 쪽 검사는 건너뛴다. connector 규칙은 그대로
-        assertTrue(EdgeConfigs.validate(config("drivers: [{ name: cimon }]", "cimon"), EDGE, SITE).valid());
-        assertFalse(EdgeConfigs.validate(config("drivers: [{ name: opcua }]", "xgt"), EDGE, SITE).valid());
+        assertTrue(EdgeConfigs.validate(notInMirror, EDGE, SITE).valid());
+        assertFalse(EdgeConfigs.validate(noDriver, EDGE, SITE).valid());
     }
 }
