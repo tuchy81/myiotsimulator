@@ -9,7 +9,7 @@ import com.myiot.edge.spi.DriverContext;
  * name()은 driver.yaml의 name과 같아야 한다.
  */
 public final class DemoDriverFactory implements CollectorDriverFactory {
-    public static final String VERSION = "2.0.0";
+    public static final String VERSION = "2.0.1";
 
     @Override
     public String name() {

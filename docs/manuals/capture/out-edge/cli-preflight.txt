@@ -1,0 +1,13 @@
+[32m#[0m iiot-agent preflight
+SKIP  tpm       --dev: TPM 대신 PEM 파일 키를 쓴다
+PASS  docker    Docker 27.5.1
+PASS  compose   Compose 2.33.0
+PASS  buffer    여유 827.8GiB
+PASS  trust     cosign.pub, ca-roots.pem
+PASS  dns       est.p03.local, harbor.p03.local
+PASS  ra        https://est.p03.local:8443 cacerts 검증 통과
+PASS  clock     RA 대비 -0.3초
+PASS  registry  harbor.p03.local:5000
+PASS  nic       eth0, eth1
+PASS  inbound   외부 주소에서 LISTEN 하는 TCP 포트 없음
+[2m(종료 코드 0)[0m

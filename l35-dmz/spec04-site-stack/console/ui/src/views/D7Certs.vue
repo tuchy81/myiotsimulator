@@ -23,7 +23,7 @@ const { error, refresh } = usePolling(async () => {
 async function revokeCert(c: Cert) {
   let reason = ''
   try {
-    const r = await ElMessageBox.prompt(`${c.edgeNodeId} 인증서(${c.serial})를 폐기 요청합니다. 사유를 입력하세요.`, '인증서 폐기', {
+    const r = await ElMessageBox.prompt(`${c.edgeNodeId} 인증서(${c.serial})를 폐기 요청합니다. 폐기하면 이 엣지의 브로커 접속이 금지되고, 금지 중에는 다른 인증서로 갱신할 수 없습니다. 다시 붙이려면 D4에서 재발급하세요. 사유를 입력하세요.`, '인증서 폐기', {
       confirmButtonText: '폐기 요청', cancelButtonText: '취소', inputPattern: /\S+/, inputErrorMessage: '사유를 입력하세요', type: 'warning',
     })
     reason = r.value

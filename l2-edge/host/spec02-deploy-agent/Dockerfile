@@ -18,19 +18,22 @@ COPY shared/spec00-contract/schemas/test-vectors/ /shared/spec00-contract/schema
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     (gofmt -l . | tee /tmp/fmt.txt; test ! -s /tmp/fmt.txt) && go vet ./... && go test ./... && go vet -tags prod ./cmd/...
 
+# VERSION 을 주지 않으면 코드의 버전 상수(internal/version/version.go)를 쓴다 (감사 B-01: 빌드 기본값이 코드와 어긋나지 않게).
 # 개발 빌드: --dev 허용
 FROM src AS build
-ARG VERSION=2.0.0
+ARG VERSION=
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/myiot/iiot-agent/internal/version.Version=${VERSION}" \
+    V=${VERSION:-$(sed -n 's/^var Version = "\(.*\)"$/\1/p' internal/version/version.go)} && test -n "$V" && \
+    CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/myiot/iiot-agent/internal/version.Version=${V}" \
       -o /bin-out/ ./cmd/iiot-agent ./cmd/bundlectl ./testkit/mock-est
 
 # 운영 빌드: -tags prod (--dev 실행 거부, 스펙 02 §9)
 FROM src AS build-prod
-ARG VERSION=2.0.0
+ARG VERSION=
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 go build -trimpath -tags prod -ldflags "-s -w -X github.com/myiot/iiot-agent/internal/version.Version=${VERSION}" \
-      -o /bin-out/ ./cmd/iiot-agent
+    V=${VERSION:-$(sed -n 's/^var Version = "\(.*\)"$/\1/p' internal/version/version.go)} && test -n "$V" && \
+    CGO_ENABLED=0 go build -trimpath -tags prod -ldflags "-s -w -X github.com/myiot/iiot-agent/internal/version.Version=${V}" \
+      -o /bin-out/ ./cmd/iiot-agent && mkdir -p /meta && echo "$V" > /meta/VERSION
 
 FROM alpine:3.20 AS bundlectl
 COPY --from=build /bin-out/bundlectl /usr/local/bin/bundlectl
@@ -57,12 +60,12 @@ ENTRYPOINT ["/usr/local/bin/edge-host-entrypoint.sh"]
 # deb 패키지 (운영 빌드 바이너리 + systemd 유닛)
 FROM alpine:3.20 AS deb
 RUN apk add --no-cache dpkg
-ARG VERSION=2.0.0
 WORKDIR /work
 COPY --from=build-prod /bin-out/iiot-agent pkg/usr/bin/iiot-agent
+COPY --from=build-prod /meta/VERSION VERSION
 COPY l2-edge/host/spec02-deploy-agent/packaging/iiot-agent.service pkg/lib/systemd/system/iiot-agent.service
 COPY l2-edge/host/spec02-deploy-agent/packaging/deb/ pkg/DEBIAN/
-RUN sed -i "s/@VERSION@/${VERSION}/" pkg/DEBIAN/control \
+RUN VERSION=$(cat VERSION) && sed -i "s/@VERSION@/${VERSION}/" pkg/DEBIAN/control \
  && chmod 0755 pkg/DEBIAN/postinst pkg/DEBIAN/prerm pkg/usr/bin/iiot-agent \
  && mkdir -p pkg/etc/iiot/trust pkg/etc/iiot/certs pkg/etc/iiot/local pkg/opt/iiot pkg/var/lib/iiot/agent \
  && mkdir /deb && dpkg-deb --root-owner-group --build pkg /deb/iiot-agent_${VERSION}_amd64.deb \

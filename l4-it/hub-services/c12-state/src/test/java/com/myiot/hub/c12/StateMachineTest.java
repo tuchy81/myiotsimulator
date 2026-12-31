@@ -125,6 +125,82 @@ class StateMachineTest {
         assertTrue(b.onLifecycle(lc("NDEATH", null, 8L), T0 + 3_600_000 + 2000).isEmpty());
     }
 
+    /** B-11: 엣지가 DEGRADED 로 돌아와도 무수신(HEALTH_TIMEOUT)으로 내렸던 장치는 되살린다. */
+    @Test
+    void deviceLeavesHealthTimeoutEvenWhenEdgeReturnsDegraded() {
+        StateMachine sm = new StateMachine(StateMachine.HEALTH_TIMEOUT_MS);
+        sm.onLifecycle(lc("NBIRTH", null, 1L), T0);
+        sm.onLifecycle(lc("DBIRTH", D, null), T0);
+        sm.onLifecycle(lc("DBIRTH", "PLC-04", null), T0);
+        sm.onLifecycle(lc("DDEATH", "PLC-04", null), T0 + 1);
+        List<StateRecord> off = sm.tick(T0 + 1 + 180_001);
+        assertEquals("HEALTH_TIMEOUT", devOf(off).reason());
+        // 헬스가 다시 왔는데 경고가 있다 → 엣지는 DEGRADED, 장치는 OFFLINE 에 머물지 않고 ONLINE
+        List<StateRecord> back = sm.onHealth(S, new Health(E, T0, Map.of("uplink_mode", "S2")), T0 + 400_000);
+        assertEquals(StateRecord.DEGRADED, edgeOf(back).state());
+        assertEquals(StateRecord.ONLINE, devOf(back).state());
+        assertEquals("HEALTH", devOf(back).reason());
+        // DDEATH 로 내려간 장치는 헬스로 되살리지 않는다 (DBIRTH 가 와야 한다)
+        StateRecord dead = sm.snapshot().stream().filter(r -> "PLC-04".equals(r.deviceId())).findFirst().orElseThrow();
+        assertEquals(StateRecord.OFFLINE, dead.state());
+        assertEquals("DDEATH", dead.reason());
+    }
+
+    /** B-10: 발행이 실패하면 변경이 사라지지 않고 다음 판정(또는 다시 받은 배치)에서 다시 나온다. */
+    @Test
+    void stateChangeSurvivesPublishFailure() throws Exception {
+        AtomicLong now = new AtomicLong(T0);
+        StateMachine sm = new StateMachine(StateMachine.HEALTH_TIMEOUT_MS);
+        StateService svc = new StateService(null, sm, new SimpleMeterRegistry(), now::get);
+        List<List<StateRecord>> sent = new java.util.ArrayList<>();
+        boolean[] broken = {false};
+        svc.sender = out -> {
+            if (broken[0]) throw new java.util.concurrent.TimeoutException("Kafka 없음");
+            sent.add(List.copyOf(out));
+        };
+        svc.publish(svc.apply(KafkaTopics.LIFECYCLE, Json.write(lc("NBIRTH", null, 1L)), S));
+        assertEquals(1, sent.size());
+        assertEquals(1, svc.changes.get());
+
+        // Kafka 가 멈춘 동안 DEGRADED 로 바뀜 → 발행 실패
+        broken[0] = true;
+        byte[] degraded = Json.write(new Health(E, T0, Map.of("buffer_full_warn", true)));
+        List<StateRecord> out = svc.apply(KafkaTopics.HEALTH, degraded, S);
+        assertEquals(StateRecord.DEGRADED, out.get(0).state());
+        assertThrows(java.util.concurrent.TimeoutException.class, () -> svc.publish(out));
+        assertEquals(1, svc.changes.get(), "확인되지 않은 것은 세지 않는다");
+        // 커밋되지 않은 배치를 다시 받으면 같은 변경이 다시 나온다 (예전에는 '이미 냈다'고 보고 버렸다)
+        List<StateRecord> again = svc.apply(KafkaTopics.HEALTH, degraded, S);
+        assertEquals(1, again.size());
+        assertEquals(StateRecord.DEGRADED, again.get(0).state());
+        assertThrows(java.util.concurrent.TimeoutException.class, () -> svc.publish(again));
+        assertThrows(java.util.concurrent.TimeoutException.class, svc::tick, "5초 판정도 다시 시도한다");
+
+        // Kafka 복구 → 다음 판정에서 밀린 변경이 나가고, 그 뒤로는 다시 내지 않는다
+        broken[0] = false;
+        now.set(T0 + 5000);
+        svc.tick();
+        assertEquals(2, sent.size());
+        assertEquals(StateRecord.DEGRADED, sent.get(1).get(0).state());
+        assertEquals(2, svc.changes.get());
+        svc.tick();
+        assertEquals(2, sent.size(), "확인된 뒤에는 한 번만");
+        assertTrue(svc.apply(KafkaTopics.HEALTH, degraded, S).isEmpty());
+    }
+
+    @Test
+    void confirmAndRollbackKeepSinceOfTheConfirmedState() {
+        StateMachine sm = new StateMachine(StateMachine.HEALTH_TIMEOUT_MS);
+        List<StateRecord> birth = sm.onLifecycle(lc("NBIRTH", null, 1L), T0);
+        sm.confirm(birth);
+        List<StateRecord> a = sm.onHealth(S, new Health(E, T0, Map.of("cert_days_left", 1)), T0 + 10);
+        sm.rollback(a);                                             // DEGRADED 발행 실패
+        List<StateRecord> b = sm.onHealth(S, new Health(E, T0, Map.of()), T0 + 20);   // 그 사이 다시 정상
+        // 확인된 상태(ONLINE·NBIRTH)와 사유만 다르다 → 상태가 안 바뀌었으므로 since 는 처음 그대로
+        assertEquals(StateRecord.ONLINE, edgeOf(b).state());
+        assertEquals(T0, edgeOf(b).since());
+    }
+
     @Test
     void serviceAppliesKafkaRecords() {
         AtomicLong now = new AtomicLong(T0);

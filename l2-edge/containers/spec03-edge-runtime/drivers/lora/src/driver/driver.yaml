@@ -1,8 +1,8 @@
-# 공식 수집 드라이버 팩 lora 2.0.0 (B16-6, LNS MQTT 구독). 수집 SPI 2, 읽기 전용. 명령은 지원하지 않는다.
+# 공식 수집 드라이버 팩 lora 2.0.1 (B16-6, LNS MQTT 구독). 수집 SPI 2, 읽기 전용. 명령은 지원하지 않는다.
 apiVersion: iiot/v2
 kind: EdgeDriver
 name: lora
-version: 2.0.0
+version: 2.0.1
 spiVersion: "2"
 minHostVer: 3.0.0
 maker: 플랫폼 개발·운영 조직

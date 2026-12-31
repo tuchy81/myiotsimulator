@@ -1,4 +1,4 @@
-// B16-6 공식 명령 링크 팩 opcua 2.0.0. OPC UA (Eclipse Milo): command.base 노드 아래 같은 이름의 노드. v2.2 C04 OpcUaPlcLink·drivers/cmdarea를 옮김.
+// B16-6 공식 명령 링크 팩 opcua 2.0.1. OPC UA (Eclipse Milo): command.base 노드 아래 같은 이름의 노드. v2.2 C04 OpcUaPlcLink·drivers/cmdarea를 옮김.
 //   gradle :cmdlinks:opcua:cmdlinkPack   → build/cmdlink/cmdlink.tar.gz
 //   gradle :cmdlinks:opcua:cmdlinkTck    → 적합성 시험 (핸드셰이크 5종은 cmdlink-tck 안의 opcua 가짜 PLC 하네스)
 plugins { `java-library` }

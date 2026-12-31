@@ -21,6 +21,16 @@ public class ApiErrors {
         return ResponseEntity.badRequest().body(Map.of("message", String.valueOf(e.getMessage())));
     }
 
+    /** 이미 있는 대상을 다시 만들려 할 때 (409). */
+    public static class Conflict extends RuntimeException {
+        public Conflict(String m) { super(m); }
+    }
+
+    @ExceptionHandler(Conflict.class)
+    ResponseEntity<Map<String, Object>> conflict(Conflict e) {
+        return ResponseEntity.status(409).body(Map.of("message", String.valueOf(e.getMessage())));
+    }
+
     @ExceptionHandler(NotFound.class)
     ResponseEntity<Map<String, Object>> notFound(NotFound e) {
         return ResponseEntity.status(404).body(Map.of("message", String.valueOf(e.getMessage())));

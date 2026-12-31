@@ -42,7 +42,8 @@
       "items": {
         "type": "string",
         "pattern": "^(core|cmd|vendor-[a-z0-9-]+)$"
-      }
+      },
+      "description": "core 필수, cmd 선택. 상용 SW용 vendor-{이름}도 받는다 (실행 유형 B, 어댑터는 미구현). conn-*는 계약 2.0에서 없다"
     },
     "journal": {
       "type": "object",
@@ -233,7 +234,13 @@
                     "max": {
                       "type": "number"
                     }
-                  }
+                  },
+                  "required": [
+                    "commandCode",
+                    "tag",
+                    "min",
+                    "max"
+                  ]
                 }
               }
             }

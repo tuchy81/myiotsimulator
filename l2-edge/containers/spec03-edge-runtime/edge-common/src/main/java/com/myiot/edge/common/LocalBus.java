@@ -31,7 +31,7 @@ public final class LocalBus implements AutoCloseable {
     private final long sessionExpirySec;
 
     /**
-     * @param clientId 같은 계정을 여러 서비스가 쓸 수 있으므로(커넥터 3종) 클라이언트 ID는 서비스마다 다르게 준다
+     * @param clientId 클라이언트 ID는 서비스마다 다르게 준다 (계정은 서비스·드라이버마다 하나: c03, c04, c05, c01-{name})
      * @param filters 구독할 토픽 필터 (없으면 발행 전용)
      * @param persistentSessionExpirySec 0보다 크면 영속 세션(cleanStart=false)으로 접속한다 (C03: 3,600초)
      */
@@ -106,7 +106,7 @@ public final class LocalBus implements AutoCloseable {
                 });
     }
 
-    /** QoS 0 발행 (B05 local/v1/cmd/alive처럼 잃어도 되는 주기 신호). 실패는 조용히 버린다. */
+    /** QoS 0 발행 (잃어도 되는 주기 신호용. 계약 2.0에는 QoS 0 토픽이 없어 지금은 쓰는 곳이 없다). 실패는 조용히 버린다. */
     public CompletableFuture<?> publishQos0(String topic, byte[] payload) {
         return client.publishWith().topic(topic).qos(MqttQos.AT_MOST_ONCE).payload(payload).send()
                 .whenComplete((r, e) -> {
@@ -127,7 +127,7 @@ public final class LocalBus implements AutoCloseable {
         }
     }
 
-    /** 비밀번호는 파일에서 읽는다 (번들 기본 설정). 파일이 없으면 대체값을 쓴다. */
+    /** 비밀번호는 파일에서 읽는다 (C15가 엣지마다 만든 render/localbus/credentials/{계정}을 붙인 것). 파일이 없으면 대체값을 쓴다. */
     public static String password(String file, String fallback) {
         try {
             if (file != null && !file.isBlank() && Files.isReadable(Path.of(file))) return Files.readString(Path.of(file)).trim();

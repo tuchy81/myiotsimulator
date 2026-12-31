@@ -1,0 +1,4 @@
+[32m#[0m iiot-agent cmdlink ls
+이름         버전        다이제스트     검수                 cmd 상태           장치
+opcua      2.0.0     0408d4c   LNK-2027-0001(2인)  running/healthy  PLC-03
+[2m(종료 코드 0)[0m

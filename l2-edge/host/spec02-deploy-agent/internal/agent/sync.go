@@ -25,7 +25,7 @@ import (
 	"github.com/myiot/iiot-agent/internal/version"
 )
 
-// BundleMeta 는 bundle.yaml 이다 (CONVENTIONS §8, 공통 번들 3.0.0 은 INTERFACES-v2.3 §2).
+// BundleMeta 는 bundle.yaml 이다 (CONVENTIONS §8, 공통 번들 3.x 는 INTERFACES-v2.3 §2. 3.1.0 부터 로컬 버스 계정 파일이 번들에 없다).
 type BundleMeta struct {
 	APIVersion      string         `yaml:"apiVersion"`
 	Kind            string         `yaml:"kind"`
@@ -709,7 +709,7 @@ func (a *Agent) loadEdgeConfig(digest string) (*edgeconfig.EdgeConfig, error) {
 	return edgeconfig.Parse(b)
 }
 
-// fetchBundle: 서명 검증 → 받기 → (메모리에서) 정책 R1–R12, minAgentVer 확인 → /opt/iiot/releases/{digest} 에 푼다.
+// fetchBundle: 서명 검증 → 받기 → (메모리에서) 정책 R1–R13, minAgentVer 확인 → /opt/iiot/releases/{digest} 에 푼다.
 // 서명이나 정책에 실패한 번들은 디스크에 풀지 않는다 (스펙 02 §7).
 func (a *Agent) fetchBundle(ctx context.Context, reg *oci.Client, cfg *config.Agent, digest string, pubs []*ecdsa.PublicKey) error {
 	if !paths.ValidDigest(digest) {
@@ -874,6 +874,12 @@ func restartTargets(rr renderResult) map[string]bool {
 	if rr.UplinkChanged {
 		t[UplinkService] = true // render/uplink.yaml (태그 그룹·subscribeCmd) 를 다시 읽게 한다
 	}
+	// 기본 계정 비밀번호가 다시 만들어졌다 (보관소 유실). 파일 하나를 붙인 컨테이너는 옛 파일을 보고 있다 → 그 서비스를 재시작
+	for _, acct := range rr.Localbus.Rotated {
+		if svc := localbusAccountService[acct]; svc != "" {
+			t[svc] = true
+		}
+	}
 	return t
 }
 
@@ -895,7 +901,13 @@ func (a *Agent) reconcile(ctx context.Context, cfg *config.Agent, st *state.Stat
 	// SIGHUP 을 up 앞에서 보낸다 (up --wait 뒤에 보내면 새 collector 가 영영 접속하지 못해 헬스 게이트에서 롤백된다).
 	if rr.Localbus.Changed {
 		if err := a.reloadLocalbus(ctx, cfg, start, rr.Localbus.NewAccounts); err != nil {
-			return err
+			// 감사 B-02: 그냥 돌려주지 않고 실패를 기록한다 (되돌릴 조합이 없는 경로라 DEGRADED + 종료 21)
+			a.logf("로컬 버스 재적재 실패 (현재 릴리스): %v", err)
+			if st.State == state.Running {
+				a.finish(st, state.Degraded)
+			}
+			st.DegradedReasons = []string{"localbus reload failed for current release"}
+			return exitErr(ExitApply, "로컬 버스를 다시 읽히지 못했다: %v", err)
 		}
 	}
 	if err := a.Docker.ComposeUp(ctx, a.project(), cfg.HealthGateSeconds); err != nil {
@@ -985,7 +997,10 @@ func (a *Agent) apply(ctx context.Context, cfg *config.Agent, st *state.State, c
 	// SIGHUP 을 up 앞에서 보낸다 (up --wait 뒤에 보내면 새 collector 가 영영 접속하지 못해 헬스 게이트에서 롤백된다).
 	if rr.Localbus.Changed {
 		if err := a.reloadLocalbus(ctx, cfg, start, rr.Localbus.NewAccounts); err != nil {
-			return err
+			// 감사 B-02: SIGHUP 도, 대체 재시작도 안 됐다. 헬스 게이트 실패와 같이 다룬다:
+			// 실패 기록(lastApply, failed) 을 남기고 직전 조합으로 되돌린다 (ROLLED_BACK, 종료 21).
+			a.progress(StepUp, "fail", err.Error())
+			return fail(true, ExitApply, fmt.Errorf("localbus reload: %v", err))
 		}
 	}
 	if err := a.Docker.ComposeUp(ctx, a.project(), cfg.HealthGateSeconds); err != nil {
@@ -1031,6 +1046,7 @@ func (a *Agent) commit(cfg *config.Agent, st *state.State, old, cand state.Pair,
 		}
 	}
 	st.Pair = cand
+	st.ClearAppliedFailures()
 	if ec, err := a.loadEdgeConfig(cand.ConfigRev); err == nil {
 		st.Ring = ec.Ring
 	}
@@ -1066,7 +1082,7 @@ func (a *Agent) activate(ctx context.Context, cfg *config.Agent, p state.Pair, r
 	// SIGHUP 을 up 앞에서 보낸다 (up --wait 뒤에 보내면 새 collector 가 영영 접속하지 못해 헬스 게이트에서 롤백된다).
 	if rr.Localbus.Changed {
 		if err := a.reloadLocalbus(ctx, cfg, start, rr.Localbus.NewAccounts); err != nil {
-			return err
+			return fmt.Errorf("localbus reload: %v", err)
 		}
 	}
 	if err := a.Docker.ComposeUp(ctx, a.project(), cfg.HealthGateSeconds); err != nil {

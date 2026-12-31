@@ -15,4 +15,9 @@ subprojects {
         options.compilerArgs.add("-parameters")
     }
     tasks.withType<Test>().configureEach { useJUnitPlatform() }
+    // 재현 가능한 jar (같은 소스 → 같은 바이트)
+    tasks.withType<AbstractArchiveTask>().configureEach {
+        isPreserveFileTimestamps = false
+        isReproducibleFileOrder = true
+    }
 }

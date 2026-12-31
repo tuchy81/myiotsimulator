@@ -45,7 +45,7 @@ func in(t *testing.T) Input {
 func TestEnvOnlyAllowedKeys(t *testing.T) {
 	env := string(Env(in(t)))
 	want := "IIOT_REGISTRY=harbor.p03.local\nIIOT_BROKER_URL=mqtts://mqtt.p03.local:8883\nCOMPOSE_PROFILES=core,cmd\n" +
-		"IIOT_JOURNAL_RETAIN_HOURS=48\nIIOT_JOURNAL_REPLAY_FACTOR=5\nIIOT_JOURNAL_REWIND_SECONDS=10\nIIOT_CONTRACT_VER=2.0\n"
+		"IIOT_JOURNAL_RETAIN_HOURS=48\nIIOT_JOURNAL_REPLAY_FACTOR=5\nIIOT_JOURNAL_REWIND_SECONDS=10\nIIOT_JOURNAL_COMMIT_MS=1000\nIIOT_CONTRACT_VER=2.0\n"
 	if env != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", env, want)
 	}

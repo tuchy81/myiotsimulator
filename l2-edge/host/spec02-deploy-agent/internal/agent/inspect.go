@@ -11,7 +11,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -378,20 +380,134 @@ func (a *Agent) CmdSwitch() string {
 	return "disabled"
 }
 
-// IsRemoteSession 은 SSH 세션인지 본다 (SSH_CONNECTION, SSH_CLIENT, SSH_TTY). 로컬 명령 스위치는 콘솔 세션에서만 (B14 (3)).
+// IsRemoteSession 은 환경변수(SSH_CONNECTION, SSH_CLIENT, SSH_TTY)만으로 SSH 세션인지 본다.
+// sudo 의 env_reset 이 SSH_* 를 지우므로 이것만으로는 부족하다. SetCmdSwitch 는 RemoteSession 을 쓴다.
 func IsRemoteSession(getenv func(string) string) bool {
 	return getenv("SSH_CONNECTION") != "" || getenv("SSH_TTY") != "" || getenv("SSH_CLIENT") != ""
 }
 
-// SetCmdSwitch 는 스위치를 바꾼다. 원격 세션이면 종료 32.
+// remoteDaemons 는 원격 로그인 데몬의 프로세스 이름(comm) 이다. sshd 는 접두로 본다 (OpenSSH 9.8 의 sshd-session 포함).
+var remoteDaemons = []string{"dropbear", "in.telnetd", "telnetd", "mosh-server", "in.rshd", "in.rlogind"}
+
+// RemoteProbe 는 원격 세션 판별에 쓰는 입력이다. 시험에서 바꾼다.
+type RemoteProbe struct {
+	Getenv  func(string) string
+	ProcDir string // 기본 /proc
+	RunDir  string // 기본 /run (systemd-logind 세션 파일 /run/systemd/sessions/{id})
+	Pid     int    // 기본 자기 PID
+}
+
+// RemoteSession 은 원격 세션이면 근거를, 콘솔 세션이면 "" 를 돌려준다 (B14 (3) S2-22, 감사 낮음 항목).
+// 신호 셋 가운데 하나라도 걸리면 원격이다:
+//  1. 환경변수 SSH_CONNECTION·SSH_CLIENT·SSH_TTY
+//  2. 부모 프로세스 사슬에 sshd(·dropbear·telnetd·mosh-server) 가 있다 — `sudo`(env_reset) 로 SSH_* 가 지워져도 걸린다
+//  3. systemd-logind 세션이 원격이다 (/run/systemd/sessions/{id} 의 REMOTE=1). 세션 ID 는 /proc/{pid}/sessionid(audit) 와
+//     cgroup 의 session-{id}.scope 에서 얻는다 — tmux·screen·nohup 처럼 부모 사슬이 끊겨도 걸린다
+//
+// 남는 한계: logind·audit 가 없는 호스트에서 부모 사슬을 끊거나(setsid/nohup, 세션 밖에서 띄운 tmux 서버),
+// cron·systemd 유닛처럼 세션 밖에서 실행하게 만들면 걸리지 않는다. root 는 스위치 파일을 직접 고칠 수도 있다.
+// 이 검사는 실수 방지이고, 보안 경계는 명령 서명(C04)이다 (README §8).
+func RemoteSession(p RemoteProbe) string {
+	if p.Getenv != nil && IsRemoteSession(p.Getenv) {
+		return "SSH_* 환경변수"
+	}
+	if p.ProcDir == "" {
+		p.ProcDir = "/proc"
+	}
+	if p.RunDir == "" {
+		p.RunDir = "/run"
+	}
+	if p.Pid <= 0 {
+		p.Pid = os.Getpid()
+	}
+	pid := p.Pid
+	for depth := 0; depth < 64 && pid > 1; depth++ {
+		comm, ppid, ok := procStat(p.ProcDir, pid)
+		if !ok {
+			break
+		}
+		if pid != p.Pid && isRemoteDaemon(comm) {
+			return fmt.Sprintf("부모 프로세스 %s (pid %d)", comm, pid)
+		}
+		pid = ppid
+	}
+	ids := map[string]bool{}
+	if b, err := os.ReadFile(filepath.Join(p.ProcDir, strconv.Itoa(p.Pid), "sessionid")); err == nil {
+		// 4294967295 = audit 세션 없음
+		if id := strings.TrimSpace(string(b)); id != "" && id != "4294967295" {
+			ids[id] = true
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join(p.ProcDir, strconv.Itoa(p.Pid), "cgroup")); err == nil {
+		for _, m := range sessionScopeRe.FindAllStringSubmatch(string(b), -1) {
+			ids[m[1]] = true
+		}
+	}
+	for id := range ids {
+		b, err := os.ReadFile(filepath.Join(p.RunDir, "systemd", "sessions", id))
+		if err != nil {
+			continue
+		}
+		for _, l := range strings.Split(string(b), "\n") {
+			if strings.TrimSpace(l) == "REMOTE=1" {
+				return "logind 세션 " + id + " 이 원격이다"
+			}
+		}
+	}
+	return ""
+}
+
+var sessionScopeRe = regexp.MustCompile(`/session-([A-Za-z0-9]+)\.scope`)
+
+func isRemoteDaemon(comm string) bool {
+	if strings.HasPrefix(comm, "sshd") {
+		return true
+	}
+	for _, d := range remoteDaemons {
+		if comm == d {
+			return true
+		}
+	}
+	return false
+}
+
+// procStat 은 /proc/{pid}/stat 에서 comm 과 부모 PID 를 읽는다. comm 에 공백·괄호가 있을 수 있어 마지막 ')' 로 자른다.
+func procStat(procDir string, pid int) (comm string, ppid int, ok bool) {
+	b, err := os.ReadFile(filepath.Join(procDir, strconv.Itoa(pid), "stat"))
+	if err != nil {
+		return "", 0, false
+	}
+	s := string(b)
+	l, r := strings.IndexByte(s, '('), strings.LastIndexByte(s, ')')
+	if l < 0 || r < l {
+		return "", 0, false
+	}
+	f := strings.Fields(s[r+1:])
+	if len(f) < 2 {
+		return "", 0, false
+	}
+	ppid, err = strconv.Atoi(f[1])
+	if err != nil {
+		return "", 0, false
+	}
+	return s[l+1 : r], ppid, true
+}
+
+// SetCmdSwitch 는 스위치를 바꾼다. 원격 세션이면 종료 32 (끄는 것도 콘솔에서만: 기존 동작 그대로).
 func (a *Agent) SetCmdSwitch(on bool, getenv func(string) string) error {
-	if IsRemoteSession(getenv) {
-		return exitErr(ExitRemote, "원격(SSH) 세션에서는 로컬 명령 스위치를 바꿀 수 없다. 엣지 PC 콘솔에서 실행한다")
+	probe := a.RemoteProbe
+	probe.Getenv = getenv
+	if why := RemoteSession(probe); why != "" {
+		return exitErr(ExitRemote, "원격 세션에서는 로컬 명령 스위치를 바꿀 수 없다 (%s). 엣지 PC 콘솔에서 실행한다", why)
 	}
 	v := "disabled"
 	if on {
 		v = "enabled"
 	}
+	return a.writeCmdSwitch(v)
+}
+
+func (a *Agent) writeCmdSwitch(v string) error {
 	if err := os.MkdirAll(filepath.Dir(a.P.CmdSwitch()), 0o755); err != nil {
 		return err
 	}

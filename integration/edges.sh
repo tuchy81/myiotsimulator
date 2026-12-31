@@ -225,10 +225,13 @@ wait_inner_docker() {
 
 # ── 설비 호스트 (DinD + 안쪽 시뮬레이터) ────────────────────────────────
 equip_up() {
+  # 안쪽 Docker는 docker exec 로만 쓴다. dind 의 TLS 인증서 생성은 끈다 (DOCKER_TLS_CERTDIR 빈 값):
+  # 생성 직후 검증이 시계 흔들림으로 "certificate is not yet valid" 로 실패해 컨테이너가 죽는 일이 있다.
   if ! c_exists "$EQUIP_C"; then
     log "설비 호스트 $EQUIP_C  PLC 주소 $PLC_IP  화면 http://localhost:$SIM_UI_PORT"
     docker run -d --name "$EQUIP_C" --hostname "plc-$SLUG" \
       --privileged --memory "$EQUIP_MEM" \
+      -e DOCKER_TLS_CERTDIR= \
       --network "$OT_NET" --ip "$PLC_IP" --network-alias plc-sim \
       -v "$EQUIP_C-docker:/var/lib/docker" \
       -v "$SIM_DIR/config:/etc/sim:ro" \

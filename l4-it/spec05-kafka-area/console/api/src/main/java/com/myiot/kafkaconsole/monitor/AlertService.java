@@ -31,6 +31,15 @@ public class AlertService {
 
     private record Cond(String severity, String message) {}
 
+    /** 경보 문구에 넣는 시각의 시간대. 화면이 한국 시간으로 보여 주므로 문구도 KST 로 쓰고 시간대를 적는다 (컨테이너 시간대는 UTC). */
+    public static final java.time.ZoneId ALERT_ZONE = java.time.ZoneId.of("Asia/Seoul");
+    private static final java.time.format.DateTimeFormatter ALERT_TIME = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss 'KST'");
+
+    /** 경보 문구용 시각: "2026-12-31 16:26:27 KST". */
+    public static String fmtTime(long epochMs) {
+        return ALERT_TIME.format(java.time.Instant.ofEpochMilli(epochMs).atZone(ALERT_ZONE));
+    }
+
     private final ClusterService cluster;
     private final GroupService groups;
     private final HealthWatcher health;
@@ -171,7 +180,7 @@ public class AlertService {
                 if (!"WARN".equals(st) && !"EXPIRED".equals(st)) continue;
                 firing.put("CERT_EXPIRY|" + c.get("name"), new Cond("EXPIRED".equals(st) ? "CRIT" : "WARN",
                         "인증서 " + c.get("name") + ("EXPIRED".equals(st) ? " 가 만료됐습니다" : " 만료 " + c.get("daysLeft") + "일 전")
-                                + " (만료 " + new Timestamp(((Number) c.get("notAfter")).longValue()) + ", " + c.get("subject") + ")"));
+                                + " (만료 " + fmtTime(((Number) c.get("notAfter")).longValue()) + ", " + c.get("subject") + ")"));
             }
         } catch (Exception e) {
             log.debug("cert evaluation failed: {}", e.toString());
@@ -182,7 +191,7 @@ public class AlertService {
             long hits = ((Number) au.get("hits")).longValue();
             if (hits > 0) {
                 firing.put("ADMIN_ACCOUNT_USE|cluster", new Cond("CRIT", "관리자 계정이 콘솔 밖에서 쓰였습니다: 요청 " + hits + "건, 마지막 "
-                        + new Timestamp(((Number) au.get("lastAt")).longValue()) + ", 주소 " + au.get("hosts") + ", 요청 종류 " + au.get("requests")
+                        + fmtTime(((Number) au.get("lastAt")).longValue()) + ", 주소 " + au.get("hosts") + ", 요청 종류 " + au.get("requests")
                         + ". 사용자·사유를 확인해 기록하세요"));
             }
         } catch (Exception e) {
@@ -204,7 +213,7 @@ public class AlertService {
                 Long last = health.lastHealth(site);
                 if (last == null || now - last > SITE_SILENT_MS) {
                     firing.put("SITE_SILENT|" + site, new Cond("WARN", "사이트 " + site + " 의 health 레코드가 5분 넘게 없습니다"
-                            + (last == null ? "" : " (마지막 " + new Timestamp(last) + ")")));
+                            + (last == null ? "" : " (마지막 " + fmtTime(last) + ")")));
                 }
             }
         }

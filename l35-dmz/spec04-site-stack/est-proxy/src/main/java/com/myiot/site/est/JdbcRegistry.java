@@ -51,6 +51,12 @@ public class JdbcRegistry implements Registry {
     }
 
     @Override
+    public boolean isBanned(String edge) {
+        Integer n = jdbc.queryForObject("select count(*) from edge_ban where edge_node_id = ?", Integer.class, edge);
+        return n != null && n > 0;
+    }
+
+    @Override
     public void saveCert(String serial, String edge, String subject, long notBefore, long notAfter, String via) {
         jdbc.update("insert into cert(serial, edge_node_id, subject, not_before, not_after, issued_via) values (?,?,?,?,?,?)",
                 serial, edge, subject, notBefore, notAfter, via);

@@ -51,6 +51,11 @@ public class AuthController {
     @PostMapping("/logout")
     public Map<String, Object> logout(HttpServletRequest req) {
         HttpSession s = req.getSession(false);
+        // 감사 기록 (점검 B-20): 세션을 지우기 전에 누구였는지 읽는다. 로그인하지 않은 호출은 남기지 않는다
+        if (s != null && s.getAttribute(org.springframework.security.web.context.HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY)
+                instanceof SecurityContext sc && sc.getAuthentication() != null) {
+            audit.record(sc.getAuthentication().getName(), SecurityConfig.topRole(sc.getAuthentication()), "LOGOUT", null, null, true);
+        }
         if (s != null) s.invalidate();
         SecurityContextHolder.clearContext();
         return Map.of("ok", true);

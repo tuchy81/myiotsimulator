@@ -41,7 +41,7 @@ class DemoCommandLinkTest {
         assertThrows(LinkException.class, () -> l.read(CommandField.CMD_ACK), "연결 전");
         l.connect();
         assertTrue(l.health().connected());
-        assertEquals("2.0.0", l.health().linkVersion());
+        assertEquals("2.0.1", l.health().linkVersion());
         assertEquals(false, l.read(CommandField.CMD_ACK));
         assertEquals(0, l.read(CommandField.CMD_REASON));
         assertEquals(240.0, l.readTag("weld/current_sp"));

@@ -24,6 +24,8 @@ import java.util.regex.Pattern;
  * 명령 링크 덧씌움 템플릿(config/cmd-links.tmpl.yaml을 링크 0개·2개로 채워 R13과 덧씌움 규칙)을 본다.
  * 번들 2.0.0부터 compose.yaml에는 정적 서비스 4개만 있고 collector-*는 C15가 템플릿으로 만든다 (S3-31).
  * 번들 3.0.0부터 명령 링크 마운트는 compose.yaml에 두지 않고 덧씌움으로만 붙인다 (B16-4).
+ * 번들 3.1.0부터 로컬 버스 계정 파일은 번들에 없다 (점검 A-02, S3-41): 서비스는 C15가 렌더링한 자기 계정 파일만 붙이고(S4),
+ * 번들 디렉터리에 credentials가 있으면 위반이다(D1, {@link #checkBundleDir}). minAgentVer는 2.1.0 이상이어야 한다(B4).
  */
 public final class PolicyCheck {
     /** 서비스별 기대값 (스펙 03 §2). */
@@ -44,6 +46,13 @@ public final class PolicyCheck {
     public static final String CMDLINK_TEMPLATE = "config/cmd-links.tmpl.yaml";
     /** 수집 드라이버 템플릿 변수 (INTERFACES §1.2 표, v2.3: AllowWrite 없음). */
     public static final List<String> TEMPLATE_VARS = List.of("Name", "Version", "Digest", "HostImage", "Cpus", "Memory");
+
+    /** 로컬 버스 계정을 C15가 렌더링하는 곳 (점검 A-02 §5.1). */
+    public static final String LOCALBUS_RENDER = "/opt/iiot/current/render/localbus";
+    /** 서비스 → 로컬 버스 계정 (스펙 00 §4). */
+    public static final Map<String, String> LOCALBUS_ACCOUNT = Map.of("uplink", "c03", "cmd", "c04", "health", "c05");
+    /** 로컬 버스 계정을 렌더링하는 첫 배포 에이전트 버전. */
+    public static final String MIN_AGENT_VER = "2.1.0";
 
     private static final Pattern VAR = Pattern.compile("\\$\\{([A-Za-z_][A-Za-z0-9_]*)[^}]*}|\\$([A-Za-z_][A-Za-z0-9_]*)");
     public static final String ZERO_DIGEST = "0".repeat(64);
@@ -83,6 +92,28 @@ public final class PolicyCheck {
         for (String n : fieldNames(services)) {
             if (!TABLE.containsKey(n) && !n.startsWith("vendor-")) v.add("S3 " + n + ": unknown service");
         }
+        // S4 (점검 A-02): 로컬 버스 계정은 C15가 렌더링한 파일만 쓴다. 번들 안의 경로(./config/…)나 고정 계정 디렉터리를 붙이지 않는다
+        for (String n : fieldNames(services)) {
+            List<String> vols = texts(services.path(n).path("volumes"));
+            String account = LOCALBUS_ACCOUNT.get(n);
+            if (account != null) {
+                String want = LOCALBUS_RENDER + "/credentials/" + account + ":/etc/iiot-localbus/" + account + ":ro";
+                if (!vols.contains(want)) v.add("S4 " + n + ": local bus account mount must be " + want);
+            }
+            if ("localbus".equals(n) && !vols.contains(LOCALBUS_RENDER + ":/etc/iiot-localbus-render:ro"))
+                v.add("S4 localbus: must mount " + LOCALBUS_RENDER + ":/etc/iiot-localbus-render:ro");
+            for (String vol : vols) {
+                String[] p = vol.split(":");
+                String src = p[0];
+                String dst = p.length > 1 ? p[1] : "";
+                boolean rendered = src.equals(LOCALBUS_RENDER) || src.startsWith(LOCALBUS_RENDER + "/");
+                boolean touches = src.contains("credentials") || src.contains("localbus") || dst.startsWith("/etc/iiot-localbus");
+                if (touches && !rendered && !src.equals("localbus-data"))
+                    v.add("S4 " + n + ": local bus accounts must come from " + LOCALBUS_RENDER + " (C15), not " + src);
+                if (rendered && account != null && !vol.equals(LOCALBUS_RENDER + "/credentials/" + account + ":/etc/iiot-localbus/" + account + ":ro"))
+                    v.add("S4 " + n + ": may mount only its own account " + account + " (" + vol + ")");
+            }
+        }
         JsonNode nets = root.path("networks");
         if (!nets.path("edge-internal").path("internal").asBoolean(false)) v.add("S3 network edge-internal must be internal: true");
         // 허용된 .env 키만 변수로 쓴다 (스펙 00 §9)
@@ -114,6 +145,8 @@ public final class PolicyCheck {
         if (!b.path("version").asText("").matches("\\d+\\.\\d+\\.\\d+")) v.add("B2 version must be x.y.z");
         if (!ContractVersion.CURRENT.equals(b.path("contractVer").asText())) v.add("B3 contractVer must be " + ContractVersion.CURRENT);
         if (!b.path("minAgentVer").asText("").matches("\\d+\\.\\d+\\.\\d+")) v.add("B4 minAgentVer must be x.y.z");
+        else if (compareVersions(b.path("minAgentVer").asText(), MIN_AGENT_VER) < 0)
+            v.add("B4 minAgentVer must be >= " + MIN_AGENT_VER + " (the agent renders the local bus accounts, bundle 3.1.0)");
         if (!new TreeSet<>(texts(b.path("services"))).equals(new TreeSet<>(TABLE.keySet()))) v.add("B5 services must be " + TABLE.keySet());
         String host = b.path("collectorHost").path("image").asText("");
         if (!host.matches(Pattern.quote(BundlePolicy.REGISTRY_VAR + "/" + BundleSpec.COLLECTOR_HOST_REPO) + "@sha256:[0-9a-f]{64}"))
@@ -123,6 +156,35 @@ public final class PolicyCheck {
         if (!DRIVER_TEMPLATE.equals(b.path("driverTemplate").asText())) v.add("B7 driverTemplate must be " + DRIVER_TEMPLATE);
         if (!b.path("cmd").path("version").asText("").matches("\\d+\\.\\d+\\.\\d+")) v.add("B8 cmd.version must be x.y.z");
         if (!CMDLINK_TEMPLATE.equals(b.path("cmdLinkTemplate").asText())) v.add("B9 cmdLinkTemplate must be " + CMDLINK_TEMPLATE);
+        return v;
+    }
+
+    static int compareVersions(String a, String b) {
+        String[] x = a.split("\\."), y = b.split("\\.");
+        for (int i = 0; i < 3; i++) {
+            int c = Integer.compare(Integer.parseInt(x[i]), Integer.parseInt(y[i]));
+            if (c != 0) return c;
+        }
+        return 0;
+    }
+
+    /**
+     * 조립한 번들 디렉터리 검사 (점검 A-02, S3-41). 로컬 버스 계정 파일(credentials, config/localbus)이나 개발용 재정의가 들어 있으면 위반이다.
+     * 계정 비밀번호는 C15가 엣지마다 만든다. 번들에 넣으면 모든 엣지가 같은 값을 쓰게 된다.
+     */
+    public static List<String> checkBundleDir(Path dir) throws java.io.IOException {
+        List<String> v = new ArrayList<>();
+        if (!Files.isDirectory(dir)) return List.of("D0 " + dir + " is not a directory");
+        try (java.util.stream.Stream<Path> s = Files.walk(dir)) {
+            for (Path p : s.sorted().toList()) {
+                String rel = dir.relativize(p).toString().replace('\\', '/');
+                if (rel.isEmpty()) continue;
+                String name = p.getFileName().toString();
+                if (name.equals("credentials") || rel.equals("config/localbus") || rel.startsWith("config/localbus/") || rel.contains("/credentials/"))
+                    v.add("D1 " + rel + ": local bus account files must not be in the bundle (C15 renders them per edge)");
+                if (name.equals("compose.dev.yaml")) v.add("D2 " + rel + ": compose.dev.yaml must not be in the bundle");
+            }
+        }
         return v;
     }
 
@@ -242,9 +304,10 @@ public final class PolicyCheck {
         String bundle = TestkitApplication.arg(a, "bundle", null);
         String template = TestkitApplication.arg(a, "template", null);
         String cmdTemplate = TestkitApplication.arg(a, "cmd-template", null);
+        String dir = TestkitApplication.arg(a, "dir", null);
         if (compose == null) {
             System.err.println("usage: policy-check --compose compose.yaml [--bundle bundle.yaml] [--template config/driver-service.tmpl.yaml]"
-                    + " [--cmd-template config/cmd-links.tmpl.yaml] [--final]");
+                    + " [--cmd-template config/cmd-links.tmpl.yaml] [--dir <bundle directory>] [--final]");
             return 2;
         }
         boolean fin = TestkitApplication.flag(a, "final");
@@ -252,6 +315,7 @@ public final class PolicyCheck {
         if (bundle != null) v.addAll(checkBundleYaml(Files.readString(Path.of(bundle)), fin));
         if (template != null) v.addAll(checkDriverTemplate(Files.readString(Path.of(template))));
         if (cmdTemplate != null) v.addAll(checkCmdLinkTemplate(Files.readString(Path.of(cmdTemplate))));
+        if (dir != null) v.addAll(checkBundleDir(Path.of(dir)));
         v.forEach(System.out::println);
         System.out.println(v.isEmpty() ? "policy check passed: 0 violations" : "policy check FAILED: " + v.size() + " violations");
         return v.isEmpty() ? 0 : 1;

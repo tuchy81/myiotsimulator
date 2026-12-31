@@ -395,7 +395,12 @@ public final class UplinkEngine {
         }
     }
 
-    /** 100ms마다: PUBACK이 기다리고 있으면 커밋한다 (Mosquitto max_inflight_messages 안에서 흐름이 멈추지 않게). */
+    /** 주기 커밋 (엣지 설정 journal.commitMs, 기본 1초. 점검 B-05). 커밋 후크가 PUBACK을 내보낸다. */
+    public void commitTick() {
+        commitJournal();
+    }
+
+    /** commitMs / 10 (기본 100ms)마다: PUBACK이 기다리고 있으면 커밋한다 (Mosquitto max_inflight_messages 안에서 흐름이 멈추지 않게). */
     public void flushLocalAcks() {
         if (localAcks.size() > 0) commitJournal();
     }
@@ -874,8 +879,13 @@ public final class UplinkEngine {
      * 1초마다: 저널 커밋(→ PUBACK) → ack 시간 초과 재전송 → ack 방식 유지 확인 → 혼잡 단계 → 상태 → 지표.
      */
     public void tickSecond() {
+        tickSecond(true);
+    }
+
+    /** commit=false: 저널 커밋은 따로 도는 {@link #commitTick()}이 맡는다 (실행부가 journal.commitMs 간격으로 부른다). */
+    public void tickSecond(boolean commit) {
         long now = clock.getAsLong();
-        commitJournal();
+        if (commit) commitJournal();
         resendTimedOut();
         if (ackMode && online() && trackedSinceAck > 0 && now - Math.max(lastAckMs, onlineSinceMs) > flow.ackFallbackMs()) {
             ackMode = false;

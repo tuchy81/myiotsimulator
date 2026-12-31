@@ -71,6 +71,7 @@ public class UplinkRuntime implements HealthIndicator {
     @Value("${uplink.journal.retain-hours}") int retainHours;
     @Value("${uplink.journal.replay-factor}") int replayFactor;
     @Value("${uplink.journal.rewind-seconds}") int rewindSeconds;
+    @Value("${uplink.journal.commit-ms:1000}") long commitMs;
     @Value("${uplink.journal.max-bytes}") long maxBytes;
     @Value("${uplink.journal.replay-min-rate}") double replayMinRate;
     @Value("${uplink.test-seq-skip-every}") int seqSkipEvery;
@@ -128,9 +129,20 @@ public class UplinkRuntime implements HealthIndicator {
         t.start();
 
         engineExec.scheduleWithFixedDelay(() -> safe(engine::replayStep), 100, 100, TimeUnit.MILLISECONDS);
-        engineExec.scheduleWithFixedDelay(() -> safe(engine::flushLocalAcks), 100, 100, TimeUnit.MILLISECONDS);
-        engineExec.scheduleWithFixedDelay(() -> safe(engine::tickSecond), 1, 1, TimeUnit.SECONDS);
+        // 저널 커밋 간격 = 엣지 설정 journal.commitMs (IIOT_JOURNAL_COMMIT_MS, 기본 1000, 하한 100. 점검 B-05).
+        // 로컬 버스 PUBACK이 기다릴 때의 커밋은 그 1/10 간격이다 (기본 100ms). 500건·PUBACK 50건 즉시 커밋은 그대로다
+        long commit = commitInterval(commitMs);
+        long flush = Math.max(10, commit / 10);
+        log.info("journal commit every {} ms (pending local PUBACK: every {} ms)", commit, flush);
+        engineExec.scheduleWithFixedDelay(() -> safe(engine::flushLocalAcks), flush, flush, TimeUnit.MILLISECONDS);
+        engineExec.scheduleWithFixedDelay(() -> safe(engine::commitTick), commit, commit, TimeUnit.MILLISECONDS);
+        engineExec.scheduleWithFixedDelay(() -> safe(() -> engine.tickSecond(false)), 1, 1, TimeUnit.SECONDS);
         engineExec.scheduleWithFixedDelay(() -> safe(engine::maintain), 5, 30, TimeUnit.SECONDS);
+    }
+
+    /** journal.commitMs → 커밋 간격(ms). 계약 검증기의 하한(100)보다 작거나 잘못된 값은 100으로 올린다. */
+    static long commitInterval(long commitMs) {
+        return Math.max(100, commitMs);
     }
 
     /** 준비 상태: 저널이 열렸고 로컬 버스에 붙었다. 사이트 브로커 끊김은 정상 동작(HOLD)이므로 보지 않는다. */

@@ -3,6 +3,7 @@ package com.myiot.site.console;
 import jakarta.servlet.DispatcherType;
 import java.util.ArrayList;
 import java.util.List;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -15,13 +16,16 @@ import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.userdetails.User;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
+import org.springframework.security.crypto.factory.PasswordEncoderFactories;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.provisioning.InMemoryUserDetailsManager;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.security.web.context.SecurityContextRepository;
 
 /**
- * 세션 로그인과 역할 (스펙 04 §8.1·8.2, CONVENTIONS §6: 개발은 설정 파일 사용자, 운영은 Keycloak OIDC).
+ * 세션 로그인과 역할 (스펙 04 §8.1·8.2, CONVENTIONS §6: 개발은 설정 파일 사용자, 운영은 Keycloak OIDC — OIDC 연동은 B07, 그때까지는
+ * 운영 설치도 설정 파일 사용자를 쓰되 해시로만 받는다).
  * 역할 admin > operator > viewer는 하위 권한을 함께 부여해 표현한다.
  * 규칙: 읽기(GET)는 viewer, 변경은 화면별 최소 역할(D1·D5·D6·D9 admin, D3·D4·D7·D8·D10 operator).
  * v1.1: 어긋남 되돌리기·retained 삭제·세션 큐 비우기(/api/broker/**)는 admin, 메시지 흐름 추적 시작·중지(/api/edges/{edge}/trace)는 operator.
@@ -62,15 +66,41 @@ public class SecurityConfig {
     }
 
     @Bean
-    UserDetailsService users(ConsoleProperties props) {
+    UserDetailsService users(ConsoleProperties props, @Value("${console.install-profile:prod}") String installProfile) {
+        return new InMemoryUserDetailsManager(parseUsers(props.users(), "dev".equals(installProfile)));
+    }
+
+    /** 운영 설치에서 받지 않는 비밀번호: 개발 계정 값과 흔한 기본값. 해시로 줘도 이 값이면 거부한다. */
+    static final List<String> WEAK_PASSWORDS = List.of("admin", "operator", "viewer", "password", "changeme", "public");
+
+    /**
+     * 설정 파일 사용자 {@code 이름:비밀번호:역할}. 비밀번호가 {@code {bcrypt}…}처럼 {@code {id}}로 시작하면 해시로 본다(Spring Security의 위임 인코더).
+     * 개발 설치(IIOT_INSTALL_PROFILE=dev)는 평문 개발 계정을 그대로 쓴다. 그 밖(운영 설치)에서는 평문 비밀번호와, 해시라도 개발 계정의
+     * 비밀번호(이름과 같은 값, admin 등)인 사용자가 있으면 기동을 거부한다 (점검 A-04, AUDIT §5.3. 설치 도구 render.py도 같은 규칙으로 거부한다).
+     */
+    static List<UserDetails> parseUsers(List<String> users, boolean dev) {
         List<UserDetails> list = new ArrayList<>();
-        for (String u : props.users()) {
-            String[] p = u.split(":", 3);
-            int rank = RANK.indexOf(p[2]);
-            if (rank < 0) throw new IllegalArgumentException("unknown role in " + u);
-            list.add(User.withUsername(p[0]).password("{noop}" + p[1]).roles(RANK.subList(0, rank + 1).toArray(String[]::new)).build());
+        PasswordEncoder enc = PasswordEncoderFactories.createDelegatingPasswordEncoder();
+        for (String u : users == null ? List.<String>of() : users) {
+            int a = u.indexOf(':'), b = u.lastIndexOf(':');
+            if (a <= 0 || b <= a + 1 || b == u.length() - 1) throw new IllegalArgumentException("console.users 항목은 이름:비밀번호:역할 이어야 합니다");
+            String name = u.substring(0, a), secret = u.substring(a + 1, b), role = u.substring(b + 1);
+            int rank = RANK.indexOf(role);
+            if (rank < 0) throw new IllegalArgumentException("unknown role for console user " + name + ": " + role);
+            boolean hashed = secret.startsWith("{") && secret.indexOf('}') > 1 && !secret.startsWith("{noop}");
+            if (!dev) {
+                if (!hashed) throw new IllegalStateException("console user " + name + ": 평문 비밀번호는 개발 설치(IIOT_INSTALL_PROFILE=dev)에서만 쓸 수 있습니다. "
+                        + "운영 설치는 secretsFile의 CONSOLE_USERS에 {bcrypt} 해시로 주세요");
+                List<String> weak = new ArrayList<>(WEAK_PASSWORDS);
+                weak.add(name);
+                for (String w : weak) {
+                    if (enc.matches(w, secret)) throw new IllegalStateException("console user " + name + ": 개발 계정·기본값 비밀번호는 운영 설치에서 쓸 수 없습니다");
+                }
+            }
+            list.add(User.withUsername(name).password(hashed ? secret : "{noop}" + secret).roles(RANK.subList(0, rank + 1).toArray(String[]::new)).build());
         }
-        return new InMemoryUserDetailsManager(list);
+        if (list.isEmpty()) throw new IllegalStateException("console.users 가 비어 있습니다 (로그인할 사용자가 없다)");
+        return list;
     }
 
     @Bean

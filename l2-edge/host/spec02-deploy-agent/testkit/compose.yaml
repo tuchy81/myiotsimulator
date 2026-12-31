@@ -24,7 +24,7 @@ services:
       retries: 10
 
   mock-est:
-    image: iiot/mock-est:dev
+    image: iiot/mock-est:${KIT_TAG:-dev}
     build:
       context: ../../../..
       dockerfile: l2-edge/host/spec02-deploy-agent/Dockerfile
@@ -45,7 +45,7 @@ services:
         aliases: [est.p03.local]
 
   edge-host:
-    image: iiot/edge-host:dev
+    image: iiot/edge-host:${KIT_TAG:-dev}
     build:
       context: ../../../..
       dockerfile: l2-edge/host/spec02-deploy-agent/Dockerfile

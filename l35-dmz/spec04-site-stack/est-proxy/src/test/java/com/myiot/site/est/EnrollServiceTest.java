@@ -69,6 +69,8 @@ class EnrollServiceTest {
             return certs.values().stream().anyMatch(c -> c.edgeNodeId().equals(edge) && c.revokedAt() == null && c.notAfter() > now);
         }
         public CertRow findCert(String serial) { return certs.get(serial); }
+        final java.util.Set<String> banned = new java.util.HashSet<>();
+        public boolean isBanned(String edge) { return banned.contains(edge); }
         public void saveCert(String serial, String edge, String subject, long nb, long na, String via) { certs.put(serial, new CertRow(serial, edge, na, null)); }
         public void markEnrolled(String edge) { edges.computeIfPresent(edge, (k, v) -> new Edge(k, v.groupId(), "ENROLLED")); }
         final List<Event> rows = new ArrayList<>();
@@ -221,6 +223,26 @@ class EnrollServiceTest {
         // 비활성 엣지
         reg.edges.put(E, new Registry.Edge(E, G, "DISABLED"));
         assertEquals(403, status(() -> svc.reenroll(second, csr, null)));
+    }
+
+    /** 점검 A-03: 접속 금지 중에는 살아 있는 인증서로도 갱신할 수 없고, 토큰 등록은 된다. */
+    @Test
+    void reenrollIsRefusedWhileEdgeIsBannedButTokenEnrollStillWorks() {
+        X509Certificate first = svc.enroll(reg.addToken(E, now.get() + DAY), csr(ec(), "CN=" + E, null), null);
+        reg.banned.add(E);
+        int certs = reg.certs.size();
+        EstException ex = assertThrows(EstException.class, () -> svc.reenroll(first, csr(ec(), "CN=" + E, null), "10.0.0.7"));
+        assertEquals(403, ex.status);
+        assertEquals("reenroll:BANNED:403", reg.events.get(reg.events.size() - 1));
+        assertEquals("10.0.0.7", reg.rows.get(reg.rows.size() - 1).remoteAddr());
+        assertEquals(certs, reg.certs.size()); // 새 인증서가 나가지 않았다
+        // 재발급 흐름: 콘솔이 옛 인증서를 폐기하고 새 토큰을 낸다 → simpleenroll은 금지 중에도 된다
+        reg.certs.replaceAll((k, v) -> new Registry.CertRow(v.serial(), v.edgeNodeId(), v.notAfter(), now.get()));
+        X509Certificate fresh = svc.enroll(reg.addToken(E, now.get() + DAY), csr(ec(), "CN=" + E, null), null);
+        assertEquals(403, status(() -> svc.reenroll(fresh, csr(ec(), "CN=" + E, null), null))); // 콘솔 sweep이 풀기 전까지는 여전히 거부
+        // 금지가 풀리면 갱신이 다시 된다
+        reg.banned.clear();
+        assertNotNull(svc.reenroll(fresh, csr(ec(), "CN=" + E, null), null));
     }
 
     @Test

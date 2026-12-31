@@ -23,10 +23,20 @@ usage() {
   apply                          카탈로그 적용 (콘솔 API 의 /api/install/apply)
   onboard <SITE> [-o 파일]       사이트 온보딩 후 접속 패키지(JSON)를 받는다 (기본: 표준 출력)
   check [옵션…]                  카탈로그 검사기 (testkit catalog-check). 차이가 있으면 종료 코드 1
-  testkit <명령> [옵션…]         시험 키트 실행 (raw-gen, cmd-pub, catalog-check)
+  testkit <명령> [옵션…]         시험 키트 실행. 명령별 옵션은 ./iiot-kafka testkit help
+        raw-gen         브리지를 흉내 내 iiot.raw·birth·lifecycle·health 에 레코드를 쓴다
+        cmd-pub         개발 키로 서명한 명령을 iiot.cmd.request.{site} 에 쓴다 (--dev 필수)
+        catalog-check   클러스터와 카탈로그의 차이 (check 와 같다. --offline --production 은 파일 규칙만)
+        jid-check       엣지 journal-inspect 의 jid 목록과 iiot.raw.{site} 의 jid 헤더를 대조한다 (B02 유실 판정).
+                        예: ./iiot-kafka testkit jid-check --site HHI-D01-P03 --edge WELD-EDGE-012 --jids - < jids.txt
+                        빠진 jid 가 있으면 종료 코드 1, 없으면 0, 오류 2
   status                         컨테이너 상태
   logs [서비스]                  로그
   down [-v]                      내린다 (-v: 볼륨까지 지움)
+  help                           이 사용법
+
+CLI 에 없는 것: 사이트 중지·재개·폐기. 승인자와 확인 절차가 있어 콘솔에서만 한다 — '사이트 온보딩'(K4) 화면, 또는
+  API POST /api/sites/{site}/stop, POST /api/sites/{site}/resume, DELETE /api/sites/{site} (폐기는 admin, 중지한 사이트만).
 
 환경변수: CONSOLE_URL (기본 http://localhost:<consoleUiPort>), CONSOLE_USER/CONSOLE_PASSWORD (기본 admin/admin)
   install/render 때: IIOT_CATALOG_DIR_HOST (카탈로그 디렉터리. 기본 ../catalog — 콘솔이 sites.yaml 을 여기에 쓴다),
@@ -274,5 +284,6 @@ case "$cmd" in
     need_env; dc logs --tail=200 "$@" ;;
   down)
     need_env; dc --profile tools --profile schema down "$@" ;;
+  help|--help|-h) usage ;;
   *) usage ;;
 esac

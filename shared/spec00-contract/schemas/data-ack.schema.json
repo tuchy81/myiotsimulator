@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "iiot/v1/{G}/{E}/data/ack (B02, 계약 1.1)",
+  "title": "iiot/v1/{G}/{E}/data/ack (B02, 계약 1.1 도입, 2.0 유지)",
   "type": "object",
   "required": [
     "v",

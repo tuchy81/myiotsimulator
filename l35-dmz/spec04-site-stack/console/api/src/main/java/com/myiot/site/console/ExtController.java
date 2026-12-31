@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.*;
 /**
  * D9 예외 소스 (스펙 04 §7, §8.2): ext 계정(브로커 내장 DB), 접두어, 매핑(JSON 경로 → 태그, 타입, 단위).
  * 소스 하나 = ext 계정 하나 = 가상 엣지 하나(EXT-{이름}-01). 등록·변경하면 ACL을 다시 적용한다(가상 엣지별 규칙).
+ * 중지(enabled=false)하면 계정을 EMQX banned(username)로 막고 접속 중인 세션을 끊는다. 재개하면 금지를 푼다 (점검 B-17).
  * 어댑터는 /api/internal/ext-sources 에서 매핑을 가져간다.
  */
 @RestController
@@ -88,16 +89,27 @@ public class ExtController {
             mapping = Json.writeString(b.mapping());
         }
         boolean enabled = b.enabled() == null ? (Boolean) cur.get("enabled") : b.enabled();
+        boolean newPassword = b.password() != null && !b.password().isBlank();
+        // 입력 검사는 모두 DB·브로커를 건드리기 전에 한다 (점검 B-17: 비밀번호가 짧아 400인데 다른 값은 이미 저장되는 일이 없게)
+        if (newPassword && b.password().length() < 8) throw new IllegalArgumentException("password는 8자 이상이어야 합니다");
+        String username = (String) cur.get("username");
         db.update("update ext_source set device_id = ?, enabled = ?, mapping = ? where name = ?", deviceId, enabled, mapping, name);
-        if (b.password() != null && !b.password().isBlank()) {
-            if (b.password().length() < 8) throw new IllegalArgumentException("password는 8자 이상이어야 합니다");
-            emqx.put("/authentication/{id}/users/{u}", Map.of("password", b.password()), AUTHN, cur.get("username"));
-        }
+        if (newPassword) emqx.put("/authentication/{id}/users/{u}", Map.of("password", b.password()), AUTHN, username);
+        String broker = "";
         if (enabled != (Boolean) cur.get("enabled")) {
-            // 중지: 계정은 두고 가상 엣지 규칙만 뺀다 + 접속을 끊는다. 어댑터는 enabled=false인 소스를 버린다.
+            if (enabled) {
+                // 재개: 계정 접속 금지를 풀고 가상 엣지 규칙을 다시 넣는다
+                unbanAccount(username);
+            } else {
+                // 중지 (점검 B-17): 계정은 지우지 않고(비밀번호 보존) EMQX banned(username)로 비활성 → 접속 중인 세션을 끊는다 → 가상 엣지 규칙을 뺀다.
+                // 어댑터는 enabled=false인 소스를 버린다.
+                boolean banned = banAccount(username);
+                int kicked = kickAccount(username);
+                broker = " accountDisabled=" + banned + " kicked=" + kicked;
+            }
             reapplyAcl(auth.getName());
         }
-        AuditService.detail(name, "ext source updated enabled=" + enabled);
+        AuditService.detail(name, "ext source updated enabled=" + enabled + broker);
         return view(db.row("select * from ext_source where name = ?", name));
     }
 
@@ -110,6 +122,8 @@ public class ExtController {
         } catch (RuntimeException ignored) {
             // 계정이 이미 없으면 넘어간다
         }
+        kickAccount((String) cur.get("username")); // 계정을 지워도 이미 붙은 세션은 남으므로 끊는다
+        unbanAccount((String) cur.get("username")); // 중지 상태에서 지운 소스의 금지 항목을 남기지 않는다 (같은 이름으로 다시 등록할 수 있게)
         db.update("delete from ext_source where name = ?", name);
         reapplyAcl(auth.getName());
         AuditService.detail(name, "ext source deleted");
@@ -122,6 +136,52 @@ public class ExtController {
         if (n == null) return Map.of("reachable", false, "mqttConnected", false, "stateOnline", false, "sources", List.of(),
                 "message", props.ext().enabled() ? "어댑터 관리 API에 닿지 않습니다" : "ext.enabled=false (어댑터를 설치하지 않음)");
         ((com.fasterxml.jackson.databind.node.ObjectNode) n).put("reachable", true);
+        return n;
+    }
+
+    /** ext 계정 비활성: EMQX 내장 DB 사용자에는 사용 중지 값이 없어 banned(username)로 막는다. 이미 있으면 그대로 성공. */
+    private boolean banAccount(String username) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("as", "username");
+        body.put("who", username);
+        body.put("by", "site-console");
+        body.put("reason", "ext source stopped");
+        try {
+            emqx.post("/banned", body);
+            return true;
+        } catch (org.springframework.web.client.HttpClientErrorException e) {
+            return e.getStatusCode().value() == 400 && e.getResponseBodyAsString().contains("ALREADY");
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    private void unbanAccount(String username) {
+        try {
+            emqx.delete("/banned/{as}/{who}", "username", username);
+        } catch (org.springframework.web.client.HttpClientErrorException.NotFound e) {
+            // 금지 항목이 없다 (중지한 적이 없는 소스)
+        } catch (RuntimeException e) {
+            throw new IllegalStateException("ext 계정 접속 금지를 풀지 못했습니다 (" + username + "): " + e.getMessage());
+        }
+    }
+
+    /** 그 계정으로 붙어 있는 세션을 모두 끊는다. 끊은 수. 브로커에 닿지 않으면 0. */
+    private int kickAccount(String username) {
+        int n = 0;
+        try {
+            JsonNode clients = emqx.get("/clients?username={u}&limit=100", username);
+            for (JsonNode c : clients.path("data")) {
+                try {
+                    emqx.delete("/clients/{id}", c.path("clientid").asText());
+                    n++;
+                } catch (RuntimeException ignored) {
+                    // 그 사이 끊겼다
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // 브로커 불통: 금지 항목과 ACL로 막는다
+        }
         return n;
     }
 

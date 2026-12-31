@@ -1,0 +1,38 @@
+[32m#[0m iiot-agent --help
+iiot-agent — IIoT 엣지 배포 모듈 (C15)
+
+사용법: iiot-agent [--root DIR] [--dev] <명령> [옵션]
+
+등록
+  preflight [--pack -|FILE] [--registry H --ra URL] [--json]   사전 점검 (30 = 실패 항목 있음)
+  enroll --pack -|FILE [--plain-http] [간격 옵션]                  꾸러미로 등록 (10, 11, 12, 20, 30)
+  enroll --edge ID --registry H --ra URL [--token T]              예전 방식 (토큰은 표준 입력으로도 받는다)
+  reenroll --pack -|FILE                                          같은 ID 로 인증서 재발급 (10, 11, 12)
+  unenroll [--purge] [--yes]                                      등록 해제 (33 = 확인 문구 불일치)
+조회
+  status [--json] [--watch]                                       상태 (0 정상, 1 저하)
+  ui [--once]                                                     대시보드 (터미널이 아니거나 --once 면 글자로 한 번)
+  cert show [--json]                                              인증서
+  config show [--rendered]                                        적용 중인 엣지 설정, .env, 렌더링 결과
+  logs [서비스] [-f] [--tail N]                                    에이전트(서비스 생략) 또는 컨테이너 로그
+  driver ls [--json] | driver show NAME                           수집 드라이버 팩
+  cmdlink ls [--json] | cmdlink show NAME                         명령 링크 팩 (B16-4)
+  diag --out FILE                                                 진단 묶음 (꾸러미·토큰·키는 넣지 않는다)
+변경 (감사 기록 /var/log/iiot-agent-audit.log)
+  sync [--check] [--retry-failed]                                 지금 동기화 (0, 20, 21, 23 / --check: 0 변경 없음, 1 변경 있음, 20)
+  rollback                                                        직전 릴리스로 (0, 22, 23)
+  renew [--if-due] [--rekey]                                      인증서 지금 갱신 (0, 12, 23, 24)
+  endpoint set [--registry H] [--ra URL]                          사이트 주소 변경 (31 = 검증 실패)
+  local cmd-switch on|off|show                                    로컬 명령 스위치 (32 = 원격 세션)
+  driver rollback NAME                                            그 드라이버만 직전 버전으로 (22)
+  driver install --file PACK.tgz --dev                            무서명 로컬 설치 (개발 빌드 전용)
+  cmdlink rollback NAME                                           그 명령 링크만 직전 버전으로 (22)
+  cmdlink install --file PACK.tgz --dev                           무서명 명령 링크 로컬 설치 (개발 빌드 전용)
+데몬
+  run                                                             systemd 가 실행
+  version
+
+공통 옵션
+  --root DIR   /etc/iiot, /opt/iiot, /var/lib/iiot, /run/iiot 의 접두 디렉터리 (시험용, 환경변수 IIOT_ROOT)
+  --dev        개발 모드: PEM 파일 키, 사설 CA, 평문 HTTP 레지스트리 허용 (환경변수 IIOT_DEV=1). 운영 빌드는 거부한다
+[2m(종료 코드 2)[0m

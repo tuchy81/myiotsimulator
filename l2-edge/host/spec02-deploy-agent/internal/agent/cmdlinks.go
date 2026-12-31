@@ -241,6 +241,7 @@ func (a *Agent) CmdLinkRollback(ctx context.Context, name string) error {
 	}
 	st.MarkCmdLinkFailed(name, cur)
 	st.Pair = p
+	st.ClearAppliedFailures()
 	if st.PrevCmdLinks == nil {
 		st.PrevCmdLinks = map[string]string{}
 	}

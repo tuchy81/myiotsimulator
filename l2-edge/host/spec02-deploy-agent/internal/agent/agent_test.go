@@ -53,6 +53,8 @@ type fakeDocker struct {
 	order      []string // 호출 순서 ("up", "signal") — SIGHUP 이 up 앞인지 본다 (B16-7)
 	execs      []string // docker exec 기록
 	execCode   int      // mosquitto_sub 종료 코드 (0 이면 27 = 시간 초과로 본다)
+	restartErr error    // 있으면 Restart 가 실패한다 (감사 B-02)
+	raws       []string // Raw 호출 기록 (unenroll --purge 의 볼륨 삭제)
 }
 
 type composeFile struct {
@@ -142,6 +144,21 @@ func (f *fakeDocker) ComposeUp(ctx context.Context, p dockerx.Project, wait int)
 	if err != nil {
 		return err
 	}
+	// 점검 A-02: 모든 up (첫 적용 포함) 앞에 기본 계정 파일이 0644 일반 파일로 있어야 한다.
+	// 없으면 Docker 가 bind 경로에 디렉터리를 만들어 그 계정이 꺼진다.
+	for _, acct := range []string{"c03", "c04", "c05"} {
+		fi, err := os.Stat(filepath.Join(p.Dir, "render", "localbus", "credentials", acct))
+		if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm() != 0o644 {
+			return fmt.Errorf("compose up before localbus credential %s was rendered: %v", acct, err)
+		}
+	}
+	for svc := range cf.Services {
+		if n := strings.TrimPrefix(svc, "collector-"); n != svc {
+			if fi, err := os.Stat(filepath.Join(p.Dir, "render", "localbus", "credentials", "c01-"+n)); err != nil || !fi.Mode().IsRegular() {
+				return fmt.Errorf("compose up before localbus credential c01-%s was rendered: %v", n, err)
+			}
+		}
+	}
 	if f.svcHash == nil {
 		f.svcHash = map[string]string{}
 	}
@@ -223,6 +240,9 @@ func (f *fakeDocker) Containers(ctx context.Context) ([]dockerx.Container, error
 }
 
 func (f *fakeDocker) Restart(ctx context.Context, id string) error {
+	if f.restartErr != nil {
+		return f.restartErr
+	}
 	f.restarted = append(f.restarted, id)
 	for i := range f.cs {
 		if f.cs[i].ID == id {
@@ -265,6 +285,10 @@ func (f *fakeDocker) Raw(ctx context.Context, args ...string) ([]byte, error) {
 			return []byte("2.29.7\n"), nil
 		}
 		return []byte(f.composeVer), nil
+	}
+	f.raws = append(f.raws, strings.Join(args, " "))
+	if len(args) >= 2 && args[0] == "volume" && args[1] == "ls" {
+		return []byte("iiot-edge_cmd-data\niiot-edge_localbus-data\nother_vol\n"), nil
 	}
 	return []byte("fake " + strings.Join(args, " ")), nil
 }
@@ -323,6 +347,8 @@ func newEnv(t *testing.T) *env {
 	a.Docker = d
 	a.Log = log.New(io.Discard, "", 0)
 	a.HealthPoll = 10 * time.Millisecond
+	// 원격 세션 판별이 시험을 돌리는 세션(SSH 등)에 좌우되지 않게 빈 /proc·/run 을 준다
+	a.RemoteProbe = RemoteProbe{ProcDir: t.TempDir(), RunDir: t.TempDir(), Pid: 100}
 	return &env{t: t, a: a, d: d, reg: reg, est: em, estURL: ts.URL, cosign: cosign, c: &oci.Client{PlainHTTP: true}}
 }
 

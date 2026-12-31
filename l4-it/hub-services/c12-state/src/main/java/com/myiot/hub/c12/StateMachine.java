@@ -18,6 +18,8 @@ import java.util.TreeMap;
  *   <li>장치: DBIRTH → ONLINE, DDEATH → OFFLINE, 엣지 OFFLINE 이면 장치도 OFFLINE.</li>
  * </ul>
  * 실효 상태(state, reason)가 바뀐 레코드만 돌려준다 (iiot.device.state 로 낼 것).
+ * <p>발행 확인 (B-10): 돌려준 레코드는 "낼 것"일 뿐이다. 발행이 확인되면 {@link #confirm}, 실패하면 {@link #rollback} 을 부른다.
+ * rollback 은 "마지막으로 낸 상태"를 확인된 값으로 되돌리므로 다음 사건이나 다음 tick 에서 같은 변경이 다시 나온다 (발행 실패로 변경이 사라지지 않는다).
  */
 public final class StateMachine {
     public static final long HEALTH_TIMEOUT_MS = 180_000;
@@ -30,6 +32,10 @@ public final class StateMachine {
         String emittedState;
         String emittedReason;
         long since;
+        /** 발행이 확인된 마지막 값 (emitted* 는 발행을 시도한 값). */
+        String confirmedState;
+        String confirmedReason;
+        long confirmedSince;
     }
 
     static final class Edge {
@@ -45,6 +51,9 @@ public final class StateMachine {
         String emittedState;
         String emittedReason;
         long since;
+        String confirmedState;
+        String confirmedReason;
+        long confirmedSince;
 
         Edge(String site, String id) {
             this.site = site;
@@ -123,19 +132,18 @@ public final class StateMachine {
                 e.base = StateRecord.ONLINE;
                 e.reason = "HEALTH";
             }
-            if (e.reason != null && !e.reason.startsWith("DEGRADED")) {
-                for (Dev d : e.devices.values()) {
-                    if ("HEALTH_TIMEOUT".equals(d.reason)) {
-                        d.base = StateRecord.ONLINE;
-                        d.reason = "HEALTH";
-                    }
+            // 헬스가 다시 왔다 = 엣지가 살아 있다. 엣지가 ONLINE 이든 DEGRADED 든 무수신으로 내렸던 장치는 되살린다 (B-11)
+            for (Dev d : e.devices.values()) {
+                if ("HEALTH_TIMEOUT".equals(d.reason)) {
+                    d.base = StateRecord.ONLINE;
+                    d.reason = "HEALTH";
                 }
             }
         }
         return emit(e, now);
     }
 
-    /** 헬스 180초 무수신 판정. 주기적으로 부른다. */
+    /** 헬스 180초 무수신 판정. 주기적으로 부른다. 발행에 실패해 되돌린(rollback) 변경도 여기서 다시 나온다. */
     public synchronized List<StateRecord> tick(long now) {
         List<StateRecord> out = new ArrayList<>();
         for (Edge e : edges.values()) {
@@ -148,10 +156,50 @@ public final class StateMachine {
                         d.reason = "HEALTH_TIMEOUT";
                     }
                 }
-                out.addAll(emit(e, now));
             }
+            out.addAll(emit(e, now));   // 바뀐 것만 나온다
         }
         return out;
+    }
+
+    /** 발행이 확인된 레코드를 "마지막으로 낸 상태"로 굳힌다. */
+    public synchronized void confirm(List<StateRecord> published) {
+        if (published == null) return;
+        for (StateRecord r : published) {
+            Edge e = edges.get(r.site() + "/" + r.edgeNodeId());
+            if (e == null) continue;
+            if (r.deviceId() == null) {
+                e.confirmedState = r.state();
+                e.confirmedReason = r.reason();
+                e.confirmedSince = r.since();
+            } else {
+                Dev d = e.devices.get(r.deviceId());
+                if (d == null) continue;
+                d.confirmedState = r.state();
+                d.confirmedReason = r.reason();
+                d.confirmedSince = r.since();
+            }
+        }
+    }
+
+    /** 발행에 실패한 레코드: "마지막으로 낸 상태"를 확인된 값으로 되돌린다 → 다음 사건·tick 에서 다시 낸다. */
+    public synchronized void rollback(List<StateRecord> failed) {
+        if (failed == null) return;
+        for (StateRecord r : failed) {
+            Edge e = edges.get(r.site() + "/" + r.edgeNodeId());
+            if (e == null) continue;
+            if (r.deviceId() == null) {
+                e.emittedState = e.confirmedState;
+                e.emittedReason = e.confirmedReason;
+                e.since = e.confirmedSince;
+            } else {
+                Dev d = e.devices.get(r.deviceId());
+                if (d == null) continue;
+                d.emittedState = d.confirmedState;
+                d.emittedReason = d.confirmedReason;
+                d.since = d.confirmedSince;
+            }
+        }
     }
 
     /** 점검 표시 켜기·끄기 (REST). 모르는 엣지면 null. */
@@ -173,9 +221,9 @@ public final class StateMachine {
             d.base = base;
             d.reason = r.reason();
             d.lastSeen = r.lastSeen();
-            d.emittedState = r.state();
-            d.emittedReason = r.reason();
-            d.since = r.since();
+            d.emittedState = d.confirmedState = r.state();
+            d.emittedReason = d.confirmedReason = r.reason();
+            d.since = d.confirmedSince = r.since();
         } else {
             e.base = base;
             e.reason = "MAINTENANCE".equals(r.reason()) ? "RESTORED" : r.reason();   // 점검 중에 저장된 것은 바탕 사유를 모른다
@@ -184,9 +232,9 @@ public final class StateMachine {
             e.maintenance = r.maintenance();
             e.maintenanceReason = r.maintenanceReason();
             e.health = r.health() == null ? Map.of() : r.health();
-            e.emittedState = r.state();
-            e.emittedReason = r.reason();
-            e.since = r.since();
+            e.emittedState = e.confirmedState = r.state();
+            e.emittedReason = e.confirmedReason = r.reason();
+            e.since = e.confirmedSince = r.since();
         }
     }
 

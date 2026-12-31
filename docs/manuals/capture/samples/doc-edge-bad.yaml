@@ -1,0 +1,29 @@
+# 매뉴얼 캡처용: 스키마 위반이 일부러 들어 있는 계약 2.0 설정 (게시되지 않는다)
+apiVersion: iiot/v2
+kind: EdgeConfig
+edgeNodeId: DOC-EDGE-901
+groupId: HHI-D01-P03
+ring: ring-25
+brokerUrl: mqtts://mqtt.p03.local:8883
+profiles: [core, cmd]
+drivers:
+  - name: opcua
+commandLinks:
+  - name: opcua
+devices:
+  - deviceId: PLC-07
+    connector: opcua
+    endpoint: opc.tcp://10.20.3.17:4840
+    scanIntervalMs: 50
+    params: { security: basic256sha256, speed: fast }
+    tags:
+      - { tag: weld/current, type: Float, engUnit: A, addr: 'DB10.Weld.Current' }
+    command:
+      link: opcua
+      base: '%DW500'
+      whitelist: [ { commandCode: 1201, tag: weld/current, min: 80.0, max: 320.0 } ]
+  - deviceId: PUMP-01
+    connector: modbus
+    endpoint: 10.0.0.5:502
+    tags:
+      - { tag: pump/flow, type: Float, addr: '40001' }

@@ -65,7 +65,8 @@ echo "[6/8] 디렉터리와 신뢰 앵커"
 install -d -m 0755 /etc/iiot /etc/iiot/trust /etc/iiot/certs /etc/iiot/local /opt/iiot /var/lib/iiot /var/lib/iiot/buffer
 install -m 0644 "$TRUST_DIR/cosign.pub" /etc/iiot/trust/cosign.pub
 install -m 0644 "$TRUST_DIR/ca-roots.pem" /etc/iiot/trust/ca-roots.pem
-echo enabled > /etc/iiot/local/cmd-switch
+# 로컬 명령 스위치는 꺼진 채 출고한다 (감사 A-01). 이미 있으면 건드리지 않는다. 현장 콘솔에서만 켠다: iiot-agent local cmd-switch on
+[ -e /etc/iiot/local/cmd-switch ] || echo disabled > /etc/iiot/local/cmd-switch
 # /var/lib/iiot/buffer 는 전용 파티션이어야 한다 (아키텍처 §6.4). 설치 단계에서 만들었는지 확인
 mountpoint -q /var/lib/iiot/buffer || echo "경고: /var/lib/iiot/buffer 가 전용 파티션이 아니다" >&2
 

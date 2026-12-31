@@ -1,0 +1,4 @@
+[32m#[0m integration/edges.sh ls
+EDGE                 IDX  EDGE-HOST  EQUIP-HOST PLC-IP         SIM-UI  RING
+WELD-EDGE-013        1    running    running    10.211.1.10    8191    ring-25
+[2m(종료 코드 0)[0m

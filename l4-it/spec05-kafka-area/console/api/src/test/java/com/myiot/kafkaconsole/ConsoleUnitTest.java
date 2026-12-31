@@ -479,4 +479,49 @@ class ConsoleUnitTest {
         assertEquals("REASON_REQUIRED", code(() -> ConfirmTokens.requireReason(" ")));
         ConfirmTokens.requireReason("재처리");
     }
+
+    // ---------- 점검 보고서 2026-12-31: B-13, X30 ③·⑤ ----------
+
+    /** B-13: K8 미매핑은 C09 가 쓰는 unmappedMetrics 헤더(쉼표 목록)로 묶는다. 예전처럼 sourceMetric 만 보면 모두 "(메트릭 미상)" 이 된다. */
+    @Test
+    void unmappedSummaryGroupsByTheHeaderC09Writes() {
+        assertEquals("unmappedMetrics", com.myiot.kafkaconsole.records.DlqService.UNMAPPED_METRICS);
+        assertEquals(List.of("weld/voltage", "weld/wire_speed", "alias:7"),
+                com.myiot.kafkaconsole.records.DlqService.groupKeys("unmapped",
+                        Map.of("unmappedMetrics", "weld/voltage,weld/wire_speed, alias:7,weld/voltage", "unmappedReason", "NO_BINDING")));
+        assertEquals(List.of("weld/old"), com.myiot.kafkaconsole.records.DlqService.groupKeys("unmapped", Map.of(KafkaHeaderNames.SOURCE_METRIC, "weld/old")),
+                "헤더가 없는 옛 레코드는 sourceMetric");
+        assertEquals(List.of(com.myiot.kafkaconsole.records.DlqService.NO_METRIC), com.myiot.kafkaconsole.records.DlqService.groupKeys("unmapped", Map.of()));
+        // DLQ 는 사유 하나 (C09 는 raw 레코드 1건에 DLQ 1건, 위반 메트릭 목록은 sourceMetric 헤더)
+        assertEquals(List.of("E_TYPE"), com.myiot.kafkaconsole.records.DlqService.groupKeys("dlq",
+                Map.of(KafkaHeaderNames.DLQ_REASON, "E_TYPE", KafkaHeaderNames.SOURCE_METRIC, "a,b")));
+        assertEquals(List.of(com.myiot.kafkaconsole.records.DlqService.NO_REASON), com.myiot.kafkaconsole.records.DlqService.groupKeys("dlq", Map.of()));
+    }
+
+    /** 경보 문구의 시각은 화면과 같은 KST 로 쓰고 시간대를 적는다 (컨테이너 시간대 UTC 와 무관). */
+    @Test
+    void alertTextTimesAreKstAndLabelled() {
+        java.util.TimeZone before = java.util.TimeZone.getDefault();
+        try {
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("UTC"));
+            long t = java.time.Instant.parse("2026-12-31T07:26:27Z").toEpochMilli();
+            assertEquals("2026-12-31 16:26:27 KST", com.myiot.kafkaconsole.monitor.AlertService.fmtTime(t));
+            assertEquals("2027-01-01 00:00:00 KST", com.myiot.kafkaconsole.monitor.AlertService.fmtTime(java.time.Instant.parse("2026-12-31T15:00:00Z").toEpochMilli()));
+        } finally {
+            java.util.TimeZone.setDefault(before);
+        }
+    }
+
+    /** K9: schemas 디렉터리에서는 스키마 정의만 보여 준다. 시험 벡터와 설명 문서는 스키마가 아니다. */
+    @Test
+    void schemaListSkipsTestVectorsAndDocs() {
+        Path dir = Path.of("/schemas");
+        assertTrue(com.myiot.kafkaconsole.schema.SchemaController.isSchemaFile(dir, dir.resolve("edge-config.schema.json")));
+        assertTrue(com.myiot.kafkaconsole.schema.SchemaController.isSchemaFile(dir, dir.resolve("proto/std_record.proto")));
+        assertFalse(com.myiot.kafkaconsole.schema.SchemaController.isSchemaFile(dir, dir.resolve("test-vectors/edge-config/valid-01.json")));
+        assertFalse(com.myiot.kafkaconsole.schema.SchemaController.isSchemaFile(dir, dir.resolve("test-vectors/x.schema.json")));
+        assertFalse(com.myiot.kafkaconsole.schema.SchemaController.isSchemaFile(dir, dir.resolve("connector-schema-profile-v1.md")));
+        // 허브 C09 가 iiot.std 에 쓰는 Protobuf StdRecord 의 디스크립터가 계약 라이브러리에 있다 (K9 가 보여 준다)
+        assertTrue(com.myiot.contracts.std.StdRecord.getDescriptor().getFile().toProto().toString().contains("StdRecord"));
+    }
 }

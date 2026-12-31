@@ -1,0 +1,5 @@
+[32m#[0m iiot-agent driver ls
+이름         버전        다이제스트     검수               상태
+demo       2.0.0     f743285   DRV-2027-0000(1인) running/healthy
+opcua      2.0.0     d7ca6d4   DRV-2027-0001(1인) running/healthy
+[2m(종료 코드 0)[0m

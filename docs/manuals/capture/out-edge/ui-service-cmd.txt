@@ -1,0 +1,30 @@
+[0;1m 서비스 cmd[0m   08:24:01[0m
+[0m────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+[0m  상태 [0;32mrunning[0m / [0;32mhealthy[0m   재시작 0[0m
+[0m  이미지 harbor.p03.local:5000/iiot/cmd-agent@sha256:ac6a1f946cf1592c4734d0b3ed517ccebdda3103762392…[0m
+[0m  시작 2026-12-31 07:47:34[0m
+[0m  헬스 이력 08:23:43 running/healthy[0m
+[0m  CPU·메모리 추이 0% 190M/1G → 0% 190M/1G → 0% 190M/1G → 0% 190M/1G → 0% 190M/1G → 0% 190M/1G → 0% …[0m
+[0m  로컬 스위치 꺼짐  받음 5  검증 1  거부 4[0m
+[0m  최근 명령 08953cf0 REJECTED E_LOCAL_DISABLED (1분 전)[0m
+[0m─ 최근 로그 ────────────────────────────────────────────────────────────────────────────────────────[0m
+[0m 2026-12-31T07:47:44.854Z  INFO 1 --- [cmd-agent] [           main] com.myiot.edge.cmd.LinkRegistry…[0m
+[0m 2026-12-31T07:47:45.350Z  INFO 1 --- [cmd-agent] [           main] com.myiot.edge.cmd.CmdRuntime  …[0m
+[0m SLF4J: Failed to load class "org.slf4j.impl.StaticLoggerBinder".[0m
+[0m SLF4J: Defaulting to no-operation (NOP) logger implementation[0m
+[0m SLF4J: See http://www.slf4j.org/codes.html#StaticLoggerBinder for further details.[0m
+[0m 2026-12-31T07:47:47.583Z  INFO 1 --- [cmd-agent] [client.mqtt-1-1] com.myiot.edge.common.LocalBus …[0m
+[0m 2026-12-31T07:47:48.588Z  INFO 1 --- [cmd-agent] [           main] o.s.b.a.e.web.EndpointLinksReso…[0m
+[0m 2026-12-31T07:47:48.883Z  INFO 1 --- [cmd-agent] [           main] o.s.b.w.embedded.tomcat.TomcatW…[0m
+[0m 2026-12-31T07:47:48.904Z  INFO 1 --- [cmd-agent] [           main] com.myiot.edge.cmd.CmdApplicati…[0m
+[0m 2026-12-31T07:47:50.887Z  INFO 1 --- [cmd-agent] [         cmd-hb] com.myiot.edge.cmd.DeviceLink  …[0m
+[0m 2026-12-31T07:47:50.887Z  INFO 1 --- [cmd-agent] [         cmd-hb] com.myiot.edge.cmd.DeviceLink  …[0m
+[0m 2026-12-31T07:47:51.618Z  INFO 1 --- [cmd-agent] [nio-8080-exec-1] o.a.c.c.C.[Tomcat].[localhost].…[0m
+[0m 2026-12-31T07:47:51.619Z  INFO 1 --- [cmd-agent] [nio-8080-exec-1] o.s.web.servlet.DispatcherServl…[0m
+[0m 2026-12-31T07:47:51.622Z  INFO 1 --- [cmd-agent] [nio-8080-exec-1] o.s.web.servlet.DispatcherServl…[0m
+[0m 2026-12-31T08:19:30.349Z  WARN 1 --- [cmd-agent] [ionThreadPool-1] com.myiot.edge.cmd.CommandProce…[0m
+[0m 2026-12-31T08:20:00.326Z  WARN 1 --- [cmd-agent] [     cmd-PLC-03] com.myiot.edge.cmd.CommandProce…[0m
+[0m 2026-12-31T08:20:19.845Z  INFO 1 --- [cmd-agent] [     cmd-PLC-03] com.myiot.edge.cmd.CommandProce…[0m
+[0m 2026-12-31T08:21:56.909Z  WARN 1 --- [cmd-agent] [ionThreadPool-1] com.myiot.edge.cmd.CommandProce…[0m
+[0m 2026-12-31T08:22:57.534Z  WARN 1 --- [cmd-agent] [ionThreadPool-1] com.myiot.edge.cmd.CommandProce…[0m
+[0m Esc 뒤로  l 로그 따라가기  x 재시작  q 종료[0m

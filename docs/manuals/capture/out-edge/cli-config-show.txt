@@ -1,0 +1,57 @@
+[32m#[0m iiot-agent config show
+# 엣지 설정 sha256:96242990e4014287b1fbd4929170b535cc3680b529d9b4595037a33da51ee07f
+# C15 경로에서 사이트 콘솔에 저장·게시하는 엣지 설정 (계약 2.0, B16). 대상: 스펙 01 시뮬레이터의 PLC-03.
+# 수집은 수집 드라이버 팩(읽기 전용), PLC 쓰기는 C04가 올리는 명령 링크 팩이 한다. version을 비우면 엣지의 ring 태그를 따른다.
+# 프로토콜 고유 값은 params·addr에만 쓴다. 허용 키와 표기는 각 팩의 schema/connector.schema.json이 정한다.
+# integration/edges.sh 가 이 파일을 본으로 edgeNodeId·ring·PLC 주소만 바꿔 쌍마다 게시한다.
+apiVersion: iiot/v2
+kind: EdgeConfig
+edgeNodeId: WELD-EDGE-013
+groupId: HHI-D01-P03
+ring: ring-25
+brokerUrl: mqtts://mqtt.p03.local:8883
+profiles: [core, cmd]
+journal: { retainHours: 72, replayFactor: 5, rewindSeconds: 10, commitMs: 1000 }
+drivers:
+  - name: opcua
+  - name: demo
+commandLinks:
+  - name: opcua
+devices:
+  - deviceId: PLC-03
+    connector: opcua
+    endpoint: opc.tcp://10.211.1.10:4842   # 중첩 Docker 안에서는 바깥 이름이 풀리지 않아 주소를 쓴다 (실제 설비도 IP다)
+    scanIntervalMs: 1000
+    params: { security: none }
+    tags:
+      - { tag: weld/current,    type: Float, engUnit: A, addr: 'ns=3;s="DB10"."Weld"."Current"' }
+      - { tag: weld/voltage,    type: Float, engUnit: V, addr: 'ns=3;s="DB10"."Weld"."Voltage"' }
+      - { tag: weld/current_sp, type: Float, engUnit: A, addr: 'ns=3;s="DB10"."Weld"."CurrentSp"' }
+      - { tag: run/state,       type: Int32,           addr: 'ns=3;s="DB10"."Run"."State"' }
+    command:
+      link: opcua
+      base: 'ns=3;s="DB20"."Cmd"'
+      whitelist: [ { commandCode: 1201, tag: weld/current_sp, min: 80.0, max: 320.0 } ]
+  - deviceId: DEMO-01
+    connector: demo
+    scanIntervalMs: 1000
+    params: { amplitude: 10.0, periodSec: 60 }
+    tags:
+      - { tag: demo/sine, type: Float, engUnit: A, addr: sine }
+      - { tag: demo/count, type: Int64, addr: counter }
+
+# 프로파일: core, cmd
+# 켜진 드라이버: opcua, demo
+# 켜진 명령 링크: opcua
+# 드라이버 다이제스트: demo=sha256:f743285122de9c81f4c6e749378c8da657920ec377f367d6e9c58eb757c72b70, opcua=sha256:d7ca6d486892e9d5f8a26c8c9190837637cffffd487d02351b40cdc7949bbd9f
+# 명령 링크 다이제스트: opcua=sha256:0408d4c0be4b1795b4e2d579b51bb6998a3165bbd44f4187932ec88525b6568c
+
+# render/.env
+IIOT_REGISTRY=harbor.p03.local:5000
+IIOT_BROKER_URL=mqtts://mqtt.p03.local:8883
+COMPOSE_PROFILES=core,cmd
+IIOT_JOURNAL_RETAIN_HOURS=72
+IIOT_JOURNAL_REPLAY_FACTOR=5
+IIOT_JOURNAL_REWIND_SECONDS=10
+IIOT_CONTRACT_VER=2.0
+[2m(종료 코드 0)[0m

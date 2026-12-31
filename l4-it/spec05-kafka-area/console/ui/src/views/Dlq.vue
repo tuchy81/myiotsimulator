@@ -149,7 +149,7 @@ onMounted(async () => {
       <div class="section">
         <h3>{{ kind === 'dlq' ? '사유별' : '메트릭별' }}</h3>
         <el-table :data="data.byReason" size="small" empty-text="없음">
-          <el-table-column :label="kind === 'dlq' ? '사유 (dlqReason)' : '원본 메트릭 (sourceMetric)'"><template #default="{ row }"><span class="mono">{{ row[reasonKey] }}</span></template></el-table-column>
+          <el-table-column :label="kind === 'dlq' ? '사유 (dlqReason)' : '원본 메트릭 (unmappedMetrics)'"><template #default="{ row }"><span class="mono">{{ row[reasonKey] }}</span></template></el-table-column>
           <el-table-column label="건수" width="120"><template #default="{ row }">{{ fmtNum(row.count) }}</template></el-table-column>
         </el-table>
       </div>
@@ -181,7 +181,7 @@ onMounted(async () => {
         <el-table-column label="파티션" prop="partition" width="80" />
         <el-table-column label="오프셋" prop="offset" width="90" />
         <el-table-column label="key" min-width="180"><template #default="{ row }"><span class="mono">{{ row.key }}</span></template></el-table-column>
-        <el-table-column label="사유" min-width="160"><template #default="{ row }">{{ row.headers.dlqReason ?? row.headers.sourceMetric ?? '-' }}</template></el-table-column>
+        <el-table-column label="사유" min-width="160"><template #default="{ row }">{{ row.headers.dlqReason ?? row.headers.unmappedMetrics ?? row.headers.sourceMetric ?? '-' }}</template></el-table-column>
       </el-table>
     </div>
   </template>

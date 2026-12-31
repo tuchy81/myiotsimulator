@@ -151,6 +151,17 @@ class EnrollPackAndDriverTest {
     }
 
     @Test
+    void revokeEdgeAlsoInvalidatesUnusedEnrollTokens() {
+        Db db = mock(Db.class);
+        EmqxClient emqx = mock(EmqxClient.class);
+        when(db.rows(startsWith("select serial from cert"), any())).thenReturn(List.of());
+        when(db.update(startsWith("update enroll_token set revoked_at"), any(), any())).thenReturn(1);
+        Map<String, Object> r = new Revocation(db, emqx).revokeEdge(EDGE, "test", "admin");
+        assertEquals(1, r.get("tokensRevoked"));
+        verify(db).update(startsWith("update enroll_token set revoked_at = ? where edge_node_id = ? and used_at is null"), any(), eq(EDGE));
+    }
+
+    @Test
     void deleteRevokesCertsBeforeRemovingRegistration(@TempDir Path dir) {
         Db db = mock(Db.class);
         EmqxClient emqx = mock(EmqxClient.class);
@@ -173,6 +184,27 @@ class EnrollPackAndDriverTest {
         EmqxClient emqx = mock(EmqxClient.class);
         assertTrue(new Revocation(db, emqx).unban(EDGE));
         verify(emqx).delete("/banned/{as}/{who}", "clientid", "edge-" + EDGE);
+        verify(emqx).delete("/banned/{as}/{who}", "username", EDGE);
+        verify(db).update("delete from edge_ban where edge_node_id = ?", EDGE);
+    }
+
+    /** 점검 A-03: 접속 금지는 토큰 등록(enroll)으로 발급된 인증서가 있을 때만 풀린다. 갱신(reenroll) 발급은 조건이 아니다. */
+    @Test
+    void sweepLiftsBanOnlyForTokenEnrollIssuedCertificates() {
+        assertTrue(Revocation.SWEEP_SQL.contains("ev.action = 'enroll'"));
+        assertTrue(Revocation.SWEEP_SQL.contains("c.issued_via = 'enroll'"));
+        assertFalse(Revocation.SWEEP_SQL.contains("reenroll"));
+        Db db = mock(Db.class);
+        EmqxClient emqx = mock(EmqxClient.class);
+        Revocation rev = new Revocation(db, emqx);
+        // 조건에 맞는 행이 없으면(갱신 발급만 있었던 경우 포함) 아무것도 풀지 않는다
+        when(db.rows(Revocation.SWEEP_SQL)).thenReturn(List.of());
+        rev.sweep();
+        verifyNoInteractions(emqx);
+        verify(db, never()).update(startsWith("delete from edge_ban"), any());
+        // 토큰 등록 발급이 확인된 엣지만 푼다
+        when(db.rows(Revocation.SWEEP_SQL)).thenReturn(List.of(new HashMap<>(Map.of("edgeNodeId", EDGE))));
+        rev.sweep();
         verify(emqx).delete("/banned/{as}/{who}", "username", EDGE);
         verify(db).update("delete from edge_ban where edge_node_id = ?", EDGE);
     }

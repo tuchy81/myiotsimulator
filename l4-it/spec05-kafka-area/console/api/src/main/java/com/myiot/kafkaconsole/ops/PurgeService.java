@@ -91,8 +91,8 @@ public class PurgeService {
                     if (!open.contains(tp) || r.offset() >= target.get(tp)) continue;
                     counted++;
                     Map<String, String> h = RecordService.headers(r);
-                    byReason.merge("dlq".equals(kind) ? h.getOrDefault(KafkaHeaderNames.DLQ_REASON, "(사유 없음)")
-                            : h.getOrDefault(KafkaHeaderNames.SOURCE_METRIC, "(메트릭 미상)"), 1L, Long::sum);
+                    // K8 요약과 같은 기준으로 묶는다 (미매핑은 C09 의 unmappedMetrics 헤더)
+                    for (String g : com.myiot.kafkaconsole.records.DlqService.groupKeys(kind, h)) byReason.merge(g, 1L, Long::sum);
                 }
                 open.removeIf(tp -> c.position(tp) >= target.get(tp));
             }

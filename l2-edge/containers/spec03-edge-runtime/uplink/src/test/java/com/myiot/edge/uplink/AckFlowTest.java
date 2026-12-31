@@ -504,6 +504,22 @@ class AckFlowTest {
         assertEquals(50, batch.get());
     }
 
+    /** 점검 B-05: journal.commitMs(IIOT_JOURNAL_COMMIT_MS)가 커밋 간격이 된다. 1초 주기 일(tickSecond(false))은 커밋하지 않는다. */
+    @Test
+    void commitIntervalComesFromJournalCommitMs() throws Exception {
+        assertEquals(1000, UplinkRuntime.commitInterval(1000));
+        assertEquals(250, UplinkRuntime.commitInterval(250));
+        assertEquals(100, UplinkRuntime.commitInterval(0), "계약 하한(100ms)보다 작으면 100");
+        birth();
+        engine.tickSecond();
+        AtomicInteger acked = new AtomicInteger();
+        engine.localReceived(acked::incrementAndGet, rawMsg(engine, 1));
+        engine.tickSecond(false);
+        assertEquals(0, acked.get(), "실행부는 커밋을 commitTick(commitMs 간격)에 맡긴다");
+        engine.commitTick();
+        assertEquals(1, acked.get(), "commitTick이 커밋하고 PUBACK을 내보낸다");
+    }
+
     @Test
     void killBeforeCommitLosesNothingBecauseLocalBusRedelivers() throws Exception {
         birth();

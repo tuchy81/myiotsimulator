@@ -172,7 +172,7 @@ onUnmounted(() => window.clearInterval(timer))
       <el-table-column label="사이트" min-width="140"><template #default="{ row }"><el-button link type="primary" @click="openDetail(row.site)">{{ row.site }}</el-button></template></el-table-column>
       <el-table-column label="상태" width="110"><template #default="{ row }"><el-tag :type="tag(row.status)" size="small">{{ row.statusLabel }}</el-tag></template></el-table-column>
       <el-table-column label="토픽" width="110">
-        <template #default="{ row }"><el-tag :type="row.topicsOk ? 'success' : 'warning'" size="small">{{ row.topicsPresent ?? '-' }} / {{ row.topicsExpected ?? 7 }}</el-tag></template>
+        <template #default="{ row }"><el-tag :type="row.topicsOk ? 'success' : 'warning'" size="small">{{ row.topicsPresent ?? '-' }} / {{ row.topicsExpected ?? 8 }}</el-tag></template>
       </el-table-column>
       <el-table-column label="계정 · ACL" min-width="210">
         <template #default="{ row }"><span class="mono">{{ row.principal }}</span> <el-tag :type="row.aclsOk ? 'success' : 'warning'" size="small">{{ row.aclsPresent ?? '-' }} / {{ row.aclsExpected ?? '-' }}</el-tag></template>

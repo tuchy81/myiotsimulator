@@ -1,5 +1,5 @@
 #!/bin/bash
-# 공통 배포 번들 CI (스펙 03 §10, 번들 3.0.0 / 계약 2.0, B05·B16): 빌드 → 이미지 게시·다이제스트 → 수집 드라이버 팩 서명·게시
+# 공통 배포 번들 CI (스펙 03 §10, 번들 3.1.0 / 계약 2.0, B05·B16): 빌드 → 이미지 게시·다이제스트 → 수집 드라이버 팩 서명·게시
 # → 명령 링크 팩 서명·게시 → 조립 → 검사 → 번들 서명·게시.
 #
 #   bundle/ci/build-bundle.sh [단계…]     단계: build push drivers cmdlinks assemble check publish (기본: 전부)
@@ -16,6 +16,7 @@
 #   OUT           조립 결과 디렉터리 (기본 <파트>/out/bundle). 드라이버 팩은 <파트>/out/drivers/{name}/(driver.tar.gz, pack/),
 #                 명령 링크 팩은 <파트>/out/cmdlinks/{name}/(cmdlink.tar.gz, pack/)
 #
+# 번들 3.1.0 (점검 A-02): 로컬 버스 계정 파일(credentials)은 번들에 넣지 않는다. assemble과 check가 둘 다 막는다.
 # 무거운 docker 작업은 규약대로 /tmp/iiot-docker.lock 을 잡고 한다.
 set -euo pipefail
 
@@ -37,9 +38,9 @@ LOCK=/tmp/iiot-docker.lock
 VERSION="$(sed -n 's/^version: *//p' "$SPEC/bundle/bundle.yaml" | tr -d '"')"
 HOST_VERSION="$(sed -n '/^collectorHost:/,/^[a-z]/s/^  version: *//p' "$SPEC/bundle/bundle.yaml" | sed 's/ *#.*//' | tr -d '"')"
 CMD_VERSION="$(sed -n '/^cmd:/,/^[a-z]/s/^  version: *//p' "$SPEC/bundle/bundle.yaml" | sed 's/ *#.*//' | tr -d '"')"
-# 공식 수집 드라이버 팩 2.0.0 (INTERFACES-v2.3 §1). demo는 S6-07(엣지 쌍에 드라이버 추가) 확인용으로 함께 게시한다
+# 공식 수집 드라이버 팩 2.0.1 (INTERFACES-v2.3 §1). demo는 S6-07(엣지 쌍에 드라이버 추가) 확인용으로 함께 게시한다
 DRIVERS="opcua modbus lora demo"
-# 공식 명령 링크 팩 2.0.0 (INTERFACES-v2.3 §1, §3). 모듈 cmdlinks:{name}
+# 공식 명령 링크 팩 2.0.1 (INTERFACES-v2.3 §1, §3). 모듈 cmdlinks:{name}
 CMDLINKS="opcua modbus demo"
 
 # 이미지 이름 → Gradle 모듈 (mosquitto는 자체 Dockerfile)
@@ -191,14 +192,18 @@ assemble() {
   [ "$n" -ge 1 ] || { echo "no driver-sign-*.pub in $TRUST_DIR (shared/dev-pki/dev-ca.sh)" >&2; exit 1; }
   # compose.dev.yaml은 번들에 넣지 않는다 (MUST)
   if find "$OUT" -name 'compose.dev.yaml' | grep -q .; then echo "compose.dev.yaml must not be in the bundle" >&2; exit 1; fi
+  # 로컬 버스 계정 파일은 번들에 넣지 않는다 (MUST, 점검 A-02 / S3-41). 비밀번호는 C15가 엣지마다 만든다
+  if find "$OUT" \( -name 'credentials' -o -path '*/config/localbus*' \) | grep -q .; then
+    echo "local bus account files (credentials) must not be in the bundle" >&2; exit 1
+  fi
   (cd "$OUT" && find . -type f | sort)
 }
 
 check() {
-  log "check: R1–R13, 스펙 03 §2 표, bundle.yaml 3.0.0 형식, 수집 드라이버 서비스 템플릿, 명령 링크 덧씌움 템플릿"
+  log "check: R1–R13, 스펙 03 §2 표, bundle.yaml 3.1.0 형식(minAgentVer ≥ 2.1.0), 수집 드라이버 서비스 템플릿, 명령 링크 덧씌움 템플릿, 로컬 버스 계정 마운트(S4)·번들에 credentials 없음(D1)"
   docker run --rm -v "$OUT:/bundle:ro" iiot/edge-testkit:dev policy-check --compose /bundle/compose.yaml \
     --bundle /bundle/bundle.yaml --template /bundle/config/driver-service.tmpl.yaml \
-    --cmd-template /bundle/config/cmd-links.tmpl.yaml --final
+    --cmd-template /bundle/config/cmd-links.tmpl.yaml --dir /bundle --final
   if have_bundlectl; then
     bundlectl policy --compose /bundle/compose.yaml
   else

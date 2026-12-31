@@ -1,6 +1,6 @@
-# 스펙 05. 사업부 Kafka 영역과 Kafka 콘솔 (P5) — v1.1
+# 스펙 05. 사업부 Kafka 영역과 Kafka 콘솔 (P5)
 
-기준 문서: `docs/specs-v1.0/iiot-spec-05-it-kafka-v1.1.md`, 스펙 00 §6 (IF-4), 아키텍처 §9.1·§11.3, `build-support/CONVENTIONS.md`.
+기준 문서: `docs/specs-v2.3/iiot-implementation-spec.md`(구현 사양서 v2.4) §7·§2.5 (IF-4), `docs/specs-v2.3/iiot-platform-architecture.md`(아키텍처 v2.5) §8·§9.1, `build-support/CONVENTIONS.md`. 이력: `docs/specs-v1.0/iiot-spec-05-it-kafka-v1.1.md` (아래 "v1.1" 절 번호는 그 문서의 것이다).
 1차 개발은 Docker Compose 환경이다. Strimzi(Helm) 설치는 만들지 않았다.
 
 v1.1 에서 더한 것 (운영 보강): 유지보수 계정 `kafka-console-maint` 와 콘솔의 계정 분리(§4), 설정의 원본과 어긋남 검사(§5.1),
@@ -70,7 +70,10 @@ flock /tmp/iiot-docker.lock ./iiot-kafka install -f kafka-area.3node.yaml --appl
 ./iiot-kafka check --overlay acls.dev.yaml                                    # 카탈로그 검사기 (차이 있으면 종료 코드 1)
 ./iiot-kafka testkit raw-gen --sites HHI-D01-P03 --edges 2 --tags 20 --duration-s 30
 ./iiot-kafka down -v
+./iiot-kafka help                                                             # 명령 전체 (install render apply onboard check testkit status logs down)
 ```
+
+명령줄에 없는 것: 사이트 중지·재개·폐기. 승인자 입력과 영향 범위 확인(409 `CONFIRM_REQUIRED` → `confirmToken`)이 있어 콘솔 K4 화면에서 한다. 스크립트로 해야 하면 API(`POST /api/sites/{site}/stop`, `POST /api/sites/{site}/resume`, `DELETE /api/sites/{site}`)를 직접 부른다. 시험 키트 명령(`raw-gen`, `cmd-pub`, `catalog-check`, `jid-check`)은 `./iiot-kafka testkit <명령>` 이고 옵션은 `./iiot-kafka testkit help`.
 
 - 콘솔: http://localhost:3002 — `admin/admin`, `operator/operator`, `viewer/viewer` (Keycloak 대신 설정 파일 사용자. CONVENTIONS §6).
 - 첫 설치 뒤 화면의 **설치 점검(K1)** 에서 "카탈로그 적용"을 누르면 공용 토픽 8개와 계정·ACL 이 만들어진다 (`--apply` 가 같은 일을 한다).
@@ -115,7 +118,7 @@ flock /tmp/iiot-docker.lock ./iiot-kafka install -f kafka-area.3node.yaml --appl
 
 ## 4. 카탈로그와 ACL
 
-- `catalog/topics.yaml` 은 스펙 05 §4 그대로다. 공용 8개, 사이트별 **8개** (v2.2: B03 브리지 이중화 리더 선출 토픽 `iiot.bridge.leader.{site}` — 파티션 1, 보존 1시간, delete. INTERFACES-v2.2 §4). 읽을 때 계약 라이브러리의 `KafkaTopics` 에 없는 이름이면 거부한다. `contractVer` 는 `"1.1"` (`kafka-area*.yaml` 도 `"1.1"`, 설치 점검이 `ContractVersion.CURRENT` 와 비교한다).
+- `catalog/topics.yaml` 은 스펙 05 §4 그대로다. 공용 8개, 사이트별 **8개** (v2.2: B03 브리지 이중화 리더 선출 토픽 `iiot.bridge.leader.{site}` — 파티션 1, 보존 1시간, delete. INTERFACES-v2.2 §4). 읽을 때 계약 라이브러리의 `KafkaTopics` 에 없는 이름이면 거부한다. `contractVer` 는 `"2.0"` (`kafka-area*.yaml` 도 `"2.0"`, 설치 점검이 `ContractVersion.CURRENT` 와 비교한다).
 - `catalog/acls.yaml` 은 스펙 05 §5 의 다섯 주체에 **`groups:`** 를 더했다 (스펙 발췌에는 2차 서비스의 컨슈머 그룹이 없어서, 기본 거부에서는 읽을 수 없다): `c09-ingest` → `c09-*`, `c10-command` → `c10-*`.
 - v1.1: `kafka-console-maint` 를 스펙 그대로 넣었다 (`write: iiot.device.birth.*`, `delete: iiot.dlq.*, iiot.unmapped.*`). `kafka-console` 에는 **`cluster: [describeConfigs]`** 하나를 더했다 (아래 "kafka-console 에 더한 권한").
 
@@ -203,7 +206,7 @@ v1.0 의 콘솔은 조회까지 모두 슈퍼유저 인증서(`iiot-kafka-admin`
 | 하지 않는 것 | 이유 | 구현에서 |
 |---|---|---|
 | 메시지 발행 | 콘솔의 평소 계정은 읽기 전용이다. 운영 데이터는 브리지와 허브 서비스만 쓴다 | 프로듀서는 폐기 엣지 키 정리의 빈 값 기록 한 곳뿐 (`kafka-console-maint`). 발행 화면·API 없음 |
-| 엣지·장치별 토픽 생성 | 토픽은 사이트 단위다. 엣지와 장치는 레코드의 key 로 구분한다 | 토픽은 카탈로그의 공용 8개와 사이트별 7개만 만든다 |
+| 엣지·장치별 토픽 생성 | 토픽은 사이트 단위다. 엣지와 장치는 레코드의 key 로 구분한다 | 토픽은 카탈로그의 공용 8개와 사이트별 8개만 만든다 |
 | 파티션 줄이기 | Kafka 가 지원하지 않는다 | 실제가 원본보다 많으면 원본을 실제에 맞추고 사유를 남긴다 |
 | 카탈로그 밖 토픽 자동 삭제 | 데이터가 사라지므로 사람이 승인한 뒤에만 지운다 | 차이 적용은 건너뛴다. 삭제는 사유 + 승인자(요청자와 다른 사람) + 영향 확인 뒤 |
 | 브로커 증설, 파티션 재배치 | 설치 패키지와 운영 도구(Strimzi 등)로 한다. 콘솔은 상태만 보여준다 | 복제 계수 차이(`RF_DIFF`)와 브로커의 정적 설정 차이는 표시만 한다 |
@@ -212,11 +215,11 @@ v1.0 의 콘솔은 조회까지 모두 슈퍼유저 인증서(`iiot-kafka-admin`
 동작 요약
 
 - **카탈로그 차이 (K3)**: `MISSING`(없음), `CONFIG_DIFF`(설정 다름: `cleanup.policy`, `retention.ms`), `PARTITION_INCREASE`(실제가 적음), `PARTITION_EXCEEDS`(실제가 많음), `RF_DIFF`, `EXTRA`(카탈로그 밖). 적용은 없는 토픽 생성과 설정 맞춤만 한다. 파티션 증가는 영향(키 재분배, compact 토픽의 중복, 되돌릴 수 없음)을 보여 주고 `confirm=true` 가 있어야 한다 (없으면 409). v1.1: 파티션 증가는 `topics.yaml` 을 먼저 고친 뒤 클러스터에 적용한다. 카탈로그 밖 토픽은 자동으로 지우지 않는다. `__` 로 시작하는 내부 토픽은 비교하지 않는다.
-- **사이트 온보딩 (K4)**: 사이트 코드 형식 `^[A-Z][A-Z0-9]{1,7}-[A-Z][0-9]{2}-[A-Z][0-9]{2,3}$` 과 사업부 코드 일치(`kafka-area.yaml` 의 `division`)를 검사한다. 토픽 7개와 `bridge-{site}` ACL 10건을 만든다. 다시 불러도 안전하다. 중지는 ACL 을 거두고 토픽은 남긴다. 상태: 대기(첫 레코드 전) → 수신 중 → 무수신(마지막 수신 뒤 5분) / 중지. 수신 여부와 마지막 수신 시각은 `iiot.raw.{site}` 의 끝 오프셋과 최대 타임스탬프로 5초마다 본다.
+- **사이트 온보딩 (K4)**: 사이트 코드 형식 `^[A-Z][A-Z0-9]{1,7}-[A-Z][0-9]{2}-[A-Z][0-9]{2,3}$` 과 사업부 코드 일치(`kafka-area.yaml` 의 `division`)를 검사한다. 토픽 8개와 `bridge-{site}` ACL 18건을 만든다 (쓰기 7 + 멱등 쓰기 1, 읽기 4, 설명 4, 그룹 2). 다시 불러도 안전하다. 중지는 ACL 을 거두고 토픽은 남긴다. 상태: 대기(첫 레코드 전) → 수신 중 → 무수신(마지막 수신 뒤 5분) / 중지. 수신 여부와 마지막 수신 시각은 `iiot.raw.{site}` 의 끝 오프셋과 최대 타임스탬프로 5초마다 본다.
 - **컨슈머 랙 (K6)**: 건수 = 끝 오프셋 − 커밋. 초 = 지금 − (그룹이 다음에 읽을 레코드의 시각). 밀린 파티션에서 그 레코드 한 건을 읽어 구한다 (그룹당 랙이 큰 24개 파티션까지). 30초마다 표본을 쌓아 추세를 보여 준다 (메모리, 2시간).
 - **레코드 뷰어 (K7)**: 조건 없음(가장 최근), 오프셋(파티션 필요), 시간 범위, key(포함 일치). **500건, 1시간을 넘으면 줄이지 않고 400 으로 거부한다.** raw 는 같은 key 의 최신 BIRTH 를 `iiot.device.birth.{site}` 에서 찾아 alias 를 이름으로 바꾸고(`nameFromBirth`), 헤더와 수집 지연(`brokerRecvTs` − 메트릭 timestamp)을 보여 준다. v2.2: B02 헤더 `jid`(저널 행 번호 범위)·`tier`(live/backfill)를 열로 보여 주고 CSV 에도 넣는다. `iiot.std.*` 는 헤더 `contentType` 이 `application/x-protobuf…` 이면 Protobuf StdRecord(형식 `std-protobuf`, 허브 C09), 아니면 JSON StdRecord(1차 stub), `iiot.cmd.request.*` 는 JWS 헤더·클레임(서명 검증 없음)으로 푼다. 내보내기는 JSON·CSV.
-- **경보 (K10, §6.4)**: 30초마다 평가 (어긋남 검사 결과가 바뀌면 바로). 복제 부족(1개 이상 5분 지속), 브로커 중단, 디스크 70% 초과(브로커 로그 디렉터리 볼륨 사용률), 컨슈머 랙 60초 초과, 사이트 무수신(`iiot.device.health` 5분, 한 번이라도 수신한 사이트만), DLQ·미매핑 비율(5분 창 1%), 카탈로그 차이(토픽·ACL 각각 1건 이상), 클러스터 연결 실패. v1.1 에서 더한 규칙은 §5.5.
-- **스키마 (K9)**: `shared/spec00-contract/schemas` 가 아직 비어 있어서, 계약 라이브러리의 페이로드 레코드(Lifecycle, Health, StdRecord, CommandClaims, CmdAck, ConnectionPackage)에서 구조를 뽑고 Sparkplug B proto 디스크립터를 함께 보여 준다. 디렉터리에 파일이 생기면 그것도 나온다. Apicurio 는 선택이고(`dev.schemaRegistry: true`), 켜면 "동기화 재시도"가 묶음 스키마를 올린다. 그룹 원본(`schemaRegistry.upstream`)과의 복제는 하지 않는다.
+- **경보 (K10, §6.4)**: 30초마다 평가 (어긋남 검사 결과가 바뀌면 바로). 복제 부족(1개 이상 5분 지속), 브로커 중단, 디스크 70% 초과(브로커 로그 디렉터리 볼륨 사용률), 컨슈머 랙 60초 초과, 사이트 무수신(`iiot.device.health` 5분, 한 번이라도 수신한 사이트만), DLQ·미매핑 비율(5분 창 1%. `iiot.dlq`·`iiot.unmapped` 의 레코드 증가분 ÷ `iiot.raw` 의 레코드 증가분. C09 가 하나면 100% 를 넘지 않는다 — 넘으면 같은 raw 를 두 주체가 처리하고 있는 것이다(예: hub-services 와 `STUB_HUB_SERVICES=false` 인 hub-stubs 를 같이 띄움) 또는 C09 가 커밋에 실패해 같은 배치를 되풀이하는 것이다), 카탈로그 차이(토픽·ACL 각각 1건 이상), 클러스터 연결 실패. 경보 문구 안의 시각은 화면과 같은 한국 시간으로 쓰고 `KST` 를 붙인다(예 `마지막 2026-12-31 16:26:27 KST`). v1.1 에서 더한 규칙은 §5.5.
+- **스키마 (K9)**: 계약 라이브러리의 페이로드 레코드(Lifecycle, Health, StdRecord(1차 JSON), CommandClaims, CmdAck, ConnectionPackage)에서 구조를 뽑고, Protobuf 디스크립터 둘(Sparkplug B, 허브 C09 가 `iiot.std.{site}` 에 쓰는 `hd.iiot.std.v1.StdRecord`)을 함께 보여 준다. `shared/spec00-contract/schemas` 에서는 스키마 정의 파일(`*.schema.json`, `*.proto`, `*.avsc`)만 보여 준다 — 시험 벡터(`test-vectors/` 아래)와 설명 문서(`*.md`)는 스키마가 아니므로 뺀다. Apicurio 는 선택이고(`dev.schemaRegistry: true`), 켜면 "동기화 재시도"가 묶음 스키마를 올린다. 그룹 원본(`schemaRegistry.upstream`)과의 복제는 하지 않는다.
 
 ### 5.1 설정의 원본과 어긋남 검사 (스펙 05 §5.1)
 
@@ -273,7 +276,7 @@ v1.0 의 콘솔은 조회까지 모두 슈퍼유저 인증서(`iiot-kafka-admin`
 | 카탈로그 밖 토픽 삭제 | `DELETE /api/topics/{name}` `{reason, approver, confirmToken}` | 카탈로그에 없는 토픽만, 승인자는 요청자와 다른 사람(`TOPIC_DELETE_REFUSED`) | 관리자 인증서(그 동안만) | `TOPIC_DELETE`: 승인자, 지운 토픽의 레코드 수·크기 |
 
 - 오프셋 재설정의 영향: 요청한 위치를 파티션의 처음–끝 사이로 맞춘 뒤, 뒤로 가면 `reread`(다시 읽을 건수), 앞으로 가면 `skipped`(건너뛸 건수)를 센다. 건너뛰는 건수는 응답의 `lossTotal` 과 문구("유실입니다"), 화면의 빨간 표시로 유실임을 밝힌다 (MUST). 시각으로 옮길 때는 그룹의 모든 파티션이 대상이고, 오프셋으로 옮길 때는 토픽과 파티션을 지정한다.
-- 레코드 삭제: 파티션마다 `before` 이후의 첫 레코드 앞까지 지운다. 사유별 건수(DLQ 는 `dlqReason`, 미매핑은 `sourceMetric` 헤더)는 지울 범위를 실제로 읽어서 센다 (20만 건·15초를 넘으면 `countsTruncated`). `topic` 을 직접 줄 수도 있지만 그 종류·사이트의 토픽이 아니면 거부한다. `kafka-console-maint` 의 삭제 권한 자체가 두 접두어뿐이어서 다른 토픽은 브로커도 거부한다.
+- 레코드 삭제: 파티션마다 `before` 이후의 첫 레코드 앞까지 지운다. 사유별 건수(DLQ 는 `dlqReason`, 미매핑은 C09 가 쓰는 `unmappedMetrics` 헤더의 메트릭마다 — 없으면 `sourceMetric`)는 지울 범위를 실제로 읽어서 센다 (20만 건·15초를 넘으면 `countsTruncated`). `topic` 을 직접 줄 수도 있지만 그 종류·사이트의 토픽이 아니면 거부한다. `kafka-console-maint` 의 삭제 권한 자체가 두 접두어뿐이어서 다른 토픽은 브로커도 거부한다.
 - 폐기 엣지의 키 정리: lifecycle 토픽(보존 7일)을 처음부터 읽어 그 엣지(key `엣지`, `엣지/장치`)의 마지막 사건을 찾는다. 토픽에 남은 사건이 없으면 7일이 지난 것으로 본다. birth 토픽에서 그 엣지의 key 가운데 최신 값이 있는 것에만, 그 레코드가 있는 파티션에 빈 값을 쓴다. `EDGE-1` 과 `EDGE-10` 은 구분한다.
 - 사이트 폐기는 §5.4 아래 "사이트 폐기"에 있다.
 
@@ -300,7 +303,7 @@ v1.0 의 콘솔은 조회까지 모두 슈퍼유저 인증서(`iiot-kafka-admin`
 
 1. 사이트가 중지 상태여야 한다(`SITE_NOT_STOPPED`). `iiot.raw.{site}` 의 끝 오프셋을 2초 간격으로 두 번 보아 늘지 않고, 마지막 레코드가 5분(`IIOT_DECOMMISSION_QUIET_S`)보다 오래돼야 한다(`SITE_HAS_INFLOW`).
 2. 중지한 시각 + 가장 긴 보존 기간(카탈로그의 사이트별 토픽 중 가장 긴 것 = 30일)이 지나기 전이면 승인자가 있어야 한다(`APPROVAL_REQUIRED`. 승인자는 요청자와 다른 사람). 사유는 언제나 필수다.
-3. 영향 범위(지워질 토픽 7개와 토픽별 레코드 수, ACL 수, 보존 기간이 끝나는 시각)를 보여주고 확인받은 뒤: `sites.yaml` 에서 빼기 → 토픽 7개 삭제 → `bridge-{site}` 의 ACL 전부 삭제(그 컨슈머 그룹도) → DB 의 사이트 행 삭제. 끝나면 카탈로그 차이가 0건이다.
+3. 영향 범위(지워질 토픽 8개와 토픽별 레코드 수, ACL 수, 보존 기간이 끝나는 시각)를 보여주고 확인받은 뒤: `sites.yaml` 에서 빼기 → 토픽 8개 삭제 → `bridge-{site}` 의 ACL 전부 삭제(그 컨슈머 그룹도) → DB 의 사이트 행 삭제. 끝나면 카탈로그 차이가 0건이다.
 4. 브리지 인증서 폐기는 콘솔이 하지 않는다. "사내 PKI 에 폐기 요청"을 후속 조치(`followup` 표, K4 화면의 "후속 조치")로 남기고 사람이 완료 처리한다.
 
 ### 5.5 v1.1 의 경보와 표시 (스펙 05 §6.2, §6.4)
@@ -358,13 +361,13 @@ v1.1 에서 더한 단위 테스트: `kafka-console-maint` 가 스펙이 적은 
 
 ## 8. 수용 기준 (스펙 05 §8)
 
-확인 방법 (v1.1 기준, v2.2 에서 단위 테스트만 다시 돌림): 단위 테스트(Docker, v2.2: 51개 — catalog-core 22, console:api 21, testkit 8 모두 통과. v2.2 변경(리더 토픽·허브 주체 ACL·K7 jid/tier·Protobuf std·jid-check)은 `install/test/smoke-test.sh` 를 아직 다시 돌리지 않았다 — 기대값은 8/8·18/18 로 고쳐 두었다), `install/test/smoke-test.sh`(단일 노드, 확인 항목 173개 모두 통과 — v1.0 의 69개 포함), `install/test/failover-test.sh`(3노드, 11개 모두 통과).
+확인 방법 (v1.1 기준, v2.2 에서 단위 테스트만 다시 돌림): 단위 테스트(Docker, 2026-12-31 점검 조치 뒤: 54개 — catalog-core 22, console:api 24, testkit 8 모두 통과. v2.2 변경(리더 토픽·허브 주체 ACL·K7 jid/tier·Protobuf std·jid-check)은 `install/test/smoke-test.sh` 를 아직 다시 돌리지 않았다 — 기대값은 8/8·18/18 로 고쳐 두었다), `install/test/smoke-test.sh`(단일 노드, 확인 항목 173개 모두 통과 — v1.0 의 69개 포함), `install/test/failover-test.sh`(3노드, 11개 모두 통과).
 화면은 헤드리스 Chromium 으로 admin 으로 로그인해 K1–K10 을 실제 데이터로 열어 봤다 (v1.1 의 새 부분의 문구가 보이는지, JS 예외·콘솔 오류가 없는지 — 로그인 전의 `/api/auth/me` 401 하나만 나온다). 화면에서 직접 해 본 것은 K7 의 키 흐름 추적 실행, K6 의 오프셋 재설정 미리 보기, K4 의 인증서 등록 대화상자 열기까지다. **운영 조작의 실행 버튼(삭제, 폐기, 재설정 실행, 되돌리기)과 viewer·operator 로 본 화면은 눌러/열어 보지 않았고**, 같은 API 를 연기 시험이 부른다.
 
 | # | 시험 | 구현 | 확인 | 근거 |
 |---|---|---|---|---|
 | S5-01 | Compose 설치 후 마법사 → 카탈로그 적용, 차이 0건, 20분 이내 | 예 | **확인** | 설치 점검 MUST 0건 미충족, 토픽 8·ACL 40건(v1.1: 콘솔 1 + 유지보수 계정 4 가 늘었다) 적용 뒤 차이 0건. 이미지가 있을 때 설치부터 27초 (이미지 빌드는 따로 몇 분) |
-| S5-02 | 사이트 온보딩: 토픽 7개, 계정·ACL, 접속 패키지 | 예 | **확인** | `HHI-D01-P03`: 토픽 7/7, ACL 10/10, 패키지 필드와 `caCert` 지문이 개발 CA 와 같음 |
+| S5-02 | 사이트 온보딩: 토픽 8개, 계정·ACL 18건, 접속 패키지 | 예 | **확인** | `HHI-D01-P03`: 토픽·ACL 모두 생성, 패키지 필드와 `caCert` 지문이 개발 CA 와 같음 (v1.1 확인 당시는 토픽 7/7·ACL 10/10. 계약 2.0 에서는 8/8·18/18) |
 | S5-03 | 접속 패키지로 P4 브리지 연결 → "수신 중" | 예 | **일부 확인** | 브리지 인증서(`bridge-HHI-D01-P03`)를 쓰는 raw 생성기로 첫 레코드 뒤 "대기" → "수신 중" 확인. 실제 P4 브리지와의 연결은 통합 시험에서 한다 |
 | S5-04 | `bridge-A` 계정으로 사이트 B 토픽에 쓰기 → 거부 | 예 | **확인** | `TopicAuthorizationException`. 반대 방향과, 임시 발급한 `bridge-HHI-D01-P04` 인증서의 자기 토픽 쓰기(대조)도 확인 |
 | S5-05 | 카탈로그에 없는 토픽을 손으로 생성 → K3 차이, 경보 | 예 | **확인** | `manual.test` 가 `EXTRA` 로 표시, `CATALOG_DRIFT` 경보, 검사기 종료 코드 1. 지우면 경보 해소 |
@@ -383,7 +386,7 @@ v1.1 에서 더한 단위 테스트: `kafka-console-maint` 가 스펙이 적은 
 | S5-18 | 레코드 삭제: DLQ 는 성공과 감사 기록, raw 는 거부 | 예 | **확인** | DLQ 시험 레코드 5건(사유 2종) → 영향 범위(5건, 사유별 3·2) → 삭제 5건 → 집계 0건. 감사 기록 `RECORDS_PURGE_COUNTS` 가 `RECORDS_PURGE` 보다 먼저. raw 는 API 가 400 `PURGE_NOT_ALLOWED`, `kafka-console-maint` 인증서로 직접 해도 브로커가 거부. 미래 시각 거부 |
 | S5-19 | 폐기 엣지 키 정리 → compact 뒤 그 엣지의 BIRTH 가 남지 않음 | 예 | **일부 확인** | 살아 있던 엣지는 409 `EDGE_ACTIVE`. 사건이 없던 엣지(시험 기준 25초, 운영 7일)는 정리할 key 2개(`엣지`, `엣지/장치`)를 보여준 뒤 빈 값 2건 기록, birth 토픽에서 그 레코드 확인, 콘솔이 보는 최신 BIRTH 가 "없음"으로 바뀜. **compact 정리가 실제로 돌아 레코드가 사라지는 것은 기다려 보지 않았다** (S5-10 과 같은 이유: 세그먼트가 닫히고 `delete.retention.ms` 가 지나야 한다) |
 | S5-20 | 키 흐름 추적: 파티션, 최근 머리 정보, 그룹별 위치. 값은 표시하지 않음 | 예 | **확인** | 계산한 파티션 = 그 key 의 실제 레코드 파티션, 머리 정보 9개 항목만, 그룹별 위치·랙, BIRTH·접속 사건·헬스 시각. 응답 어디에도 메트릭 이름·값·alias 가 없음 (JSON 키와 태그 이름 문자열로 검사). 생성기 데이터에서 seq 건너뜀 0. 표준·미매핑·DLQ 도착은 빈 토픽으로만 확인 |
-| S5-21 | 사이트 폐기: 토픽 7개와 계정·ACL 삭제, 카탈로그 차이 0건 | 예 | **확인** | 중지하지 않은 사이트 409, 승인자 없음(30일 전) 409, 영향 범위 → 실행: 토픽 7개·ACL 삭제, `sites.yaml` 에서 빠짐, 토픽·ACL 차이 0건, 검사기 종료 코드 0, PKI 폐기 요청이 후속 조치로 남음. 유입이 있어서 거부되는 경우와 30일이 지난 뒤의 폐기는 단위 테스트로만 |
+| S5-21 | 사이트 폐기: 토픽 8개와 계정·ACL 삭제, 카탈로그 차이 0건 | 예 | **확인** | 중지하지 않은 사이트 409, 승인자 없음(30일 전) 409, 영향 범위 → 실행: 사이트 토픽 전부(v1.1 확인 당시 7개, 지금은 8개)·ACL 삭제, `sites.yaml` 에서 빠짐, 토픽·ACL 차이 0건, 검사기 종료 코드 0, PKI 폐기 요청이 후속 조치로 남음. 유입이 있어서 거부되는 경우와 30일이 지난 뒤의 폐기는 단위 테스트로만 |
 | S5-22 | 인증서 만료 30일 전, 관리자 계정 사용 → 각각 경보 | 예 | **확인** (브로커 리스너 쪽은 일부) | 만료 10일 남은 브리지 인증서를 등록 → `CERT_EXPIRY` 경보. 브로커 리스너 인증서는 만료일을 TLS 접속으로 읽어 표시하는 것까지 확인했고 (개발 PKI 인증서는 1년 남음), 그 경보는 같은 규칙이라 따로 만들어 보지 않았다. 명령줄 도구로 관리자 인증서를 쓴 뒤 `ADMIN_ACCOUNT_USE` 경보, 콘솔 밖 사용 목록에 요청 종류·주소가 나오고 콘솔 자신의 주소는 없음 |
 
 그 밖에 확인한 것: 컨슈머 그룹 랙(건수·초)과 `CONSUMER_LAG` 경보, 사이트 중지 뒤 그 브리지 인증서의 쓰기 거부, 명령 시험 발행기(`dev-test`)가 쓴 JWS 를 뷰어가 헤더·클레임으로 표시, 설치 도구의 `install --apply`·`onboard -o`·`down -v`.
@@ -427,7 +430,7 @@ v1.1 에서 달라져 통합 쪽이 알아야 하는 것 (명령과 API 의 모�
 - `acls.yaml` 의 `groups:` 는 스펙 발췌에 없는 확장이다 (§4 참고).
 - K10 의 경보 확인 처리는 operator 이상 (§5 참고).
 - 스키마 레지스트리는 선택 구성요소이고 Apicurio 프로필은 **실행해 보지 않았다**. 그룹 원본과의 동기화는 없다.
-- DLQ·미매핑 화면은 빈 토픽으로만 확인했다 (1차에는 쓰는 주체가 없다). 헤더 `dlqReason`, `sourceMetric`, `edgeNodeId` 로 집계한다. 재처리는 2차.
+- DLQ·미매핑 화면은 빈 토픽으로만 확인했다 (1차에는 쓰는 주체가 없다). 헤더 `dlqReason`, `unmappedMetrics`(미매핑. C09 가 쓰는 메트릭 이름 목록. 레코드 하나가 여러 메트릭에 세어질 수 있어 메트릭별 합이 전체 건수보다 클 수 있다), `edgeNodeId` 로 집계한다. C09 는 raw 레코드 1건에 DLQ 를 1건만 쓰고 위반 메트릭 목록을 `sourceMetric`(쉼표)·`dlqMetricCount`·`dlqDetail` 에 적는다. 재처리는 허브 C09 가 한다.
 - 추세(랙, 유입)는 콘솔 메모리에만 있다. 콘솔을 다시 띄우면 비워진다.
 - 경보는 화면과 DB 에만 남는다. 외부 통지(메일, 메신저)는 없다. 복제 부족 경보의 5분 지속 조건은 기다려 확인하지 않았다.
 - 인증서 발급·폐기는 콘솔이 하지 않는다 (안내만). 다른 사이트의 브리지 인증서는 개발 CA 로 직접 발급해야 한다 (`install/test/smoke-test.sh` 4단계에 예가 있다).

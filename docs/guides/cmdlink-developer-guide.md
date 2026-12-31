@@ -4,7 +4,7 @@
 |---|---|
 | 대상 | 명령 링크를 만드는 플랫폼 조직·프로젝트 조직·벤더 개발자, 검수자, 현장 안전 담당 |
 | 기준 | 계약 `2.0`, 명령 링크 SPI `"1"` (`com.myiot:iiot-cmdlink-spi:1.0.0`), C04 `iiot/cmd-agent` `3.0.0`, 공식 링크 팩 `2.0.0` |
-| 근거 사양 | `docs/specs-v2.2/B16-collector-generalization.md` B16-4·B16-10, `docs/specs-v2.2/INTERFACES-v2.3.md` §3–§4, `docs/specs-v2.3/iiot-platform-architecture.md` §6.5.2·§10.1 |
+| 근거 사양 | 현재: `docs/specs-v2.3/iiot-platform-architecture.md`(아키텍처 v2.5) §6.5.2·§10.1, `docs/specs-v2.3/iiot-implementation-spec.md`(구현 사양서 v2.4) §2.4·§2.7·§5.4. 이력(결정 기록): `docs/specs-v2.2/B16-collector-generalization.md` B16-4·B16-10, `docs/specs-v2.2/INTERFACES-v2.3.md` §3–§4 |
 | 기준 코드 | 이 문서는 코드를 기준으로 썼다. 사양과 코드가 다른 곳은 본문에 "현재 동작"으로 적었다 |
 | 함께 볼 문서 | 수집 드라이버편 [`driver-developer-guide.md`](driver-developer-guide.md) (커넥터 스키마 작성법, 금지 API, 컨테이너 제약은 그 문서를 따른다) |
 
@@ -60,6 +60,9 @@ local/v1/cmd/req 수신 → RECEIVED
  → DONE → EXECUTED
  → 재읽기 (CMD_RESULT와 readTag가 목표 ± 허용오차 안: VERIFIED, 아니면 E_READBACK)
 ```
+
+- `EXECUTED`는 핸드셰이크가 `CMD_DONE`까지 끝난 뒤에 나간다 (ACK만 받은 시점이 아니다).
+- 핸드셰이크 정리 규칙 (2026-12-31 점검 A-05, `cmdlink-host` `LinkHandshake`): ① 시작할 때 `CMD_REQ=false`를 쓰고 앞 요청의 `CMD_ACK`·`CMD_NAK`·`CMD_DONE`이 내려가기를 기다린다. `ackTimeoutMs` 안에 내려가지 않으면 **새 요청을 쓰지 않고** `E_PLC_TIMEOUT`으로 끝낸다 (PLC 미실행 확정 — 묵은 DONE을 새 결과로 읽지 않기 위해서다). ② 끝난 뒤 `CMD_REQ`를 내리다 링크가 예외를 던져도 이미 얻은 결과(DONE·NAK)는 바뀌지 않고 경고만 남는다. 링크 개발자가 할 일: `read(CMD_ACK|CMD_NAK|CMD_DONE)`이 PLC의 **현재** 값을 돌려주게 한다 (캐시한 값을 돌려주면 ①에서 막히거나 잘못 통과한다, MUST).
 
 ### 1.4 사전조건 현재값 (B16 D-9)
 

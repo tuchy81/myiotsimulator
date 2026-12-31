@@ -3,7 +3,7 @@
 //   gradle :driver-sdk:example-driver:driverTck    → 적합성 시험
 plugins { `java-library` }
 
-version = "2.0.0"
+version = "2.0.1"
 
 base { archivesName.set("iiot-driver-demo") }
 

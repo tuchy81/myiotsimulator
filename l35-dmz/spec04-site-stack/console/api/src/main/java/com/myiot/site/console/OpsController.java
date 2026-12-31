@@ -207,7 +207,8 @@ public class OpsController {
         String edge = (String) c.get("edgeNodeId");
         Map<String, Object> broker = null;
         if (revocation.revokeSerial(serial, reason, auth.getName())) {
-            // 폐기 반영 (개발 대체, B14 (6)): 세션 강제 종료 + EMQX banned (clientid edge-{E}, username {E}). 새 인증서가 발급되면 풀린다
+            // 폐기 반영 (개발 대체, B14 (6)): 세션 강제 종료 + EMQX banned (clientid edge-{E}, username {E}).
+            // 금지는 재발급(새 꾸러미의 토큰 등록)으로만 풀린다. 금지 중에는 같은 엣지의 다른 인증서로 갱신할 수 없다 (점검 A-03)
             broker = revocation.ban(edge, reason, auth.getName());
         }
         AuditService.detail(edge, "certificate revoked serial=" + serial + " reason=" + reason + (broker == null ? "" : " broker=" + broker));

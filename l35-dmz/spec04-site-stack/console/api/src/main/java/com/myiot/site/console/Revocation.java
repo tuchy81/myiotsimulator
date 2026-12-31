@@ -16,7 +16,8 @@ import org.springframework.web.client.HttpClientErrorException;
  * 운영 목표는 PKI 폐기 + 브로커의 CRL/OCSP 확인이다. 오픈소스 EMQX 개발 환경에는 그것이 없으므로 폐기 즉시
  * ① EMQX REST로 세션을 내보내고(DELETE /clients/edge-{E}) ② banned 에 clientid {@code edge-{E}}와 username {@code {E}}
  * (인증서 CN = peer_cert_as_username)를 올려 재접속을 막는다.
- * 같은 ID로 새 인증서가 발급되면(재발급 → enroll) {@link #sweep()}이 ban을 푼다. ban은 인증서가 아니라 ID 단위라서,
+ * 같은 ID로 토큰 등록(재발급 → simpleenroll)이 끝나 새 인증서가 발급되면 {@link #sweep()}이 ban을 푼다. 갱신(simplereenroll)으로는
+ * 풀리지 않고, C20이 금지 중인 엣지의 갱신을 403(BANNED)으로 거부한다 (점검 A-03). ban은 인증서가 아니라 ID 단위라서,
  * 그 뒤로는 폐기된 옛 인증서도 만료 전까지 다시 붙을 수 있다 — CRL/OCSP가 붙기 전까지의 한계 (README 8장).
  */
 @Service
@@ -57,6 +58,10 @@ public class Revocation {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("edgeNodeId", edge);
         m.put("revoked", revokeAllCerts(edge, reason, actor));
+        // 아직 쓰지 않은 등록 토큰도 무효로 한다. 남겨 두면 그 토큰으로 다시 발급받고 접속 금지도 자동으로 풀린다 (매뉴얼 작성 중 찾은 결함).
+        // 재발급(reissue)은 이 뒤에 새 토큰을 낸다.
+        m.put("tokensRevoked", db.update("update enroll_token set revoked_at = ? where edge_node_id = ? and used_at is null and revoked_at is null",
+                System.currentTimeMillis(), edge));
         m.putAll(ban(edge, reason, actor));
         return m;
     }
@@ -123,12 +128,19 @@ public class Revocation {
         return db.row("select 1 from edge_ban where edge_node_id = ?", edge) != null;
     }
 
-    /** ban 뒤에 같은 ID로 새 인증서가 발급(enroll·reenroll OK)됐고 그 인증서가 살아 있으면 ban을 푼다 (재발급 → 등록 완료). */
+    /**
+     * 해제 조건 (점검 A-03, AUDIT §5.2): ban 뒤에 그 엣지에 <b>토큰 등록(simpleenroll, cert_event.action = 'enroll')</b>으로 발급된
+     * 인증서가 있고 그 인증서가 폐기되지 않았을 때만 푼다. 갱신(reenroll) 발급은 해제 조건이 아니다 — C20도 금지 중인 엣지의 갱신을 403으로 거부한다.
+     */
+    static final String SWEEP_SQL = "select b.edge_node_id from edge_ban b where exists (select 1 from cert_event ev join cert c on c.serial = ev.serial "
+            + "where ev.edge_node_id = b.edge_node_id and ev.action = 'enroll' and ev.result = 'OK' and ev.ts >= b.banned_at "
+            + "and c.issued_via = 'enroll' and c.revoked_at is null)";
+
+    /** ban 뒤에 재발급 꾸러미의 토큰으로 새 인증서가 발급됐으면 ban을 푼다 (재발급 → 등록 완료). */
     @Scheduled(fixedDelayString = "${console.unban-interval-ms:3000}", initialDelay = 10000)
     public void sweep() {
         try {
-            for (Map<String, Object> b : db.rows("select b.edge_node_id from edge_ban b where exists (select 1 from cert_event ev join cert c on c.serial = ev.serial "
-                    + "where ev.edge_node_id = b.edge_node_id and ev.action in ('enroll','reenroll') and ev.result = 'OK' and ev.ts >= b.banned_at and c.revoked_at is null)")) {
+            for (Map<String, Object> b : db.rows(SWEEP_SQL)) {
                 String edge = (String) b.get("edgeNodeId");
                 if (unban(edge)) log.info("새 인증서 발급 확인 — {} 의 브로커 접속 금지를 풀었다", edge);
             }

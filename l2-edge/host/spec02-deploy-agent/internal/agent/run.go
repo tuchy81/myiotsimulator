@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// Run 은 데몬 루프다: 동기화(5분), 헬스(30초), 인증서 확인(24시간). 간격은 agent.yaml 에서 읽는다.
+// Run 은 데몬 루프다: 동기화(5분), 헬스(20초), 인증서 확인(24시간). 간격은 agent.yaml 에서 읽는다.
 // 등록 전에는 대기만 한다 (스펙 02 §8).
 func (a *Agent) Run(ctx context.Context) error {
 	waited := false

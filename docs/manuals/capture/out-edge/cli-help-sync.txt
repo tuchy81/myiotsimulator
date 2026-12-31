@@ -1,0 +1,13 @@
+[32m#[0m iiot-agent sync --help
+Usage of sync:
+  -check
+    	검증만 하고 바뀔 것을 보여 준다 (적용 안 함)
+  -dev
+    	개발 모드 (default true)
+  -json
+    	변경 요약을 JSON 으로
+  -retry-failed
+    	실패·거부로 기록된 조합도 다시 시도
+  -root string
+    	경로 접두 디렉터리 (시험용)
+[2m(종료 코드 0)[0m

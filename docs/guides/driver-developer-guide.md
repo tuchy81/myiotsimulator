@@ -1,7 +1,7 @@
 # 수집 드라이버 개발 안내서 (수집 SPI 2, 계약 2.0)
 
 새 프로토콜의 **수집 드라이버 팩**을 만드는 사람을 위한 안내서다. 대상은 플랫폼 개발·운영 조직, 과제 조직, 벤더 개발자다.
-근거 사양: `docs/specs-v2.2/B16-collector-generalization.md`(B16-10), `docs/specs-v2.2/INTERFACES-v2.3.md`, `docs/specs-v2.3/iiot-platform-architecture.md` §6.5.1·§11.4.
+근거 사양: 현재 — `docs/specs-v2.3/iiot-platform-architecture.md`(아키텍처 v2.5) §6.5.1·§11.4·§11.5, `docs/specs-v2.3/iiot-implementation-spec.md`(구현 사양서 v2.4) §2.3·§2.7·§5.2. 이력(결정 기록) — `docs/specs-v2.2/B16-collector-generalization.md`(B16-10), `docs/specs-v2.2/INTERFACES-v2.3.md`.
 이 문서는 사양이 아니라 **코드 기준**으로 썼다. 사양과 코드가 다른 곳은 코드의 동작을 적었다 (2026-12-31 기준).
 
 | 문서 표기 | 뜻 |
@@ -39,7 +39,7 @@
 
 - 드라이버 1개 = 컨테이너 1개(`collector-{name}`)다. 한 컨테이너에 드라이버는 하나만 올라간다 (MUST, `DriverLoader`가 강제).
 - 드라이버 jar만 바뀌면 그 드라이버 컨테이너만 다시 만든다. 다른 수집과 업링크는 끊기지 않는다.
-- **수집 드라이버는 읽기 전용이다.** SPI 2에는 쓰기 API가 없고, 드라이버 컨테이너의 로컬 버스 계정 `c01-{name}`은 자기 장치의 `raw`·`birth`·`conn`에만 발행할 수 있다.
+- **수집 드라이버는 읽기 전용이다.** SPI 2에는 쓰기 API가 없고, 드라이버 컨테이너의 로컬 버스 계정 `c01-{name}`은 자기 장치의 `raw`·`birth`·`conn`에만 발행할 수 있다. 비밀번호는 C15가 엣지마다 만들고, 공용 계정 `c01`은 번들 3.1.0에서 없앴다 (남의 계정으로 붙으면 인증 실패).
   PLC 쓰기(명령)는 C04가 올리는 **명령 링크 팩**이 한다. 쓰기가 필요하면 [명령 링크 개발 안내서](cmdlink-developer-guide.md)를 본다.
 
 ---
@@ -470,7 +470,7 @@ devices:
 | 마운트 | 팩 디렉터리 `/opt/iiot/driver`(ro), 커넥터 설정(ro), 로컬 버스 비밀번호 파일(ro) | 그 밖은 없다 |
 | 네트워크 | `edge-internal` + `edge-ot-{name}`. 상위망(DMZ·업링크)에는 붙지 않는다. `ports:` 없음 | 설비망으로 나가는 접속만 |
 | 자원 | `cpus`·`mem_limit` = `driver.yaml` `resources` (C15 기본 0.5 / 512m, 상한 1.0 / 1g) | JVM 힙은 메모리 한도 안에서 잡힌다 |
-| 로컬 버스 | 계정 `c01-{name}`, 자기 장치의 `raw`·`birth`·`conn` 쓰기만 (구독 없음) | 드라이버는 버스를 직접 쓰지 않는다 |
+| 로컬 버스 | 계정 `c01-{name}`(엣지마다 다른 비밀번호), 자기 장치의 `raw`·`birth`·`conn` 쓰기만 (구독 없음). 컨테이너가 멈출 때 호스트가 장치마다 `conn(false, "collector stopped")`를 내고, 강제 종료면 C05가 15초 안에 대신 낸다 | 드라이버는 버스를 직접 쓰지 않는다. `close()`를 빨리 끝낸다 (종료 훅이 기다린다) |
 | 헬스체크 | 호스트의 `/actuator/health` (버스 접속 + 장치 루프 기동) | 장치가 연결되지 않아도 헬스는 통과한다 |
 | 로그 | `json-file`, 10MB × 3 | 로그를 너무 많이 내지 않는다 |
 | egress | `driver.yaml` `egress`에 나가는 포트를 선언한다 | **(작업 중)** 장치 주소 ∩ `egress`로 묶는 DOCKER-USER 규칙은 C15에 아직 없다. 지금은 선언·검사(형식)만 한다 |

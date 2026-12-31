@@ -1,0 +1,16 @@
+[32m#[0m iiot-agent cmdlink show opcua
+# opcua 2.0.0 (sha256:0408d4c0be4b1795b4e2d579b51bb6998a3165bbd44f4187932ec88525b6568c)
+# 서명: 통과 (드라이버 서명 키 1개 중 하나)
+# 장치: PLC-03
+# 공식 명령 링크 팩 opcua (B16-6). PLC 명령 전용 영역(아키텍처 §10.1)에 OPC UA로 필드 I/O만 한다. 판정은 C04.
+apiVersion: iiot/v2
+kind: EdgeCommandLink
+name: opcua
+version: 2.0.0
+spiVersion: "1"
+minCmdVer: 3.0.0
+maker: 플랫폼 개발·운영 조직
+egress: [ { proto: tcp, port: 4840 } ]
+native: false
+review: { id: LNK-2027-0001, reviewers: 2 }
+[2m(종료 코드 0)[0m

@@ -10,7 +10,7 @@ import com.myiot.edge.cmdlink.LinkContext;
  */
 public final class DemoCommandLinkFactory implements CommandLinkFactory {
     public static final String NAME = "demo";
-    public static final String VERSION = "2.0.0";
+    public static final String VERSION = "2.0.1";
 
     @Override
     public String name() {

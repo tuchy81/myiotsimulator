@@ -1,7 +1,9 @@
-# hello2 번들 (공통 번들 3.0.0 형식, B05·B16): 정적 collector 서비스가 없다. collector-{name} 은 C15 가 드라이버 팩마다 템플릿으로,
+# hello2 번들 (공통 번들 3.1.0 형식, B05·B16, 감사 A-02): 정적 collector 서비스가 없다. collector-{name} 은 C15 가 드라이버 팩마다 템플릿으로,
 # cmd 의 명령 링크 마운트는 cmd-links 템플릿으로 만든다 (render/compose.drivers.yaml, render/compose.cmd.yaml).
 # localbus 는 Mosquitto 흉내다: SIGHUP 을 받으면 credentials 를 /tmp/loaded 로 다시 읽고(INTERFACES-v2.3 §6),
 # mosquitto_sub 흉내는 다시 읽은 계정·비밀번호면 27(시간 초과 = 접속됨), 아니면 5(인증 실패)로 끝난다.
+# 로컬 버스 계정 파일은 번들에 없다 (3.1.0): uplink 는 C15 가 렌더링한 render/localbus/credentials/c03 을, cmd 는 c04 를 붙인다.
+# 흉내 localbus 는 실제 localbus-render 처럼 c03·c04·c05·c01-{name} 파일만 계정으로 읽는다 (고정 계정 c01 없음).
 services:
   uplink:
     image: ${IIOT_REGISTRY}/@@IMAGE@@
@@ -13,6 +15,7 @@ services:
     volumes:
       - /etc/iiot/certs:/certs:ro
       - /opt/iiot/current/render:/render:ro
+      - /opt/iiot/current/render/localbus/credentials/c03:/etc/iiot-localbus/c03:ro
     tmpfs: [/tmp]
     healthcheck:
       test: ["CMD-SHELL", "test -f /tmp/ready && test ! -f /tmp/hang"]
@@ -35,7 +38,7 @@ services:
         printf '%s\n' '#!/bin/sh' 'u=""; p=""' 'while [ $$# -gt 0 ]; do case $$1 in -u) u=$$2; shift;; -P) p=$$2; shift;; esac; shift; done' \
           'f=/tmp/loaded/$$u; [ -f "$$f" ] && [ "$$(cat $$f)" = "$$p" ] && exit 27; echo "Connection error: Not authorised."; exit 5' > /usr/local/bin/mosquitto_sub
         chmod +x /usr/local/bin/mosquitto_sub
-        load() { rm -rf /tmp/loaded; cp -r /localbus/credentials /tmp/loaded 2>/dev/null || mkdir -p /tmp/loaded; echo "localbus loaded: $$(ls /tmp/loaded | tr '\n' ' ')"; }
+        load() { rm -rf /tmp/loaded; mkdir -p /tmp/loaded; for f in /localbus/credentials/*; do [ -f "$$f" ] || continue; case $$(basename "$$f") in c03|c04|c05|c01-*) cp "$$f" /tmp/loaded/ ;; esac; done; echo "localbus loaded: $$(ls /tmp/loaded | tr '\n' ' ')"; }
         trap 'load' HUP
         load; touch /tmp/ready
         while :; do sleep 1 & wait $$!; done
@@ -59,6 +62,8 @@ services:
     command: ["sh", "-c", "echo hello cmd links=$$CMD_LINKS; ls /opt/iiot/cmdlinks 2>/dev/null; touch /tmp/ready; exec sleep infinity"]
     environment:
       CMD_LOCAL_SWITCH_FILE: /etc/iiot/local/cmd-switch
+    volumes:
+      - /opt/iiot/current/render/localbus/credentials/c04:/etc/iiot-localbus/c04:ro
     tmpfs: [/tmp]
     healthcheck:
       test: ["CMD-SHELL", "test -f /tmp/ready && ! ls /opt/iiot/cmdlinks/*/broken >/dev/null 2>&1"]

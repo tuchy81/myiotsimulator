@@ -34,6 +34,11 @@ const usage = `bundlectl — IIoT 번들 도구 (CONVENTIONS §8)
 팩(드라이버·명령 링크)은 schema/connector.schema.json(커넥터 스키마 프로파일 v1)이 없거나 프로파일 밖이면 게시를 거부한다 (D-4).
 명령 링크는 드라이버 서명 키로 서명하고(D-7) cmdlink.yaml 의 review.reviewers 가 2 이상이어야 한다.
 
+--no-validate (시험용): 검사 실패를 출력만 하고 게시한다. 엣지(C15)는 같은 검사를 다시 하므로 그런 아티팩트는 엣지에서 거부된다.
+  push-config: 스키마 검증을 건너뛴다. push-driver·push-cmdlink: 매니페스트·스키마 검사 실패를 넘긴다.
+  넘기지 못하는 것: 매니페스트가 없거나 읽을 수 없는 팩, 그리고 명령 링크의 검수 규칙(review.id, review.reviewers ≥ 2).
+  PLC 쓰기 코드는 --no-validate 로도 1인 검수로 게시할 수 없다.
+
 저장소 이름은 소문자로 바꿔 쓴다 (OCI 규칙). 예: iiot/edge-config/WELD-EDGE-012 → iiot/edge-config/weld-edge-012
 레지스트리 인증이 필요하면 환경변수 BUNDLECTL_USER / BUNDLECTL_PASSWORD (Basic).
 `
@@ -63,7 +68,7 @@ func main() {
 	plain := fs.Bool("plain-http", false, "평문 HTTP 레지스트리")
 	noSign := fs.Bool("no-sign", false, "서명하지 않는다")
 	noPolicy := fs.Bool("no-policy", false, "push-bundle 에서 정책 검사를 건너뛴다 (시험용 bad 번들)")
-	noValidate := fs.Bool("no-validate", false, "push-config 에서 스키마 검증을 건너뛴다 (시험용)")
+	noValidate := fs.Bool("no-validate", false, "시험용: push-config 스키마 검증, push-driver·push-cmdlink 팩 검사 실패를 넘긴다 (명령 링크의 검수 규칙 reviewers ≥ 2 는 넘기지 못한다)")
 	compose := fs.String("compose", "", "compose.yaml")
 	drivers := fs.String("drivers", "", "policy: 함께 검사할 render/compose.drivers.yaml")
 	cmdOv := fs.String("cmd", "", "policy: 함께 검사할 render/compose.cmd.yaml (명령 링크 덧씌움, R13)")
@@ -226,6 +231,8 @@ type packKind struct {
 	maxBytes                                                          int64
 	// check 는 매니페스트를 검사하고 이름·버전을 돌려준다. ver 는 수집 호스트 / cmd 버전 (비면 생략).
 	check func(raw []byte, expectedName, ver string) (name, version string, errs []string, err error)
+	// strict 는 --no-validate 로도 넘길 수 없는 규칙이다 (없으면 nil). 명령 링크: 검수 규칙 (감사 2026-12-31).
+	strict func(raw []byte) []string
 }
 
 var driverKind = packKind{what: "driver", repoPrefix: driverpack.RepoPrefix, artifactType: driverpack.ArtifactType,
@@ -246,6 +253,16 @@ var cmdlinkKind = packKind{what: "command link", repoPrefix: cmdlinkpack.RepoPre
 			return "", "", nil, err
 		}
 		return m.Name, m.Version, cmdlinkpack.Validate(m, name, ver), nil
+	},
+	// PLC 쓰기 코드의 2인 검수는 시험용 우회(--no-validate)로도 건너뛰지 않는다
+	strict: func(raw []byte) []string {
+		m, err := cmdlinkpack.Parse(raw)
+		if err != nil {
+			return []string{err.Error()}
+		}
+		var e []string
+		driverpack.ReviewCheck(&e, m.Review, cmdlinkpack.MinReviewers, " for a command link")
+		return e
 	}}
 
 // checkPackFiles 는 팩 내용을 검사한다: 종류(매니페스트), 매니페스트 규칙, 스키마 필수·프로파일 v1 (D-4).
@@ -300,6 +317,11 @@ func pushPack(ctx context.Context, c *oci.Client, k packKind, dir, file, registr
 		}
 		if !noValidate || name == "" {
 			die("%s 팩 검사 실패 %d건 (엣지가 거부한다). 시험용이면 --no-validate", k.what, len(errs))
+		}
+		if k.strict != nil {
+			if se := k.strict(oci.FindFile(files, k.manifest)); len(se) > 0 {
+				die("%s 팩의 검수 규칙 위반은 --no-validate 로도 게시할 수 없다: %s", k.what, strings.Join(se, "; "))
+			}
 		}
 	}
 	if !driverpack.IsName(name) {

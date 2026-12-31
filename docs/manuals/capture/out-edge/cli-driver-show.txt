@@ -1,0 +1,20 @@
+[32m#[0m iiot-agent driver show opcua
+# opcua 2.0.0 (sha256:d7ca6d486892e9d5f8a26c8c9190837637cffffd487d02351b40cdc7949bbd9f)
+# 서명: 통과 (드라이버 서명 키 1개 중 하나)
+# 장치: PLC-03
+# 공식 수집 드라이버 팩 opcua 2.0.0 (B16-6). 수집 SPI 2, 읽기 전용 (명령 영역 쓰기는 명령 링크 opcua).
+apiVersion: iiot/v2
+kind: EdgeDriver
+name: opcua
+version: 2.0.0
+spiVersion: "2"
+minHostVer: 3.0.0
+maker: 플랫폼 개발·운영 조직
+mode: subscribe
+egress:
+  - { proto: tcp, port: 4840 }
+  - { proto: tcp, port: 4842 }
+resources: { cpus: "1.0", memory: 1g }
+native: false
+review: { id: DRV-2027-0001, reviewers: 1 }
+[2m(종료 코드 0)[0m

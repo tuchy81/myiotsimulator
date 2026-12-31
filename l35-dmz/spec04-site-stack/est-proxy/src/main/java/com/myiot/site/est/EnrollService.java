@@ -10,7 +10,8 @@ import java.util.function.LongSupplier;
 /**
  * 등록·갱신 검사 (스펙 04 §6, 스펙 00 §7 오류표).
  * 최초 발급: 토큰(존재, 미사용, 미만료, 미폐기) → CSR의 CN이 토큰의 엣지와 같은지(OU·SAN은 CSR에 있으면 등록값과 같아야 함) → 이미 유효한 인증서 여부 → 발급.
- * 갱신: 클라이언트 인증서(폐기 여부 포함) → CSR의 ID가 인증서와 같은지 → 발급.
+ * 갱신: 클라이언트 인증서(폐기 여부 포함) → 접속 금지(edge_ban) 여부 → CSR의 ID가 인증서와 같은지 → 발급.
+ * 접속 금지 중인 엣지는 갱신할 수 없다(403, BANNED). 금지는 토큰 등록(simpleenroll)으로 새 인증서가 나갈 때만 콘솔이 푼다 (점검 A-03).
  * OU와 SAN URI는 CSR이 아니라 등록값으로 채운다. 모든 요청은 결과와 사유를 기록한다.
  */
 public class EnrollService {
@@ -88,6 +89,8 @@ public class EnrollService {
             }
             Registry.CertRow row = registry.findCert(serialOf(client));
             if (row != null && row.revokedAt() != null) throw new EstException(403, "certificate revoked");
+            // 접속 금지 중에는 같은 엣지의 다른 유효 인증서로도 새 인증서를 받을 수 없다 (점검 A-03)
+            if (edge != null && registry.isBanned(edge)) throw EstException.banned(edge);
             Registry.Edge e = edge == null ? null : registry.findEdge(edge);
             if (e == null || !e.enabled()) throw new EstException(403, "edge not registered or disabled");
             Csr csr = Csr.parse(csrBody);
@@ -140,7 +143,7 @@ public class EnrollService {
 
     private void record(long now, String edge, String action, EstException ex, String remote, Long tokenId, String keyFp) {
         try {
-            registry.recordEvent(new Registry.Event(now, edge, action, ex.status == 503 ? "ERROR" : "DENIED", ex.status, ex.getMessage(), null, null, remote,
+            registry.recordEvent(new Registry.Event(now, edge, action, ex.result != null ? ex.result : ex.status == 503 ? "ERROR" : "DENIED", ex.status, ex.getMessage(), null, null, remote,
                     tokenId, keyFp, null));
         } catch (RuntimeException ignored) {
             // 기록 실패가 응답 코드를 바꾸지 않게 한다

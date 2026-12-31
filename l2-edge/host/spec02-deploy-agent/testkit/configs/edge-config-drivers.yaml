@@ -6,6 +6,7 @@ groupId: HHI-D01-P03
 ring: ring-25
 brokerUrl: mqtts://mqtt.p03.local:8883
 profiles: [core]
+journal: { commitMs: 250 }      # 감사 B-05: .env 의 IIOT_JOURNAL_COMMIT_MS 로 전달된다
 drivers:
   - name: opcua
 uplink:

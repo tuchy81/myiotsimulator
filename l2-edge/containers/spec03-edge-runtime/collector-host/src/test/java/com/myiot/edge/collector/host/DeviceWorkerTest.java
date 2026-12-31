@@ -166,6 +166,109 @@ class DeviceWorkerTest {
         assertFalse(th.isAlive());
     }
 
+    // ---------------------------------------------------------------- 점검 B-03: 종료 때 conn(false, "collector stopped")
+
+    static List<LocalConn> conns(List<Pub> pubs) {
+        return new ArrayList<>(pubs).stream().filter(p -> p.topic().startsWith("local/v1/conn/")).map(p -> Json.read(p.payload(), LocalConn.class)).toList();
+    }
+
+    @Test
+    void shutdownAnnouncesStoppedForEveryDeviceWithoutWaitingForWorkers() throws Exception {
+        List<Pub> pubs = Collections.synchronizedList(new ArrayList<>());
+        // PLC-03: 연결됨, 주기 대기 중(10초 주기). PLC-04: 이미 끊김(백오프 중). PLC-05: connect()에 걸려 있다가 종료 뒤에야 성공
+        EdgeConfig.Device slow = Yaml.read("""
+                deviceId: PLC-03
+                connector: xgt
+                scanIntervalMs: 10000
+                tags: [ { tag: weld/current, addr: '%DW100', type: Float } ]
+                """, EdgeConfig.Device.class);
+        EdgeConfig.Device down = Yaml.read("""
+                deviceId: PLC-04
+                connector: xgt
+                scanIntervalMs: 100
+                tags: [ { tag: weld/current, addr: '%DW100', type: Float } ]
+                """, EdgeConfig.Device.class);
+        EdgeConfig.Device hung = Yaml.read("""
+                deviceId: PLC-05
+                connector: xgt
+                scanIntervalMs: 100
+                tags: [ { tag: weld/current, addr: '%DW100', type: Float } ]
+                """, EdgeConfig.Device.class);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch entered = new java.util.concurrent.CountDownLatch(1);
+        BusPublisher bus = (t, p, r) -> pubs.add(new Pub(t, p, r));
+        DeviceWorker w3 = new DeviceWorker(slow, bus, ms -> new Base() {
+            public Mode mode() { return Mode.POLL; }
+        }, new AtomicLong());
+        DeviceWorker w4 = new DeviceWorker(down, bus, ms -> new Base() {
+            public void connect() throws DriverException { throw new DriverException("connect", "connection refused"); }
+
+            public Mode mode() { return Mode.POLL; }
+        }, new AtomicLong());
+        DeviceWorker w5 = new DeviceWorker(hung, bus, ms -> new Base() {
+            public void connect() {
+                entered.countDown();
+                try {
+                    release.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+
+            public Mode mode() { return Mode.POLL; }
+        }, new AtomicLong());
+        List<Thread> threads = new ArrayList<>();
+        for (DeviceWorker w : List.of(w3, w4, w5)) {
+            Thread th = new Thread(w);
+            th.setDaemon(true);
+            th.start();
+            threads.add(th);
+        }
+        waitFor(() -> conns(pubs).stream().anyMatch(c -> c.deviceId().equals("PLC-03") && c.connected())
+                && conns(pubs).stream().anyMatch(c -> c.deviceId().equals("PLC-04") && !c.connected()));
+        assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS));
+        int before = pubs.size();
+
+        // 종료 훅: 워커가 끝나기를 기다리지 않고 바로 낸다. 발행이 끝난 장치 수를 돌려준다
+        long t0 = System.currentTimeMillis();
+        int n = HostRuntime.announceStopped(List.of(w3, w4, w5), (t, p, r) -> {
+            pubs.add(new Pub(t, p, r));
+            return java.util.concurrent.CompletableFuture.completedFuture(null);
+        }, 3000);
+        assertTrue(System.currentTimeMillis() - t0 < 1000, "수집 주기(10초)·백오프·connect()를 기다리지 않는다");
+        assertEquals(3, n);
+        List<Pub> stop = new ArrayList<>(pubs).subList(before, before + 3);
+        assertEquals(List.of("local/v1/conn/PLC-03", "local/v1/conn/PLC-04", "local/v1/conn/PLC-05"), stop.stream().map(Pub::topic).toList());
+        for (Pub p : stop) {
+            LocalConn c = Json.read(p.payload(), LocalConn.class);
+            assertFalse(c.connected());
+            assertEquals("collector stopped", c.reason(), "이미 끊긴 장치(PLC-04)도 종료 사유로 다시 낸다");
+            assertTrue(p.retain(), "retained라 뒤에 붙는 구독자도 본다");
+        }
+        assertFalse(w3.stat(System.currentTimeMillis()).connected());
+        assertEquals("collector stopped", w3.stat(System.currentTimeMillis()).reason());
+
+        // 종료 뒤에 늦게 끝난 connect()가 conn(true)를 내지 않는다. 워커 자신의 종료 발행도 겹치지 않는다
+        release.countDown();
+        for (Thread th : threads) {
+            th.interrupt();
+            th.join(3000);
+            assertFalse(th.isAlive());
+        }
+        List<LocalConn> after = conns(new ArrayList<>(pubs).subList(before + 3, pubs.size()));
+        assertEquals(List.of(), after, "종료 발행 뒤에는 conn을 더 내지 않는다");
+    }
+
+    @Test
+    void shutdownCountsOnlyDeliveredAnnouncementsWhenTheBusIsDown() {
+        DeviceWorker w = new DeviceWorker(CFG, (t, p, r) -> { }, ms -> null, new AtomicLong());
+        long t0 = System.currentTimeMillis();
+        int n = HostRuntime.announceStopped(List.of(w), (t, p, r) -> new java.util.concurrent.CompletableFuture<>(), 200);
+        assertEquals(0, n, "브로커가 받지 못했으면 세지 않는다 (C05가 무응답 3회로 대신 낸다)");
+        assertTrue(System.currentTimeMillis() - t0 < 2000, "끝없이 기다리지 않는다");
+        assertEquals(0, HostRuntime.announceStopped(List.of(w), (t, p, r) -> { throw new IllegalStateException("not connected"); }, 200));
+    }
+
     @Test
     void typeNamesMapToLocalJsonTypes() {
         assertEquals(TagType.INT32, Values.type("UInt16"));

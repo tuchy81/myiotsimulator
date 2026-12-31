@@ -321,7 +321,7 @@ def cmd(args, c):
     if a == "reissue":
         r, h = c.call("POST", ep(args.edge) + "/reissue")
         revoked = next((v for k, v in h.items() if k.lower() == "x-revoked-serials"), "")
-        print(f"폐기한 인증서: {revoked or '없음'} — 브로커 세션 종료·접속 금지 (새 인증서 발급 뒤 자동 해제)", file=sys.stderr)
+        print(f"폐기한 인증서: {revoked or '없음'} — 브로커 세션 종료·접속 금지 (이 꾸러미로 등록해 새 인증서가 발급되면 자동 해제. 갱신으로는 풀리지 않는다)", file=sys.stderr)
         emit_pack(r, args.out)
         return 0
     if a == "revoke":

@@ -113,7 +113,7 @@ public final class Topics {
         public static String cmdAck(String group, String edge) { return base(group, edge) + "/cmd/ack"; }
         public static String shadowDesired(String group, String edge) { return base(group, edge) + "/shadow/desired"; }
         public static String shadowReported(String group, String edge) { return base(group, edge) + "/shadow/reported"; }
-        /** 데이터 ack (B02, 브리지 → 엣지, QoS 1, retain 안 함). 계약 1.1. */
+        /** 데이터 ack (B02, 브리지 → 엣지, QoS 1, retain 안 함). 계약 1.1 도입, 2.0 유지. */
         public static String dataAck(String group, String edge) { return base(group, edge) + "/data/ack"; }
 
         public static String cmdAckFilter(String group) { return PREFIX + IdRules.requireNodeId(group, "group") + "/+/cmd/ack"; }

@@ -86,7 +86,25 @@ class Contract20FilesTest {
         String rules = String.join("\n", acl.lines().filter(l -> !l.startsWith("#")).toList());
         assertFalse(rules.contains("cmd/write") || rules.contains("cmd/result") || rules.contains("cmd/alive"), rules);
         assertTrue(rules.contains("user c04\ntopic read local/v1/cmd/req\ntopic write local/v1/cmd/ack\ntopic read local/v1/raw/+"), rules);
+        // 번들 3.1.0 (점검 A-02): 기본 ACL에는 c03·c04·c05만 있다. 공용 수집 계정 c01은 없다. C05는 conn을 대신 내릴 수 있다 (B-03)
+        assertEquals(List.of("user c03", "user c04", "user c05"), acl.lines().filter(l -> l.startsWith("user ")).toList());
+        assertTrue(rules.contains("user c05\ntopic write local/v1/sys") && rules.substring(rules.indexOf("user c05")).contains("topic write local/v1/conn/+"), rules);
+        assertFalse(rules.substring(0, rules.indexOf("user c05")).contains("topic write local/v1/conn"), "c03·c04는 conn을 쓰지 못한다");
         String render = Files.readString(SPEC.resolve("localbus/localbus-render"));
+        assertFalse(render.contains("LOCAL_BUS_CREDENTIALS_DIR") || render.contains("for u in c01"), "계정은 render/localbus/credentials의 파일로만 만든다");
+        assertTrue(render.contains("'^c0[345]$'") && render.contains("'^c01-[a-z][a-z0-9]{1,15}$'"), "허용 이름: c03, c04, c05, c01-{name}");
+        assertFalse(Files.exists(SPEC.resolve("bundle/config/localbus")), "번들에 로컬 버스 계정 파일이 없다 (S3-41)");
+        // 개발 모드는 dev/render/localbus의 고정 파일을 같은 경로로 붙인다. 공용 계정 c01은 개발 모드에도 없다
+        String dev = Files.readString(SPEC.resolve("dev/compose.dev.yaml"));
+        assertTrue(dev.contains("../dev/render/localbus:/etc/iiot-localbus-render:ro") && !dev.contains("config/localbus"));
+        assertFalse(Files.exists(SPEC.resolve("dev/render/localbus/credentials/c01")));
+        for (String a : List.of("c03", "c04", "c05", "c01-opcua", "c01-modbus", "c01-lora", "c01-demo"))
+            assertTrue(Files.isRegularFile(SPEC.resolve("dev/render/localbus/credentials/" + a)), a);
+        String devAcl = Files.readString(SPEC.resolve("dev/render/localbus/acl.drivers"));
+        for (String d : List.of("opcua", "modbus", "lora", "demo")) {
+            assertTrue(devAcl.contains("user c01-" + d + "\n"), d);
+            assertTrue(dev.contains("LOCAL_BUS_USER: c01-" + d + "\n") && dev.contains("credentials/c01-" + d + ":/etc/iiot-localbus/c01:ro"), d);
+        }
         assertTrue(render.contains("(raw|birth|conn)") && !render.contains("cmd\\/result") && !render.contains("cmd/alive"),
                 "드라이버 ACL은 raw·birth·conn 쓰기 줄만 받는다");
         String entry = Files.readString(SPEC.resolve("localbus/entrypoint.sh"));

@@ -1,9 +1,10 @@
-# 공통 배포 번들 3.0.0 (계약 2.0, INTERFACES-v2.3 §2). 이미지 다이제스트는 CI(ci/build-bundle.sh)가 채운다. 0…0은 자리 표시다.
+# 공통 배포 번들 3.1.0 (계약 2.0, INTERFACES-v2.3 §2). 이미지 다이제스트는 CI(ci/build-bundle.sh)가 채운다. 0…0은 자리 표시다.
+# 3.1.0 (점검 A-02): 로컬 버스 계정 파일을 번들에 넣지 않는다. C15 2.1.0이 엣지마다 만들어 render/localbus/credentials에 쓴다 (minAgentVer 2.1.0).
 apiVersion: iiot/v2
 kind: EdgeBundle
-version: 3.0.0
+version: 3.1.0
 contractVer: "2.0"
-minAgentVer: 2.0.0
+minAgentVer: 2.1.0
 services: [localbus, uplink, health, cmd]          # 정적 서비스만. collector-* 는 C15가 수집 드라이버마다 만든다
 collectorHost:
   image: ${IIOT_REGISTRY}/iiot/collector-host@sha256:0000000000000000000000000000000000000000000000000000000000000000

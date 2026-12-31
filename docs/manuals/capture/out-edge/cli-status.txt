@@ -1,0 +1,31 @@
+[32m#[0m iiot-agent status
+state          RUNNING
+agent          2.0.0 (dev)
+edge           WELD-EDGE-013
+registry       harbor.p03.local:5000
+ra             https://est.p03.local:8443
+deployRev      sha256:7c832bd5c787f01d5471f24d84eec72198cd9eccecfdcefb93374362c51ba9b5
+configRev      sha256:96242990e4014287b1fbd4929170b535cc3680b529d9b4595037a33da51ee07f
+ring           ring-25
+certificate    364 days left (until 2027-12-31T07:31:37Z), renew failures 0
+lastSync       2026-12-31T08:23:01Z
+lastApply      ok sha256:7c832bd5c787f01d5471f24d84eec72198cd9eccecfdcefb93374362c51ba9b5 
+container      collector-demo       running    healthy    restarts=0
+container      cmd                  running    healthy    restarts=0
+container      health               running    healthy    restarts=0
+container      uplink               running    healthy    restarts=0
+container      collector-opcua      running    healthy    restarts=0
+container      localbus             running    healthy    restarts=0
+certSerial     1E:6D:89:A6:1A:FD:84:F3:5B:78:EE:86:D7:DA:0F:24
+bundle         3.0.0
+drivers        demo=sha256:f743285122de9c81f4c6e749378c8da657920ec377f367d6e9c58eb757c72b70 opcua=sha256:d7ca6d486892e9d5f8a26c8c9190837637cffffd487d02351b40cdc7949bbd9f
+cmdlinks       opcua=sha256:0408d4c0be4b1795b4e2d579b51bb6998a3165bbd44f4187932ec88525b6568c
+syncResult     08:23:03 no_change (manual)
+nextSync       08:28:03
+failed         실패 1, 거부 0 (sync --retry-failed 로 다시 시도)
+cmdSwitch      disabled
+journal        LIVE backlog=0 remainH=9999.0 broker=connected
+device         DEMO-01      demo     connected    tags=2/2 rate=2.4 err=0
+device         PLC-03       opcua    connected    tags=4/4 rate=2.4 err=0
+lastLocalOp    2026-12-31T08:23:03Z root sync ok
+[2m(종료 코드 0)[0m

@@ -28,6 +28,7 @@ services:
     mem_limit: 512m
     environment:
       CONSOLE_SITE: HHI-D01-P03
+      IIOT_INSTALL_PROFILE: dev          # 평문 개발 계정(admin/admin 등)을 쓴다
       CONSOLE_MQTT_URL: mqtts://mqtt.p03.local:8884
       CONSOLE_EDGE_BROKER_URL: mqtts://mqtt.p03.local:8883
       EMQX_API_URL: http://site-broker:18083/api/v5

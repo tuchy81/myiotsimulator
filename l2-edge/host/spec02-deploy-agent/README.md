@@ -1,10 +1,13 @@
-# 스펙 02. 엣지 배포 모듈 (C15 `iiot-agent`)
+# 스펙 02. 엣지 배포 에이전트 (C15 `iiot-agent`)
 
 엣지 PC에 사람이 설치하는 유일한 소프트웨어다. `enroll` 한 번으로 인증서를 받고(EST), 서명된 번들 2종을 받아 검증·적용하고, 이후 5분마다 맞춰 둔다.
-기준 문서: `docs/specs-v1.0/iiot-spec-02-edge-deploy-agent-v1.0.md`, 스펙 00 §7–9, `build-support/CONVENTIONS.md` §8.
+기준 문서: `docs/specs-v2.3/iiot-implementation-spec.md`(구현 사양서 v2.4) §4·§2.6–§2.8, `docs/specs-v2.3/iiot-platform-architecture.md`(아키텍처 v2.5) §5.3·§6.9·§11.5, `build-support/CONVENTIONS.md` §8. 이력: `docs/specs-v1.0/iiot-spec-02-edge-deploy-agent-v1.0.md`, 스펙 00 v1.0 §7–9.
 **에이전트 2.0.0 = 계약 2.0 (B16, `docs/specs-v2.2/B16-collector-generalization.md`, `INTERFACES-v2.3.md`)**: 공통 번들 3.0.0(`contractVer: "2.0"`)만 받고,
 엣지 설정은 `iiot/v2` 만 받는다(옛 필드·알 수 없는 필드·`conn-*` 거부, 변환은 `bundlectl migrate-config`). 수집 드라이버는 읽기 전용,
 PLC 쓰기는 명령 링크 팩(C04 가 올림). 1.x 번들(정적 collector, `conn-*` 프로파일) 경로는 지웠다 (D-1a: N-1 지원 없음).
+**에이전트 2.1.0 (점검 `docs/specs-v2.3/AUDIT-2026-12-31.md`)**: 로컬 버스 계정(`c03`·`c04`·`c05`, `c01-{name}`)을 엣지마다 무작위로 만들어 렌더링한다 (공통 번들 3.1.0 은
+`minAgentVer: 2.1.0` 이고 계정 파일이 번들에 없다. 3.0.0 번들도 그대로 돈다). `.env` 에 `IIOT_JOURNAL_COMMIT_MS` 추가, 설치물의 로컬 명령 스위치 기본값 `disabled`,
+로컬 버스 재적재 실패 때 롤백·실패 기록, `unenroll --purge` 삭제 범위 확대, `cmd-switch` 원격 세션 판별 보강. 바뀐 곳은 3장·4장과 7장의 "점검 2026-12-31" 표.
 
 ## 1. 구성
 
@@ -28,7 +31,7 @@ internal/
   edgeconfig/                edge-config.yaml v2 파싱·구조 검사·공통 검사·팩 스키마 검사 (Java EdgeConfigValidator 와 같은 규칙·문구),
                              v1 → v2 변환 (Java EdgeConfigMigrator 와 같은 규칙, migrate.go)
   render/                    render/.env, render/connectors/{deviceId}.yaml, render/uplink.yaml, render/compose.drivers.yaml, render/compose.cmd.yaml,
-                             render/localbus/{acl.drivers,credentials/c01-*}, 신뢰 키 복사·정리
+                             render/localbus/{acl.drivers,credentials/{c03,c04,c05,c01-*}}, 신뢰 키 복사·정리
   est/                       EST 클라이언트 (cacerts, simpleenroll, simplereenroll)
   estmock/                   모의 EST 서버 (시험 키트와 단위 시험이 같이 쓴다)
   keys/                      키 공급자: 운영 TPM(미구현 자리), 개발 PEM 파일
@@ -40,13 +43,15 @@ packaging/
   golden-image/              골든 이미지 레시피 (스크립트만. 실행하지 않음)
 testkit/
   compose.yaml               프로젝트 iiot-agent-kit: registry(5001), mock-est(8444), edge-host(DinD)
-  kit.sh                     키트 도우미 (build, up, push, push-config, token, edge, down)
+  kit.sh                     키트 도우미 (build, up, push, push-config, token, edge, down). KIT_TAG 로 이미지 태그를 바꾼다 (기본 dev)
   mock-est/                  모의 EST 서버 main
   edge-host/entrypoint.sh    엣지 호스트 흉내 컨테이너 시작 스크립트
   bundles/hello/             hello 번들 원본 (3.0.0 형식, uplink + vendor-hello. bad 번들은 kit.sh 가 이것을 바꿔 만든다)
-  bundles/hello2/            공통 번들 3.0.0 형식 (정적 collector 없음, driver-service·cmd-links 템플릿, localbus·cmd 흉내, 거부 목록)
+  bundles/hello2/            공통 번들 3.1.0 형식 (정적 collector 없음, driver-service·cmd-links 템플릿, localbus·cmd 흉내, 거부 목록,
+                             로컬 버스 계정 파일 없음: uplink·cmd 가 render/localbus/credentials/{c03,c04} 를 붙인다)
   configs/                   엣지 설정 v2 (정상, core 만, 다른 엣지, 드라이버 opcua, opcua+xgt, 스키마 위반, 명령 링크) + v1/ (변환 예)
-  tests/acceptance.sh        수용 시험 S2-01 … S2-14, B14(S2-18·21–23·25–34), B05(S3-19·20·22), B16(S0-22, S3-19 SIGHUP, S3-33·34·38·39)
+  tests/acceptance.sh        수용 시험 S2-01 … S2-14, B14(S2-18·21–23·25–34), B05(S3-19·20·22), B16(S0-22, S3-19 SIGHUP, S3-33·34·38·39),
+                             점검 2026-12-31 (A-01, A-02 = S3-41, B-01, B-04, B-05)
 ```
 
 ## 2. 빌드와 단위 시험
@@ -59,8 +64,12 @@ DF=l2-edge/host/spec02-deploy-agent/Dockerfile
 flock /tmp/iiot-docker.lock docker build -f $DF --target test .                              # gofmt, vet, 단위 시험
 flock /tmp/iiot-docker.lock docker build -f $DF --target bundlectl -t iiot/bundlectl:dev .   # 번들 도구
 flock /tmp/iiot-docker.lock docker build -f $DF --target edge-host -t iiot/edge-host:dev .   # 엣지 호스트 흉내
-flock /tmp/iiot-docker.lock l2-edge/host/spec02-deploy-agent/packaging/build-deb.sh 1.0.0    # 운영 빌드 deb → packaging/pkg/
+flock /tmp/iiot-docker.lock l2-edge/host/spec02-deploy-agent/packaging/build-deb.sh          # 운영 빌드 deb → packaging/pkg/iiot-agent_2.1.0_amd64.deb
 ```
+
+버전은 한 곳에서만 정한다: `internal/version/version.go` 의 `var Version = "2.1.0"`. Dockerfile(`--build-arg VERSION` 을 주지 않을 때)과
+`build-deb.sh`(인자를 주지 않을 때)는 이 줄을 읽는다. `build-deb.sh 2.1.1` 처럼 인자를 주면 그 값이 바이너리와 패키지 버전이 된다.
+번들의 `minAgentVer` 보다 낮은 버전으로 만들면 엣지가 모든 번들을 거부(20)하므로 보통은 인자를 주지 않는다 (예전 README 의 `1.0.0` 예시가 그랬다. 점검 B-01).
 
 단위 시험이 보는 것: 계약 공용 벡터(S0-20 `internal/edgeconfig` 변환, S0-21 `internal/connschema` — 저장소 안에서 `go test` 하면
 `shared/spec00-contract/schemas/test-vectors` 를 위로 올라가며 찾고, Dockerfile `test` 단계는 `/shared/…` 로 복사해 둔다), 정책 R1–R13, 서명 형식·검증(없는 서명, 다른 키, 다른 다이제스트의 서명, 키 교체), 번들 tar 안전성,
@@ -74,10 +83,11 @@ iiot-agent [--root DIR] [--dev] <명령>
 등록
   preflight [--pack -|FILE] [--registry H --ra URL] [--json]     30 = FAIL 항목 있음
   enroll --pack -|FILE [--plain-http] [--sync-interval 5m] [--health-interval 20s] [--cert-check-interval 24h]
-         [--health-gate 120|240s] [--keep-releases 3] [--no-sync]   0 / 10 토큰 / 11 ID 불일치 / 12 PKI 불가 / 20 번들 / 30 사전 점검
+         [--health-gate 120|240s] [--keep-releases 3] [--no-sync]   0 / 10 토큰 / 11 ID 불일치 / 12 PKI 불가 / 20 번들 / 21 첫 적용 실패 / 30 사전 점검
   enroll --edge <id> --registry <host[:port]> --ra <https://…> [--token <t>] …   예전 방식 (토큰은 표준 입력)
   reenroll --pack -|FILE        같은 ID 로 새 키·새 인증서 (저널·릴리스 유지)   10 / 11 / 12
-  unenroll [--purge] [--yes]    컨테이너 중지, 인증서·키·상태 삭제 (--purge: 저널·릴리스·드라이버까지)   33 확인 문구 불일치
+  unenroll [--purge] [--yes]    컨테이너 중지, 인증서·키·상태 삭제   33 확인 문구 불일치
+                                --purge: 저널·릴리스·엣지 설정·드라이버 팩·명령 링크 팩·C04 상태·로컬 버스 계정까지 지우고 명령 스위치를 disabled 로
 조회
   status [--json] [--watch]     0 = RUNNING 이고 모든 컨테이너 healthy, 1 = 그 밖
   ui [--once]                   대시보드 (터미널이 아니거나 --once 면 글자로 한 번 출력, 0)
@@ -86,11 +96,11 @@ iiot-agent [--root DIR] [--dev] <명령>
   cmdlink ls [--json] | cmdlink show NAME
   diag --out <file>
 변경 (모두 /var/log/iiot-agent-audit.log 에 남는다)
-  sync [--check] [--retry-failed] [--json]   0 / 20 / 21 / 23   (--check: 0 변경 없음, 1 변경 있음, 20)
+  sync [--check] [--retry-failed] [--json]   0 / 20 / 21 / 23   (--check: 0 변경 없음, 1 변경 있음, 20. --json: 진행 표시 없이 변경 요약을 JSON 으로)
   rollback                      0 / 22 / 23
   renew [--if-due] [--rekey]    0 / 12 / 23 / 24
   endpoint set [--registry H] [--ra URL]   31 = 새 주소 검증 실패 (agent.yaml 그대로)
-  local cmd-switch on|off|show  32 = 원격(SSH) 세션
+  local cmd-switch on|off|show  기본 disabled. 32 = 원격 세션 (SSH_* 환경변수, 부모 프로세스의 sshd, logind 원격 세션 중 하나)
   driver rollback NAME          22 = 직전 버전 없음
   driver install --file PACK.tgz --dev     무서명 로컬 설치 (개발 빌드 전용)
   cmdlink rollback NAME         22 = 직전 버전 없음
@@ -122,7 +132,17 @@ iiot-agent [--root DIR] [--dev] <명령>
 - 감사 기록 `/var/log/iiot-agent-audit.log`: JSON 한 줄 `{ts, user, op, args, result}`. `user` 는 `SUDO_USER` 가 있으면 그 계정.
   마지막 변경 명령 요약 `"<ts> <user> <op> <ok|exit N>"` 을 `/run/iiot/host-metrics.json` 의 `lastLocalOp` 로 쓴다 (C05 → `_sys/last_local_op`).
   지표 파일에는 `deployerVer`(에이전트 버전), `imageVer`(`/etc/iiot/image-release`, 있을 때) 도 쓴다.
-- `local cmd-switch` 는 `SSH_CONNECTION`·`SSH_CLIENT`·`SSH_TTY` 가 있으면 32. `unenroll` 은 엣지 ID 를 그대로 쳐야 한다(`--yes` 는 스크립트용).
+- `enroll` 은 인증서를 받은 뒤 첫 동기화까지 한다 (`--no-sync` 로 끔). 그래서 `sync` 의 종료 코드 20·21 이 `enroll` 에서도 나온다.
+  21 이면 등록은 끝났고(인증서 있음, ENROLLED) 첫 번들이 헬스 게이트를 넘지 못한 것이다. 원인을 고친 뒤 `sync` 를 다시 한다.
+- `local cmd-switch on|off` 는 원격 세션이면 32 이고 스위치를 바꾸지 않는다. 다음 셋 가운데 하나라도 해당하면 원격이다 (점검 2026-12-31):
+  ① `SSH_CONNECTION`·`SSH_CLIENT`·`SSH_TTY` 환경변수 ② 부모 프로세스 사슬(`/proc/{pid}/stat`)에 `sshd*`·`dropbear`·`telnetd`·`mosh-server` 가 있다
+  (`sudo` 의 `env_reset` 이 SSH_* 를 지워도 걸린다) ③ systemd-logind 세션이 원격이다 (`/run/systemd/sessions/{id}` 의 `REMOTE=1`.
+  세션 ID 는 `/proc/self/sessionid` 와 cgroup 의 `session-{id}.scope` — tmux·screen·nohup 으로 부모 사슬이 끊겨도 걸린다).
+  한계는 8장. 파일이 없으면 `disabled` 로 읽는다. 설치물(deb `postinst`, 골든 이미지 레시피, edge-host 컨테이너)은 `disabled` 로 만들고 이미 있는 파일은 건드리지 않는다 (점검 A-01).
+- `unenroll` 은 엣지 ID 를 그대로 쳐야 한다(`--yes` 는 스크립트용). `--purge` 가 지우는 것 (점검 B-04): `/opt/iiot/releases`, `/opt/iiot/edge-config`,
+  `/opt/iiot/drivers`, `/opt/iiot/cmdlinks`(PLC 쓰기 코드), `/var/lib/iiot/cmd` 와 프로젝트 `iiot-edge` 의 이름 붙은 볼륨(`cmd-data`, `localbus-data` 등),
+  `/var/lib/iiot/agent/localbus`(로컬 버스 계정 보관소), `/var/lib/iiot/buffer/*`(저널). 그리고 `/etc/iiot/local/cmd-switch` 를 `disabled` 로 되돌린다.
+  신뢰 앵커(`/etc/iiot/trust`)와 감사 기록은 남긴다. `--purge` 없이는 팩·보관소·저널·스위치를 그대로 둔다.
 - `--root DIR` (또는 `IIOT_ROOT`): `/etc/iiot`, `/opt/iiot`, `/var/lib/iiot`, `/run/iiot`, `/var/log`, `/etc/hosts` 앞에 붙는 접두 디렉터리 (시험용).
 - `--dev` (또는 `IIOT_DEV=1`): PEM 파일 키(`/etc/iiot/certs/edge.key`), 사설 CA, 평문 HTTP 레지스트리(`--plain-http`), `driver install` 을 허용한다.
   `-tags prod` 로 빌드한 바이너리(deb 에 든 것)는 `--dev` 를 거부한다. `--dev` 로 등록한 `agent.yaml`(`dev: true`)은 `--dev` 없이 실행되지 않는다.
@@ -133,7 +153,7 @@ iiot-agent [--root DIR] [--dev] <명령>
 |---|---|
 | 1 | `status`: RUNNING 이 아니거나 unhealthy. `sync --check`: 바뀔 것이 있다 |
 | 20 | 번들 오류: 레지스트리에 닿지 않음, 서명·정책(R1–R13)·`minAgentVer`·`contractVer ≠ 2.0` 거부, 엣지 설정 무효(CONFIG_INVALID: `iiot/v1`·옛 필드·알 수 없는 필드·공통 검사·**팩 스키마 위반**), 전에 실패한 다이제스트(재시도 안 함), pull 실패, 드라이버·명령 링크 팩 서명·종류(저장소·미디어 타입·kind)·매니페스트·스키마 없음·거부 목록·`minHostVer`/`minCmdVer` 실패 |
-| 21 | 적용 실패: 헬스 게이트 미통과 → 직전 릴리스로 롤백 (첫 적용이면 ENROLLED 로 남음). 드라이버·명령 링크만 실패했으면 그것만 직전 다이제스트로 (`lastApply.result=partial`) |
+| 21 | 적용 실패: 헬스 게이트 미통과 → 직전 릴리스로 롤백 (첫 적용이면 ENROLLED 로 남음). 드라이버·명령 링크만 실패했으면 그것만 직전 다이제스트로 (`lastApply.result=partial`). 로컬 버스 재적재 실패(SIGHUP 확인도 대체 재시작도 안 됨)도 같다 (점검 B-02). `enroll` 의 첫 동기화에서도 나온다 |
 | 22 | 롤백 불가: 직전 릴리스(드라이버·명령 링크) 없음 또는 롤백 실패 |
 | 23 | 다른 작업 진행 중 (잠금 30초) |
 | 24 | 인증서 갱신 횟수 제한 (EST 429) |
@@ -141,6 +161,20 @@ iiot-agent [--root DIR] [--dev] <명령>
 | 31 | `endpoint set` 새 주소 검증 실패 |
 | 32 | 원격 세션에서 로컬 명령 스위치 조작 |
 | 33 | 확인 문구 불일치 |
+
+### 상태 (`status` 의 `state`, `state.json`)
+
+| 상태 | 뜻 | 들어가는 때 | 나가는 때 |
+|---|---|---|---|
+| `UNENROLLED` | 등록 전이거나 `unenroll` 뒤. `agent.yaml`·인증서·`state.json` 이 없다. 데몬은 대기만 한다 | 설치 직후, `unenroll` | `enroll` → `ENROLLED` |
+| `ENROLLED` | 인증서는 있고 적용된 릴리스가 없다 | `enroll` 직후, 첫 적용 실패(21) | 동기화 → `SYNCING` |
+| `SYNCING` | 새 조합을 받거나 적용하는 중 (`pending` 기록). 이 상태로 끝나지 않는다: 끊기면 다음 실행이 이전 상태로 되돌리고 다시 한다 | 새 설정·번들·팩 발견 | `RUNNING`, `ROLLED_BACK`, `CONFIG_INVALID`, `ENROLLED`, `DEGRADED` |
+| `RUNNING` | 적용 조합이 돌고 있다 | 적용 성공 | `SYNCING`, `DEGRADED` |
+| `DEGRADED` | 돌고는 있으나 unhealthy·정지 컨테이너가 있거나, 인증서 잔여 7일 이하이거나, 현재 릴리스 재적용·로컬 버스 재적재·롤백이 실패했다 (`degradedReasons`) | 헬스 감시, 재적용 실패 | 회복하면 `RUNNING`, 새 조합이면 `SYNCING` |
+| `ROLLED_BACK` | 새 조합이 헬스 게이트(또는 로컬 버스 재적재)를 넘지 못해 직전 조합으로 돌아갔다. 실패한 조합은 `failed` 에 있고 다시 시도하지 않는다 (`sync --retry-failed` 로만) | 적용 실패(21), `rollback` | 다른 다이제스트가 오면 `SYNCING` |
+| `CONFIG_INVALID` | 새 엣지 설정이 서명·구조·공통 검사·엣지 ID·팩 스키마 가운데 하나를 통과하지 못했다. **직전 설정으로 계속 돈다** (컨테이너는 그대로). 사유는 `status` 의 `invalidConfigReason`, 종료 코드 20. 같은 설정 다이제스트는 다시 받지 않는다 | 설정 거부 (스펙 00 §8.2) | 올바른 설정이 게시되면 `SYNCING` → `RUNNING` |
+
+`status` 종료 코드는 `RUNNING` 이고 모든 컨테이너가 healthy 일 때만 0 이다. `CONFIG_INVALID`·`UNENROLLED` 를 포함한 그 밖의 상태는 1.
 
 ### 대시보드 `iiot-agent ui` (B14 (8))
 
@@ -170,7 +204,7 @@ iiot-agent [--root DIR] [--dev] <명령>
 5. `/opt/iiot/drivers/{name}/{digest hex}/` 에 푼다. 드라이버별로 현재·직전(·직전 조합) 만 남긴다.
 6. 템플릿을 드라이버마다 실행해 `render/compose.drivers.yaml` 을 만든다 (변수 `Name Version Digest HostImage Cpus Memory`, `AllowWrite` 없음).
    로컬 버스 `render/localbus/acl.drivers`(계정 `c01-{name}` 은 자기 장치의 `raw`·`birth`·`conn` 쓰기만, INTERFACES-v2.3 §6) 와
-   `credentials/c01-{name}`(비밀번호는 처음 한 번 만들어 `/var/lib/iiot/agent/localbus/` 에 보관) 을 쓴다.
+   `credentials/c01-{name}`(비밀번호는 처음 한 번 만들어 `/var/lib/iiot/agent/localbus/` 에 보관) 을 쓴다. 기본 계정은 아래 "로컬 버스 계정".
 7. **팩을 푼 뒤 엣지 설정을 팩 스키마로 검사한다** (장치 → 드라이버 스키마, 명령 `{endpoint, base, params, deviceParams}` → 링크 스키마, Java `EdgeConfigValidator.validate(c, edge, catalog)` 와 같다).
    위반이면 적용하지 않고 20, 새 설정이면 CONFIG_INVALID 로 적고 기존 조합을 유지한다 (S3-33).
 8. 합친 결과(`compose.yaml` + `compose.drivers.yaml` + `compose.cmd.yaml`)에 R1–R13. 같은 서비스 이름이 두 파일에 있으면 거부.
@@ -190,11 +224,35 @@ iiot-agent [--root DIR] [--dev] <명령>
    바뀐 링크만 직전 다이제스트로 되돌리고 `failedCmdLinks` 에 적는다 (21, S3-39. C04 3.0.0 은 `CMD_LINKS` 의 링크를 못 올리면 헬스가 DOWN).
 7. 적용 조합 `state.json` 에 `cmdlinks{name: digest}`, 상태 `status --json` 에도 `cmdlinks`.
 
+### 로컬 버스 계정 (점검 A-02, `AUDIT-2026-12-31.md` §5.1, S3-41)
+
+로컬 버스 계정 비밀번호는 번들에 없다 (공통 번들 3.1.0). C15 가 엣지마다 만든다.
+
+| 계정 | 쓰는 서비스 | 보관 (처음 한 번 생성, 0600, 디렉터리 0700) | 렌더링 (매 적용, 0644 — 컨테이너 uid 1001 이 읽는다) |
+|---|---|---|---|
+| `c03` | `uplink` | `/var/lib/iiot/agent/localbus/c03` | `/opt/iiot/current/render/localbus/credentials/c03` |
+| `c04` | `cmd` | `…/localbus/c04` | `…/credentials/c04` |
+| `c05` | `health` | `…/localbus/c05` | `…/credentials/c05` |
+| `c01-{name}` | `collector-{name}` (드라이버마다) | `…/localbus/c01-{name}` | `…/credentials/c01-{name}` |
+
+- 값은 `crypto/rand` 24바이트(hex 48자). 한 번 만들면 바뀌지 않는다 (번들이 바뀌어 릴리스 디렉터리가 새로 생겨도 같은 값을 다시 쓴다).
+  `unenroll --purge` 만 보관소를 지운다. 고정 계정 `c01` 은 만들지 않는다. `credentials/` 에는 C15 가 쓴 파일만 남긴다 (그 밖의 파일은 지운다).
+- 번들 쪽 약속 (3.1.0): 서비스는 `/opt/iiot/current/render/localbus/credentials/c03:/etc/iiot-localbus/c03:ro` 처럼 **렌더링된 파일**을 붙이고(uplink c03, cmd c04, health c05),
+  `localbus` 는 `/opt/iiot/current/render/localbus:/etc/iiot-localbus-render:ro` 디렉터리만 붙인다. `localbus-render` 는 `credentials/` 의 `c03`·`c04`·`c05`·`c01-{name}` 만 계정으로 등록한다.
+- 번들 3.0.0 (계정 파일이 번들 `config/localbus/credentials/` 에 있음) 도 2.1.0 에서 그대로 돈다: 그 번들의 서비스와 `localbus-render` 는 번들 파일을 쓰고,
+  C15 가 더 렌더링한 `c03`·`c04`·`c05` 는 쓰이지 않는다 (3.0.0 `localbus-render` 는 `c01-{name}` 이 아닌 파일을 무시한다).
+- 보관소를 잃어(디스크 교체, 손으로 삭제) 기본 계정 비밀번호가 다시 만들어지면, 렌더링 파일이 바뀐 계정의 서비스(`uplink`·`cmd`·`health`)를 재시작한다
+  (파일 하나를 붙인 컨테이너는 교체 전 파일을 보고 있기 때문이다). 로컬 버스에는 SIGHUP 이 간다.
+- `config show --rendered` 는 계정 이름만 보이고 값은 보이지 않는다. `diag` 묶음에는 계정 파일을 넣지 않는다.
+
 ### 로컬 버스 SIGHUP (B16-7, INTERFACES-v2.3 §6)
 
 `render/localbus` 가 바뀌면 `localbus` 를 재시작하지 않고 `docker kill -s HUP` 을 보낸다. 그 뒤 10초 안에 새로 생긴(비밀번호 파일이 새로 쓰인) 드라이버 계정마다
 `docker exec <localbus> mosquitto_sub -h 127.0.0.1 -u c01-{name} -P … -t 'local/v1/raw/#' -C 1 -W 2` 로 붙어 본다 (종료 0·27 성공, 5 등은 다시 시도).
 끝내 안 되면 그때만 `restart localbus` 로 대체하고 로그에 경고("SIGHUP 재적재를 확인하지 못했다")를 남긴다. 이번 적용에서 localbus 가 새로 시작됐으면 아무것도 하지 않는다.
+SIGHUP 은 `compose up` **앞**에서 보낸다 (새 드라이버 계정이 먼저 있어야 새 collector 가 헬스 게이트를 넘는다). 대체 재시작까지 실패하면(재시작 오류, 재시작 뒤 unhealthy)
+`up` 을 하지 않고 적용 실패로 처리한다 (점검 B-02): `lastApply`·`failed` 에 기록하고 직전 조합으로 되돌린 뒤 `ROLLED_BACK`, 종료 21 (사유 `localbus reload: …`).
+조합이 그대로인 재적용(reconcile)에서 실패하면 되돌릴 것이 없으므로 `DEGRADED` + 21 이다.
 드라이버를 추가해도 다른 컨테이너 재시작은 0 이다 (S3-19).
 
 - 적용 조합은 `state.json` 의 `(deployRev, configRev, drivers{name: digest}, cmdlinks{name: digest})`. 실패 기록 키도 팩을 포함한다(팩이 없으면 예전 키와 같다).
@@ -213,11 +271,23 @@ iiot-agent [--root DIR] [--dev] <명령>
 |---|---|---|
 | `push-driver (--dir\|--file) --registry H --key driver-sign.key [--ring R] [--plain-http] [--no-sign] [--no-validate]` | `driver.yaml` v2 + 스키마 필수·프로파일 v1 + `cmdlink.yaml` 없음 검사 뒤 `iiot/edge-driver/{name}:{version}` (version 태그는 바꾸지 않는다) | 0 / 1 (검사 실패·게시 실패) |
 | `verify-driver --ref … --pub driver-sign.pub [--host-ver 3.0.0]` | 서명·종류·`driver.yaml`·스키마 | 0 / 1 |
-| `push-cmdlink (--dir\|--file) --registry H --key driver-sign.key [--ring R] …` | `cmdlink.yaml`(`review.reviewers ≥ 2`) + 스키마 필수 + `driver.yaml` 없음 검사 뒤 `iiot/edge-cmdlink/{name}:{version}` | 0 / 1 |
+| `push-cmdlink (--dir\|--file) --registry H --key driver-sign.key [--ring R] …` | `cmdlink.yaml`(`review.reviewers ≥ 2`) + 스키마 필수 + `driver.yaml` 없음 검사 뒤 `iiot/edge-cmdlink/{name}:{version}`. **검수 규칙은 `--no-validate` 로도 넘기지 못한다** | 0 / 1 |
 | `verify-cmdlink --ref … --pub driver-sign.pub [--cmd-ver 3.0.0]` | 서명·종류·`cmdlink.yaml`(`minCmdVer`)·스키마 | 0 / 1 |
 | `migrate-config --file in.yaml [-o out.yaml]` | `iiot/v1` → `iiot/v2` (계약 `EdgeConfigMigrator` 와 같은 규칙). 이미 v2 면 그대로 | 0 문제 없음 / 3 변환했지만 고칠 곳 있음(표준 오류에 목록, 결과는 씀) / 1 오류 |
 | `push-config --file … [--no-validate]` | 구조(`iiot/v1`·옛 필드·알 수 없는 필드)·공통 검사 뒤 게시 (팩 스키마 검사는 콘솔·C15) | 0 / 1 |
 | `policy --compose compose.yaml [--drivers compose.drivers.yaml] [--cmd compose.cmd.yaml]` | 합친 결과에 R1–R13 | 0 / 1 |
+
+`--no-validate` (시험용) 가 하는 일 (점검 2026-12-31):
+
+| 명령 | `--no-validate` 로 넘기는 것 | 넘기지 못하는 것 |
+|---|---|---|
+| `push-config` | 구조·공통 검사 전부 | — |
+| `push-driver` | `driver.yaml` 규칙 위반(spiVersion, native, 자원 상한, review 등), 스키마 없음·프로파일 밖 | 매니페스트가 없거나 읽을 수 없는 팩, 이름 형식 |
+| `push-cmdlink` | `cmdlink.yaml` 의 그 밖의 규칙 위반, 스키마 없음·프로파일 밖 | 위와 같음 + **검수 규칙 (`review.id`, `review.reviewers ≥ 2`)** |
+
+넘긴 검사 실패는 표준 오류에 `검사: …` 로 찍힌다. 엣지(C15)는 같은 검사를 다시 하므로 그렇게 게시한 아티팩트는 엣지에서 20 으로 거부된다 — 우회는 거부 경로를 시험하는 용도뿐이다.
+PLC 쓰기 코드(명령 링크)의 2인 검수만은 도구에서도 우회를 막았다: 1인 검수 링크는 `--no-validate` 로도 게시되지 않는다 (종료 1, "검수 규칙 위반은 --no-validate 로도 게시할 수 없다").
+서명 키를 가진 사람이 다른 도구로 직접 올린 1인 검수 링크는 C15 가 거부한다 (`review.reviewers must be >= 2 for a command link`, 단위 시험 `TestCmdLinkRejected`).
 
 ## 4. 동작 요약 (스펙과 다른 점은 6장)
 
@@ -261,8 +331,9 @@ command:
 커넥터 설정이나 릴리스가 바뀌었는데 Compose 가 다시 만들지 않은 컨테이너 가운데 `/opt/iiot/` 아래를 마운트한 것은 에이전트가 재시작한다
 (bind mount 는 컨테이너 시작 시점의 `current` 링크 대상을 잡고 있기 때문이다). 런타임은 시작할 때 파일을 읽으면 된다.
 
-`render/.env` 는 스펙 00 §9 의 7개 키만 쓴다: `IIOT_REGISTRY`(= `agent.yaml` 의 `registry`), `IIOT_BROKER_URL`, `COMPOSE_PROFILES`,
-`IIOT_JOURNAL_RETAIN_HOURS`, `IIOT_JOURNAL_REPLAY_FACTOR`, `IIOT_JOURNAL_REWIND_SECONDS`, `IIOT_CONTRACT_VER`(= `bundle.yaml` 의 `contractVer`).
+`render/.env` 는 계약 `BundleSpec.ENV_KEYS` 의 8개 키만, 그 순서로 쓴다: `IIOT_REGISTRY`(= `agent.yaml` 의 `registry`), `IIOT_BROKER_URL`, `COMPOSE_PROFILES`,
+`IIOT_JOURNAL_RETAIN_HOURS`, `IIOT_JOURNAL_REPLAY_FACTOR`, `IIOT_JOURNAL_REWIND_SECONDS`, `IIOT_JOURNAL_COMMIT_MS`, `IIOT_CONTRACT_VER`(= `bundle.yaml` 의 `contractVer`).
+저널 값은 엣지 설정 `journal.{retainHours, replayFactor, rewindSeconds, commitMs}` 이고 없으면 72 / 5 / 10 / 1000 이다 (`IIOT_JOURNAL_COMMIT_MS` 는 점검 B-05 에서 추가. 번들 `uplink` 가 환경변수로 받는다).
 
 신뢰 키: 번들 `trust/` 의 `cmd-sign-*.pub` 만 `/etc/iiot/trust/` 로 복사하고, 번들에 없는 `cmd-sign-*.pub` 는 지운다.
 `cosign.pub`, `ca-roots.pem` 은 번들이 바꾸지 못한다.
@@ -286,6 +357,8 @@ $KIT/kit.sh down
 
 # 수용 시험 전체 (올리기 → 확인 → down -v)
 flock /tmp/iiot-docker.lock $KIT/tests/acceptance.sh
+# 통합 스택이 iiot/edge-host:dev·iiot/bundlectl:dev 를 쓰는 중이면 다른 태그로 (그 이미지를 덮어쓰지 않는다)
+KIT_TAG=kit flock /tmp/iiot-docker.lock $KIT/tests/acceptance.sh
 ```
 
 | 구성 | 내용 |
@@ -294,8 +367,8 @@ flock /tmp/iiot-docker.lock $KIT/tests/acceptance.sh
 | `mock-est` | 모의 EST. 호스트 포트 8444, 네트워크 이름 `est.p03.local:8443`. 서버 인증서 `shared/dev-pki/out/est/server.{crt,key}`, 발급 CA `ca.{crt,key}` |
 | `edge-host` | 엣지 PC 흉내 (privileged DinD + `iiot-agent`). 아래 5.2 |
 | `hello` 번들 | 공통 번들 3.0.0 형식. busybox 컨테이너 2개: `uplink`(프로파일 `core`), `vendor-hello`(프로파일 `vendor-hello`). 헬스체크, 다이제스트 고정 |
-| `hello2` 번들 | 3.0.0 + `driverTemplate`·`cmdLinkTemplate`. `localbus` 흉내(SIGHUP 에 계정을 다시 읽고, `mosquitto_sub` 흉내는 다시 읽은 계정이면 27·아니면 5), `cmd` 흉내(링크에 `broken` 이 있으면 unhealthy) |
-| 팩 | `kit.sh push-driver NAME VER [signed\|unsigned\|bundlekey\|broken\|native\|noschema\|spi1]`, `kit.sh push-cmdlink NAME VER [signed\|bundlekey\|broken\|reviewers1\|noschema]`. 키트 `opcua` 드라이버 스키마는 `endpoint ^opc\.tcp://`·`params.security` 를 본다 |
+| `hello2` 번들 | 3.1.0 형식(`minAgentVer: 2.1.0`, 로컬 버스 계정 파일 없음) + `driverTemplate`·`cmdLinkTemplate`. `localbus` 흉내(SIGHUP 에 `c03`·`c04`·`c05`·`c01-{name}` 계정을 다시 읽고, `mosquitto_sub` 흉내는 다시 읽은 계정이면 27·아니면 5), `uplink`·`cmd` 는 렌더링된 `c03`·`c04` 를 붙인다. `cmd` 흉내(링크에 `broken` 이 있으면 unhealthy) |
+| 팩 | `kit.sh push-driver NAME VER [signed\|unsigned\|bundlekey\|broken\|native\|noschema\|spi1]`, `kit.sh push-cmdlink NAME VER [signed\|bundlekey\|broken\|reviewers1\|noschema]`. 키트 `opcua` 드라이버 스키마는 `endpoint ^opc\.tcp://`·`params.security` 를 본다. `reviewers1` 은 게시되지 않는다 (bundlectl 이 `--no-validate` 로도 거부, 종료 1) |
 | `bad` 번들 | `bad-unsigned`(서명 없음), `bad-ports`(R2), `bad-health`(헬스 미통과), `bad-foreign`(다른 레지스트리, R1) |
 
 ### 5.1 모의 EST (`iiot/mock-est:dev`)
@@ -454,8 +527,8 @@ docker run --rm --network <…> -v $PWD:/w -v $PWD/shared/dev-pki/out/cosign:/ke
 | S2-18 | 꾸러미 `raCaSha256` 변조 | 예 | 확인 | 30, 모의 EST 발급 기록 없음(토큰 미소모), 같은 토큰으로 정상 꾸러미 등록 성공 (`TestEnrollWithPack`) |
 | S2-19 | 토큰 검색 0건 | 예 | 확인 (디스크·로그) | 프로세스 목록은 표준 입력이라 인자에 없음. 감사 기록은 `--token` 값을 `***` 로 |
 | S2-20 | 디스크 교체 뒤 reissue → enroll | 예 (`reenroll`) | 단위 시험 | 409 면 12 + 키·인증서 복구, reissue(모의 `Reset`) 뒤 새 키·새 일련번호, 릴리스 유지 (`TestReenroll`). 브로커 접속 거부는 P4 |
-| S2-21 | `unenroll --purge` | 예 | 확인 + 단위 시험 | 불일치 33·아무것도 안 지움(키트), purge 로 인증서·키·저널·릴리스 삭제·컨테이너 0 (`TestUnenroll`, 다른 루트에서 키트) |
-| S2-22 | 원격 SSH 세션 cmd-switch on | 예 | 확인 | `SSH_CONNECTION` 있으면 32, 스위치 그대로 |
+| S2-21 | `unenroll --purge` | 예 | 확인 + 단위 시험 | 불일치 33·아무것도 안 지움(키트), purge 로 인증서·키·저널·릴리스 삭제·컨테이너 0 (`TestUnenroll`, 다른 루트에서 키트). 삭제 범위는 아래 B-04 |
+| S2-22 | 원격 SSH 세션 cmd-switch on | 예 | 확인 + 단위 시험 | `SSH_CONNECTION` 있으면 32, 스위치 그대로. SSH_* 없이 부모 프로세스가 `sshd` 여도 32 (키트: 이름이 `sshd` 인 스크립트 아래에서 `env -i` 로 실행). logind 원격 세션·audit 세션 ID·자기 이름 제외는 `TestRemoteSessionSignals`. 실제 SSH 로그인으로는 돌려 보지 않았다 |
 | S2-23 | `endpoint set` 잘못된 주소 | 예 | 확인 | 31, `agent.yaml` 그대로, status 0 |
 | S2-24 | 전원 재투입 | 예 (데몬 첫 동기화 즉시) | 미확인 | systemd 실기 없음 |
 | S2-25 | `ui` 홈 | 예 | 확인 | `ui --once` 홈에 서비스·인증서·동기화, 80열 이내 (키트), 80×24·값 출처 (`TestHomeFits80x24`) |
@@ -486,13 +559,26 @@ docker run --rm --network <…> -v $PWD:/w -v $PWD/shared/dev-pki/out/cosign:/ke
 | S3-33 | 스키마 위반 설정 직접 게시 | 예 | 단위 + 키트 확인 | 20, CONFIG_INVALID, 설정·드라이버 유지, 장치·경로별 사유 (`TestConfigViolatesPackSchema`) |
 | S3-34 | SPI 1 팩, 스키마 없는 팩 | 예 | 단위 + 키트 확인 | `bundlectl` 게시 거부(1), 미러에 직접 올린 것은 C15 20·풀지 않음 (`TestDriverPackKindAndSchema`, `TestDriverManifestRejected/spi`) |
 | S3-36 | 프로토콜 이름 검색 | 예 | 확인 | `grep '"opcua"\|"modbus"\|"lora"'` 시험 밖 Go 코드: 변환 규칙 `migrate.go` 1곳(계약 `LINKABLE` 그대로)뿐 |
-| S3-38 | 번들 키 서명 링크·종류 어긋난 팩·1인 검수 | 예 | 단위 + 키트 확인 (번들 키·1인 검수) | 20, 풀지 않음 (`TestCmdLinkRejected`: 번들 키·무서명·reviewers 1·minCmdVer·kind·드라이버 팩을 링크 저장소에·드라이버 미디어 타입·스키마 없음) |
+| S3-38 | 번들 키 서명 링크·종류 어긋난 팩·1인 검수 | 예 | 단위 + 키트 확인 (번들 키: C15 거부 / 1인 검수: bundlectl 이 `--no-validate` 로도 게시 거부·미러에 없음. C15 의 1인 검수 거부는 단위 시험) | 20, 풀지 않음 (`TestCmdLinkRejected`: 번들 키·무서명·reviewers 1·minCmdVer·kind·드라이버 팩을 링크 저장소에·드라이버 미디어 타입·스키마 없음) |
 | S3-39 | 링크 갱신 헬스 게이트 실패 | 예 | 단위 + 키트 확인 | 21, 그 링크만 직전 다이제스트, collector 무중단, `failedCmdLinks`, 같은 다이제스트 재시도 안 함 (`TestCmdLinkHealthGateOnlyThatLink`) |
 | (기타) | 계약 2.0 아닌 번들 | 예 | 단위 시험 | `contractVer "1.1"` → 20 "accepts only contract 2.0 bundles" (`TestBundleContractVersion`) |
 | S3-35·37·40, S6-07 | 명령 왕복·ACL 거부·HB_EDGE·엣지 쌍 | P3·통합 몫 | 미확인 | C15 는 링크 디렉터리·ACL 파일만 만든다. 실제 동작은 P3 런타임과 `integration/` 에서 |
 
-마지막 실행 결과 (에이전트 2.0.0, 계약 2.0): `PASS 177, FAIL 0` (2026-12-31, 안쪽 Docker 27, 시험 키트의 hello·hello2 번들과 busybox 흉내 localbus·cmd 기준). `go build ./... && go vet ./... && go test ./...` (호스트 Go 1.22) 와
-`--target test` 빌드(gofmt, vet, 단위 시험, `vet -tags prod`) 통과. deb 는 `packaging/build-deb.sh` 로 만들어지는 것까지 확인 (설치는 해 보지 않음).
+### 점검 2026-12-31 (`docs/specs-v2.3/AUDIT-2026-12-31.md`, 에이전트 2.1.0)
+
+| # | 항목 | 구현 | 확인 | 근거 |
+|---|---|---|---|---|
+| A-01 | 설치물의 로컬 명령 스위치 기본값 `disabled`, 있는 파일은 그대로 | 예 | 키트 확인 (postinst 스크립트 실행) | `postinst` 를 빈 컨테이너에서 두 번 실행: 처음 `disabled`, `enabled` 로 바꾼 뒤 다시 실행해도 `enabled`. 골든 이미지 레시피는 같은 줄인지 글자로 확인 (레시피 실행은 범위 밖). deb 를 실제 호스트에 설치해 보지는 않았다 |
+| A-02 / S3-41 | 로컬 버스 계정: 번들에 없음, 엣지마다 무작위, 보관 0600·렌더링 0644 | 예 (C15 쪽) | 단위 + 키트 확인 (흉내 localbus) | 키트: 릴리스에 `credentials` 없음, 보관소 0700·파일 0600, 렌더링 0644·보관소와 같은 값·`c01` 없음, 5개 값이 서로 다른 hex 48자, `uplink` 가 `c03` 을 읽음, 드라이버 컨테이너(uid 1001)에 자기 파일만, 흉내 localbus 에서 자기 계정 27·`c01` 5·남의 `c01-{name}` 5. 단위: 두 엣지의 `c03` 이 다르다, 번들이 바뀌어도 같은 값 (`TestLocalbusCredentialsPerEdge`, `render.TestLocalbus`). **실제 Mosquitto 의 인증 실패는 P3 `localbus-render` 가 3.1.0 으로 바뀐 뒤 런타임·통합에서 봐야 한다** |
+| B-01 | deb·이미지 버전 기본값 = 코드의 버전 상수 | 예 | 키트 확인 + 빌드 | `iiot-agent version` = `version.go` 의 값 = 2.1.0. `build-deb.sh` 를 인자 없이 돌려 `iiot-agent_2.1.0_amd64.deb` 가 나오는지는 아래 "마지막 실행 결과" |
+| B-02 | 로컬 버스 재적재 실패 → 실패 기록·롤백 | 예 | 단위 시험 | `TestLocalbusReloadFailureRollsBack`: 인증 실패 5 + 재시작 오류 → 21, `ROLLED_BACK`, `lastApply.result=rolled_back`(사유 `localbus reload`), `failed` 기록, 새 조합으로 `up` 하지 않음, 다음 `sync` 는 "not retried". 키트에서는 재시작 실패를 만들 수 없어 돌리지 않았다 |
+| B-04 | `unenroll --purge` 삭제 범위, 명령 스위치 `disabled` | 예 | 단위 + 키트 확인 | 키트: `/opt/iiot/cmdlinks`·`drivers`·`/var/lib/iiot/cmd`·`agent/localbus`·`releases`·`edge-config` 없음, 스위치 `enabled` → `disabled`, 컨테이너·프로젝트 볼륨 0, 신뢰 앵커·감사 기록 유지, `UNENROLLED`. 단위: `TestUnenrollPurgeRemovesEverything`, `TestUnenrollWithoutPurgeKeepsSwitch` |
+| B-05 | `journal.commitMs` → `.env` `IIOT_JOURNAL_COMMIT_MS` | 예 (C15 쪽) | 단위 + 키트 확인 | 기본 1000, `commitMs: 250` → 250, 키 순서 = 계약 `ENV_KEYS`. 번들 `uplink` 가 이 값을 쓰는지는 P3 |
+| (낮음) | `cmd-switch` 원격 세션 판별 | 예 | 위 S2-22 | 한계는 8장 |
+| (낮음) | `bundlectl --no-validate` 와 1인 검수 링크 | 예 | 키트 확인 | 위 S3-38, 3장 표 |
+
+마지막 실행 결과 (에이전트 2.1.0, 계약 2.0): `PASS 202, FAIL 0` (2026-12-31, 안쪽 Docker 27, 시험 키트의 hello·hello2 번들과 busybox 흉내 localbus·cmd 기준). `go build ./... && go vet ./... && go test ./...` (호스트 Go 1.22) 와
+`--target test` 빌드(gofmt, vet, 단위 시험, `vet -tags prod`) 통과. deb 는 `packaging/build-deb.sh` 를 인자 없이 돌려 `iiot-agent_2.1.0_amd64.deb` 가 만들어지는 것까지 확인 (설치는 해 보지 않음).
 
 ## 8. 하지 않은 것
 
@@ -502,12 +588,16 @@ docker run --rm --network <…> -v $PWD:/w -v $PWD/shared/dev-pki/out/cosign:/ke
 - S2-12 의 "데이터 유실 없음": hello 번들에는 저널이 없어 볼 수 없다. 런타임 번들과의 통합에서 봐야 한다.
 - 운영 기본 간격(120초 게이트, 5분 동기화)으로의 장시간 시험, 실제 전원 차단 시험(프로세스 강제 종료로 대신함).
 - rpm 패키지.
-- B14: `iiot-site edge` (P4), TPM 키 삭제(`unenroll` 은 개발 PEM 키만 지운다), TPM 키 증명, 실제 SSH 로그인 세션 판별(환경변수로만 본다),
+- B14: `iiot-site edge` (P4), TPM 키 삭제(`unenroll` 은 개발 PEM 키만 지운다), TPM 키 증명,
+  **`local cmd-switch` 원격 세션 판별의 한계**: 환경변수·부모 프로세스 사슬·logind 세션 셋을 보지만(3장), logind 도 audit 도 없는 호스트에서 부모 사슬을 끊으면
+  (`setsid`/`nohup`, 세션 밖에서 띄운 tmux 서버) 잡지 못한다. cron·systemd 유닛·`at` 처럼 세션 밖에서 실행시키는 것, root 가 `/etc/iiot/local/cmd-switch` 를 직접 고치는 것도
+  막지 못한다. 직렬 콘솔·IPMI SOL·원격 KVM 은 콘솔로 본다. 이 검사는 실수 방지이고 보안 경계는 명령 서명 검증(C04)과 스위치 파일 권한(root)이다.
+  실제 SSH 로그인 세션에서 돌려 보지 않았다 (단위 시험과 키트의 흉내로만 확인).
   `preflight` 의 인바운드 포트 검사는 nftables `input policy drop` 또는 `/proc/net/tcp` LISTEN 기준의 최선 노력이다.
 - B05: 설비망 egress 를 장치 주소 ∩ `driver.yaml` egress 로 묶는 DOCKER-USER 규칙(운영 SHOULD), `_sys/connector_ver` 확장(C05 몫).
   거부 목록에 오른 직전 다이제스트로 `driver rollback` 하는 것을 막지 않는다.
 - B16: 명령 링크 헬스 게이트 실패 때 어느 링크가 깨졌는지는 `cmd` 헬스만으로 가를 수 없어 **이번에 바뀐 링크 전부**를 직전 다이제스트로 되돌린다
   (보통 한 개). 수집 드라이버와 같은 거부 목록(`driver-denylist.yaml`)을 명령 링크 다이제스트에도 적용한다(별도 목록 없음).
-  SIGHUP 확인은 새로 생긴 계정만 본다(장치만 바뀐 ACL 변경은 SIGHUP 만 보내고 접속 확인은 생략). 로컬 버스 이미지가 `render/localbus` 를
+  SIGHUP 확인은 새로 생긴 **드라이버** 계정만 본다(장치만 바뀐 ACL 변경, 기본 계정 `c03`·`c04`·`c05` 변경은 SIGHUP 만 보내고 접속 확인은 생략). 로컬 버스 이미지가 `render/localbus` 를
   **디렉터리로** 마운트해야 원자적 교체(rename)가 컨테이너에 보인다(파일 단위 bind mount 면 SIGHUP 해도 옛 파일을 본다).
 - ui: localbus 지표(접속 수·큐·폐기)는 상태 파일에 없어 비워 둔다. 헬스·CPU 이력은 ui 가 떠 있는 동안만 기억한다.

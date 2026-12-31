@@ -34,6 +34,7 @@ import org.slf4j.LoggerFactory;
  * 장치 1대의 수집 루프 (스펙 03 §5.1, B05 수집 호스트). 장치마다 전용 스레드라 한 장치가 느려도 다른 장치에 영향이 없다.
  * 기동·재연결: driver.connect() → birth(describe()) → conn(true). 주기마다 변경된 태그만 raw 1건 (변경분 판정은 호스트).
  * 폴링형은 주기마다 poll(), 구독형은 sink로 들어온 값을 주기마다 모아 낸다. 끊기면 conn(false, reason) 뒤 1초–30초 지수 백오프.
+ * 호스트가 내려갈 때는 종료 훅이 {@link #stopAndAnnounce}로 conn(false, "collector stopped")를 바로 낸다 (점검 B-03).
  * 드라이버 예외는 무엇이든(LinkageError 포함) 이 장치의 재연결로만 처리하고 호스트를 멈추지 않는다.
  */
 public final class DeviceWorker implements Runnable {
@@ -56,7 +57,11 @@ public final class DeviceWorker implements Runnable {
     private volatile long lastCollectTs;
     private volatile int tagCount;
     private volatile int tagsGood;
+    /** conn 발행 순서와 종료 표시를 지킨다 (수집 스레드와 종료 훅이 같이 쓴다). */
+    private final Object connLock = new Object();
     private Boolean lastConn;
+    private boolean announcedStop;
+    static final String STOPPED = "collector stopped";
 
     public DeviceWorker(EdgeConfig.Device cfg, BusPublisher bus, IntFunction<CollectorDriver> driverFactory, AtomicLong errors) {
         this.cfg = cfg;
@@ -77,6 +82,22 @@ public final class DeviceWorker implements Runnable {
 
     public void stop() {
         running = false;
+    }
+
+    /**
+     * 종료 훅에서 부른다 (점검 B-03). 수집 스레드가 연결 대기·주기 대기·백오프에 걸려 있어도 기다리지 않고 바로
+     * retained conn(false, "collector stopped")를 낸다. 지금 상태가 무엇이든(이미 끊김이어도) 낸다: 컨테이너가 내려간 뒤
+     * conn(true)가 남지 않게 하는 마지막 기회다. 이 뒤로 이 워커는 conn을 더 내지 않는다 (늦게 끝난 connect()의 conn(true) 방지).
+     */
+    public void stopAndAnnounce(BusPublisher out) {
+        running = false;
+        synchronized (connLock) {
+            announcedStop = true;
+            connected = false;
+            reason = STOPPED;
+            lastConn = false;
+            out.publish(Topics.Local.conn(cfg.deviceId()), Json.write(new LocalConn(cfg.deviceId(), false, System.currentTimeMillis(), STOPPED)), true);
+        }
     }
 
     /** 섀도로 수집 주기를 바꾼다 (스펙 03 §9). 드라이버를 새 주기로 다시 만든다. */
@@ -164,7 +185,7 @@ public final class DeviceWorker implements Runnable {
             sleep(backoff);
             backoff = Math.min(backoff * 2, 30_000);
         }
-        publishConn(false, "collector stopped");
+        publishConn(false, STOPPED);
     }
 
     private void failed(String why, Throwable e) {
@@ -249,11 +270,14 @@ public final class DeviceWorker implements Runnable {
     }
 
     private void publishConn(boolean on, String why) {
-        connected = on;
-        reason = on ? null : why;
-        if (Objects.equals(lastConn, on)) return;
-        lastConn = on;
-        bus.publish(Topics.Local.conn(cfg.deviceId()), Json.write(new LocalConn(cfg.deviceId(), on, System.currentTimeMillis(), why)), true);
+        synchronized (connLock) {
+            if (announcedStop) return; // 종료 훅이 이미 conn(false, "collector stopped")를 냈다
+            connected = on;
+            reason = on ? null : why;
+            if (Objects.equals(lastConn, on)) return;
+            lastConn = on;
+            bus.publish(Topics.Local.conn(cfg.deviceId()), Json.write(new LocalConn(cfg.deviceId(), on, System.currentTimeMillis(), why)), true);
+        }
     }
 
     private void sleep(long ms) {

@@ -127,7 +127,7 @@ public class ConsumeStub {
         String k = r.assetId() + "/" + r.metricId();
         StdRecord prev = latest.get(k);
         if (prev != null && prev.tsMs() > r.tsMs()) return;   // 재전송된 과거 값은 현재값을 덮지 않는다
-        if (r.historical() && prev != null) return;            // is_historical 값은 현재값을 갱신하지 않는다 (B02)
+        if (r.historical()) return;                             // is_historical 값은 현재값에 넣지 않는다 — 첫 값이어도 (B02)
         latest.put(k, r);                                       // hub-services 모드에서는 현재값 판정용으로만 쓰고 C14 자리로 내보이지 않는다
         Bindings.Binding b = bindings.byAsset(r.assetId(), r.metricId());
         if (b == null) return;

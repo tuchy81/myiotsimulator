@@ -1,8 +1,8 @@
-# 공식 수집 드라이버 팩 opcua 2.0.0 (B16-6). 수집 SPI 2, 읽기 전용 (명령 영역 쓰기는 명령 링크 opcua).
+# 공식 수집 드라이버 팩 opcua 2.0.1 (B16-6). 수집 SPI 2, 읽기 전용 (명령 영역 쓰기는 명령 링크 opcua).
 apiVersion: iiot/v2
 kind: EdgeDriver
 name: opcua
-version: 2.0.0
+version: 2.0.1
 spiVersion: "2"
 minHostVer: 3.0.0
 maker: 플랫폼 개발·운영 조직

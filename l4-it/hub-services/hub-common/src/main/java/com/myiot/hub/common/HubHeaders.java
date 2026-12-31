@@ -16,6 +16,8 @@ public final class HubHeaders {
     public static final String UNMAPPED_REASON = "unmappedReason";
     /** iiot.unmapped.{site}: 그 레코드에 담긴 원천 메트릭 이름 목록 (쉼표). */
     public static final String UNMAPPED_METRICS = "unmappedMetrics";
+    /** iiot.dlq.{site}: 그 레코드에서 계약을 어긴 메트릭 수 (메트릭 단위 위반일 때. 이름은 sourceMetric 에 쉼표로, 사유는 dlqDetail 에). */
+    public static final String DLQ_METRIC_COUNT = "dlqMetricCount";
     /** 재처리로 나온 std 레코드 표시. */
     public static final String REPROCESSED = "reprocessed";
 

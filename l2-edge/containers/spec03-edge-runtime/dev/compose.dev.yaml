@@ -2,7 +2,8 @@
 #   cd l2-edge/containers/spec03-edge-runtime
 #   docker compose --env-file dev/.env.example -f bundle/compose.yaml -f dev/compose.dev.yaml up -d
 # 운영과 다른 점: 다이제스트 대신 로컬 :dev 이미지, 파일 인증서(개발 CA), 손으로 쓴 커넥터 설정, 저널은 이름 있는 볼륨,
-# 수집 서비스는 C15 대신 여기서 정의한다(collector-host + 풀린 드라이버 팩 out/drivers/{name}/pack 마운트, 계정 c01, 네트워크 edge-ot),
+# 수집 서비스는 C15 대신 여기서 정의한다(collector-host + 풀린 드라이버 팩 out/drivers/{name}/pack 마운트, 계정 c01-{name}, 네트워크 edge-ot),
+# 로컬 버스 계정·드라이버 ACL도 C15 대신 개발용 고정 파일(dev/render/localbus/{credentials,acl.drivers})을 운영과 같은 경로로 붙인다 (번들 3.1.0, 점검 A-02),
 # 명령 링크도 C15 대신 여기서 cmd에 붙인다(out/cmdlinks/{name}/pack → /opt/iiot/cmdlinks/{name}, CMD_LINKS=${DEV_CMD_LINKS}),
 # 디버깅 포트 게시(8181 uplink, 8182 health, 8183 cmd, 8184 collector-opcua, 8185 사이트 스텁, 18883 스텁 브로커), 메모리 한도 축소(개발 PC 8GB), 사이트 스텁·가짜 PLC·시뮬레이터.
 # 상대 경로는 첫 compose 파일의 디렉터리(bundle/) 기준이다.
@@ -14,10 +15,10 @@ services:
       context: ../../../..
       dockerfile: l2-edge/containers/spec03-edge-runtime/localbus/Dockerfile
     mem_limit: 64m
-    # C15가 없으므로 드라이버 계정 렌더링(/opt/iiot/current/render/localbus)은 붙이지 않는다. 수집 호스트는 c01로 붙는다
+    # C15가 없으므로 render/localbus 자리에 개발용 고정 파일을 붙인다 (계정 c03·c04·c05·c01-{name}, acl.drivers). 번들에는 계정 파일이 없다
     volumes: !override
       - localbus-data:/mosquitto/data
-      - ./config/localbus/credentials:/etc/iiot-localbus:ro
+      - ../dev/render/localbus:/etc/iiot-localbus-render:ro
 
   uplink:
     image: iiot/uplink-agent:dev
@@ -35,7 +36,7 @@ services:
       - ${DEV_PKI_DIR:-../../../../shared/dev-pki/out}/edges/${DEV_EDGE_ID:-WELD-EDGE-012}/client.key:/etc/iiot/certs/edge.key:ro
       - ${DEV_PKI_DIR:-../../../../shared/dev-pki/out}/edges/${DEV_EDGE_ID:-WELD-EDGE-012}/ca.crt:/etc/iiot/certs/ca.crt:ro
       - uplink-journal:/var/lib/iiot/buffer
-      - ./config/localbus/credentials/c03:/etc/iiot-localbus/c03:ro
+      - ../dev/render/localbus/credentials/c03:/etc/iiot-localbus/c03:ro
       - ../dev/uplink.yaml:/opt/iiot/current/render/uplink.yaml:ro
 
   health:
@@ -52,7 +53,7 @@ services:
       - ../dev/run-iiot:/run/iiot:ro
       - health-status:/run/iiot/status
       - ${DEV_RENDER_DIR:-../dev/render}/connectors:/opt/iiot/current/render/connectors:ro
-      - ./config/localbus/credentials/c05:/etc/iiot-localbus/c05:ro
+      - ../dev/render/localbus/credentials/c05:/etc/iiot-localbus/c05:ro
 
   cmd:
     image: iiot/cmd-agent:dev
@@ -69,7 +70,7 @@ services:
       - ${DEV_PKI_DIR:-../../../../shared/dev-pki/out}/edges/${DEV_EDGE_ID:-WELD-EDGE-012}/client.crt:/etc/iiot/certs/edge.crt:ro
       - ${DEV_RENDER_DIR:-../dev/render}/connectors:/opt/iiot/current/render/connectors:ro
       - cmd-data:/var/lib/iiot/cmd
-      - ./config/localbus/credentials/c04:/etc/iiot-localbus/c04:ro
+      - ../dev/render/localbus/credentials/c04:/etc/iiot-localbus/c04:ro
       # 명령 링크 팩 (B16-4). 운영은 render/compose.cmd.yaml이 /opt/iiot/cmdlinks/{name}/{digest}를 붙인다 (R13)
       - ${DEV_CMDLINKS_DIR:-../out/cmdlinks}/opcua/pack:/opt/iiot/cmdlinks/opcua:ro
       - ${DEV_CMDLINKS_DIR:-../out/cmdlinks}/modbus/pack:/opt/iiot/cmdlinks/modbus:ro
@@ -95,10 +96,11 @@ services:
       localbus: { condition: service_healthy }
     environment:
       COLLECTOR_DRIVER: opcua
+      LOCAL_BUS_USER: c01-opcua
     volumes:
       - ${DEV_DRIVERS_DIR:-../out/drivers}/opcua/pack:/opt/iiot/driver:ro
       - ${DEV_RENDER_DIR:-../dev/render}/connectors:/opt/iiot/current/render/connectors:ro
-      - ./config/localbus/credentials/c01:/etc/iiot-localbus/c01:ro
+      - ../dev/render/localbus/credentials/c01-opcua:/etc/iiot-localbus/c01:ro
     healthcheck: &collector-health
       test: ["CMD", "curl", "-fs", "http://localhost:8080/actuator/health"]
       interval: 10s
@@ -120,10 +122,11 @@ services:
       localbus: { condition: service_healthy }
     environment:
       COLLECTOR_DRIVER: modbus
+      LOCAL_BUS_USER: c01-modbus
     volumes:
       - ${DEV_DRIVERS_DIR:-../out/drivers}/modbus/pack:/opt/iiot/driver:ro
       - ${DEV_RENDER_DIR:-../dev/render}/connectors:/opt/iiot/current/render/connectors:ro
-      - ./config/localbus/credentials/c01:/etc/iiot-localbus/c01:ro
+      - ../dev/render/localbus/credentials/c01-modbus:/etc/iiot-localbus/c01:ro
     healthcheck: *collector-health
 
   collector-lora:
@@ -140,10 +143,11 @@ services:
       localbus: { condition: service_healthy }
     environment:
       COLLECTOR_DRIVER: lora
+      LOCAL_BUS_USER: c01-lora
     volumes:
       - ${DEV_DRIVERS_DIR:-../out/drivers}/lora/pack:/opt/iiot/driver:ro
       - ${DEV_RENDER_DIR:-../dev/render}/connectors:/opt/iiot/current/render/connectors:ro
-      - ./config/localbus/credentials/c01:/etc/iiot-localbus/c01:ro
+      - ../dev/render/localbus/credentials/c01-lora:/etc/iiot-localbus/c01:ro
     healthcheck: *collector-health
 
   # SDK 예제 드라이버 (장비 없이 값을 만든다): COMPOSE_PROFILES에 conn-demo, 커넥터 설정 dev/render-demo
@@ -161,10 +165,11 @@ services:
       localbus: { condition: service_healthy }
     environment:
       COLLECTOR_DRIVER: demo
+      LOCAL_BUS_USER: c01-demo
     volumes:
       - ${DEV_DRIVERS_DIR:-../out/drivers}/demo/pack:/opt/iiot/driver:ro
       - ${DEV_DEMO_RENDER_DIR:-../dev/render-demo}/connectors:/opt/iiot/current/render/connectors:ro
-      - ./config/localbus/credentials/c01:/etc/iiot-localbus/c01:ro
+      - ../dev/render/localbus/credentials/c01-demo:/etc/iiot-localbus/c01:ro
     healthcheck: *collector-health
 
   # ---- 시험 키트: 사이트 스텁 (브로커 + STATE 발행기 + NCMD 발신 + 명령 시험 서명기)

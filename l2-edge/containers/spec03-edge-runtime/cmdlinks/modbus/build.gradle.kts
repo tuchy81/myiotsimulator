@@ -1,4 +1,4 @@
-// B16-6 공식 명령 링크 팩 modbus 2.0.0. Modbus TCP (j2mod): holding register base + 오프셋. v2.2 C04 ModbusPlcLink·drivers/cmdarea를 옮김.
+// B16-6 공식 명령 링크 팩 modbus 2.0.1. Modbus TCP (j2mod): holding register base + 오프셋. v2.2 C04 ModbusPlcLink·drivers/cmdarea를 옮김.
 //   gradle :cmdlinks:modbus:cmdlinkPack   → build/cmdlink/cmdlink.tar.gz
 //   gradle :cmdlinks:modbus:cmdlinkTck    → 적합성 시험 (핸드셰이크 5종은 cmdlink-tck 안의 modbus 가짜 PLC 하네스)
 plugins { `java-library` }
