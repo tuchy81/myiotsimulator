@@ -1,0 +1,30 @@
+[0;1;97;44m 컨테이너 collector-opcua                                                                   15:47:14[0m
+[0;36m────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+[0m  상태 [0;32mrunning[0m / [0;32mhealthy[0m   재시작 0[0m
+[0m  이미지 harbor.p03.local:5000/iiot/collector-host@sha256:195ce88c0604707ae35d84a18301ea1d64b5c00ff…[0m
+[0m  시작 2026-12-31 15:34:38[0m
+[0m  헬스 이력 15:46:54 running/healthy[0m
+[0m  CPU·메모리 추이 0% 203.5M/1G → 0% 203.5M/1G → 0% 203.5M/1G → 0% 203.5M/1G → 0% 203.5M/1G → 0% 203…[0m
+[0m  드라이버 팩 opcua 2.0.1 (ec7dd01)  검수 DRV-2027-0001 (1인)  읽기 전용[0m
+[0m  [0;1mPLC-03[0m  [0;32m●[0m [0;32m연결[0m  마지막 수집 3.3초 전  태그 GOOD 4 / 전체 4  2.4건/초  오류 4[0m
+[0m    엔드포인트 opc.tcp://10.211.1.10:4842   수집 주기 1000ms   태그 4개[0m
+[0m    태그 weld/current, weld/voltage, weld/current_sp, run/state[0m
+[0;36m─ [0;1m최근 로그[0m [0;36m────────────────────────────────────────────────────────────────────────────────────────[0m
+[0m 2026-12-31T15:34:49.493Z  INFO 1 --- [collector-host] [           main] w.s.c.ServletWebServerAppl…[0m
+[0m 2026-12-31T15:34:55.719Z  INFO 1 --- [collector-host] [client.mqtt-1-1] com.myiot.edge.common.Loca…[0m
+[0m 2026-12-31T15:34:55.838Z  INFO 1 --- [collector-host] [collector-start] c.myiot.edge.collector.hos…[0m
+[0m SLF4J: Failed to load class "org.slf4j.impl.StaticLoggerBinder".[0m
+[0m SLF4J: Defaulting to no-operation (NOP) logger implementation[0m
+[0m SLF4J: See http://www.slf4j.org/codes.html#StaticLoggerBinder for further details.[0m
+[0m 2026-12-31T15:34:59.185Z  INFO 1 --- [collector-host] [           main] o.s.b.a.e.web.EndpointLink…[0m
+[0m 2026-12-31T15:34:59.705Z  INFO 1 --- [collector-host] [           main] o.s.b.w.embedded.tomcat.To…[0m
+[0m 2026-12-31T15:34:59.854Z  INFO 1 --- [collector-host] [           main] c.m.e.c.host.CollectorHost…[0m
+[0m 2026-12-31T15:35:03.839Z  INFO 1 --- [collector-host] [nio-8080-exec-1] o.a.c.c.C.[Tomcat].[localh…[0m
+[0m 2026-12-31T15:35:03.840Z  INFO 1 --- [collector-host] [nio-8080-exec-1] o.s.web.servlet.Dispatcher…[0m
+[0m 2026-12-31T15:35:03.854Z  INFO 1 --- [collector-host] [nio-8080-exec-1] o.s.web.servlet.Dispatcher…[0m
+[0m 2026-12-31T15:35:05.954Z  WARN 1 --- [collector-host] [  device-PLC-03] c.m.edge.collector.host.De…[0m
+[0m 2026-12-31T15:35:09.067Z  WARN 1 --- [collector-host] [  device-PLC-03] c.m.edge.collector.host.De…[0m
+[0m 2026-12-31T15:35:13.091Z  WARN 1 --- [collector-host] [  device-PLC-03] c.m.edge.collector.host.De…[0m
+[0m 2026-12-31T15:35:19.106Z  WARN 1 --- [collector-host] [  device-PLC-03] c.m.edge.collector.host.De…[0m
+[0m 2026-12-31T15:35:28.576Z  INFO 1 --- [collector-host] [  device-PLC-03] c.m.edge.collector.host.De…[0m
+[0m[l][0;7m로그[0m [r][0;7m재시작[0m [Esc][0;7m뒤로[0m [q][0;7m끝내기[0m

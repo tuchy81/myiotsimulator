@@ -2,15 +2,16 @@
 """엣지 운영 매뉴얼용 `iiot-agent ui` 대화형 화면 캡처.
 
 의사 터미널(pty)에서 `docker exec -it <엣지 호스트> iiot-agent ui` 를 띄우고, pyte 터미널 에뮬레이터로
-화면을 재구성한 뒤 키(↓ Enter Esc Tab ? q)를 보내며 화면마다 ANSI 텍스트로 떨군다.
+화면을 재구성한 뒤 키(↓ Enter Esc s n u c a l L ? q)를 보내며 화면마다 ANSI 텍스트로 떨군다.
 떨군 텍스트는 docs/manuals/tools/term2png.js 로 PNG 가 된다 (이 스크립트가 마지막에 부른다).
 
 사용: python3 docs/manuals/capture/capture-edge.py [엣지 호스트 컨테이너] [열] [행] [--no-cli] [--no-ui]
       기본: iiot-edge-host-weld-edge-013 100 30
       --no-cli 없이 실행하면 조회 명령(status, cert show, sync --check, sync, preflight, diag …)의 출력도
       cli-*.png 로 만든다. 변경 명령은 --help 출력만 찍는다. --render-only 는 저장된 출력(out-edge/*.txt)으로 PNG 만 다시 만든다.
+      --only=cli-help,cli-ui-once 처럼 주면 CLI 출력 가운데 그 이름만 다시 찍는다.
 필요: pip install --user pyte,  docs/manuals/tools 의 node_modules
-안전: 변경 키(s r x)는 보내지 않는다. 확인 프롬프트를 보이려고 s 를 누른 뒤에는 바로 Esc 로 취소한다.
+안전: 변경 조작은 실행하지 않는다. 확인 물음(지금 동기화, 롤백, 재시작)을 보이려고 키를 누른 뒤에는 바로 Esc 로 취소한다.
 """
 import os
 import pty
@@ -99,8 +100,13 @@ def hard_wrap(text, width):
     return "\n".join(out)
 
 
+ONLY = next((set(a.split("=", 1)[1].split(",")) for a in FLAGS if a.startswith("--only=")), None)
+
+
 def capture_cli():
     for name, shown, argv, cols in CLI:
+        if ONLY is not None and name not in ONLY:
+            continue
         path = os.path.join(OUT_TXT, name + ".txt")
         if "--render-only" in FLAGS and os.path.exists(path):
             txt = open(path, encoding="utf-8").read()
@@ -135,11 +141,17 @@ def dump(screen):
     for y in range(screen.lines):
         row = screen.buffer[y]
         out, cur = [], None
+        # 줄 끝의 빈칸은 버리되, 반전·바탕색이 칠해진 칸(선택 줄, 머리줄)은 남긴다
+        last = -1
         for x in range(screen.columns):
+            ch = row[x]
+            if ch.data not in ("", " ") or ch.reverse or ch.bg != "default":
+                last = x
+        for x in range(last + 1):
             ch = row[x]
             if ch.data == "":
                 continue
-            attr = (ch.fg, ch.bold, ch.reverse)
+            attr = (ch.fg, ch.bg, ch.bold, ch.reverse)
             if attr != cur:
                 codes = [0]
                 if ch.bold:
@@ -148,10 +160,12 @@ def dump(screen):
                     codes.append(7)
                 if ch.fg in SGR_FG:
                     codes.append(SGR_FG[ch.fg])
+                if ch.bg in SGR_FG:
+                    codes.append(SGR_FG[ch.bg] + 10)
                 out.append("\x1b[" + ";".join(map(str, codes)) + "m")
                 cur = attr
             out.append(ch.data)
-        lines.append("".join(out).rstrip() + "\x1b[0m")
+        lines.append("".join(out) + "\x1b[0m")
     while lines and lines[-1] in ("\x1b[0m", ""):
         lines.pop()
     return "\n".join(lines) + "\n"
@@ -203,39 +217,50 @@ def main():
 
 def capture_ui():
     s = Session()
-    s.pump(5)                       # 첫 그리기 + docker stats 한 번
+    s.pump(6)                       # 첫 그리기 + 지표 한 번
     shots = []
-    shots.append(s.shot("ui-home"))             # 시작 영역 = 서비스
-    s.key("enter", 4)                            # 서비스 상세 (첫 서비스 uplink)
+    shots.append(s.shot("ui-home"))             # 홈: 첫 컨테이너(uplink)가 선택돼 있다
+    s.key("enter", 4)                            # 컨테이너 상세 (uplink)
     shots.append(s.shot("ui-service"))
-    s.key("l", 3)                                # 그 서비스 로그
+    s.key("l", 3)                                # 그 컨테이너 로그
     shots.append(s.shot("ui-service-logs"))
+    s.key("esc")                                 # 상세로
+    s.key("esc")                                 # 홈으로
+    for _ in range(5):                           # uplink → localbus → health → cmd → collector-demo → collector-opcua
+        s.key("down", 0.4)
+    s.key("enter", 4)                            # 수집 컨테이너 상세 (설비)
+    shots.append(s.shot("ui-service-collector"))
     s.key("esc")
-    for _ in range(3):                           # uplink → localbus → health → cmd
-        s.key("down", 0.5)
-    s.key("enter", 4)                            # cmd 상세 (최근 명령, 스위치)
-    shots.append(s.shot("ui-service-cmd"))
+    s.key("r", 1.5)                              # 재시작: 이름 물음만 보이고 취소
+    shots.append(s.shot("ui-restart-prompt"))
+    s.key("esc", 1.5)
+    s.key("s", 2)                                # 동기화 화면
+    shots.append(s.shot("ui-sync"))
+    s.key("s", 1.5)                              # 지금 동기화: 물음만 보이고 취소
+    shots.append(s.shot("ui-sync-prompt"))
+    s.key("esc", 1.5)
+    s.key("b", 1.5)                              # 롤백: 물음(또는 "직전 릴리스가 없다")만 보이고 취소
+    shots.append(s.shot("ui-rollback-prompt"))
+    s.key("esc", 1.5)
     s.key("esc")
-    s.key("tab")                                 # 서비스 → 인증서
-    s.key("enter", 2)
+    s.key("n", 2)                                # 인증서 화면
     shots.append(s.shot("ui-cert"))
     s.key("esc")
-    s.key("tab")                                 # 인증서 → 동기화
-    s.key("enter", 2)
-    shots.append(s.shot("ui-sync"))
+    s.key("u", 2)                                # 저널·업링크
+    shots.append(s.shot("ui-journal"))
     s.key("esc")
-    s.key("tab")                                 # 동기화 → 수집
-    s.key("down")                                # 두 번째 장치 (PLC-03)
-    s.key("enter", 2)
-    shots.append(s.shot("ui-device"))
+    s.key("c", 2)                                # 명령
+    shots.append(s.shot("ui-cmd"))
+    s.key("esc")
+    s.key("a", 3)                                # 에이전트 로그
+    shots.append(s.shot("ui-agent-log"))
     s.key("esc")
     s.key("?", 1.5)
     shots.append(s.shot("ui-help"))
     s.key("esc")
-    s.key("tab")                                 # 수집 → 서비스
-    s.key("s", 1.5)                              # 확인 프롬프트만 보이고 바로 취소
-    shots.append(s.shot("ui-sync-prompt"))
-    s.key("esc", 1.5)
+    s.key("L", 1.5)                              # English
+    shots.append(s.shot("ui-home-en"))
+    s.key("L", 1.5)
     s.key("q", 1.5)
     try:
         os.waitpid(s.pid, 0)

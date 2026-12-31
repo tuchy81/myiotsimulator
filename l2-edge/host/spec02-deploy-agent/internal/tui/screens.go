@@ -27,11 +27,16 @@ type Snapshot struct {
 	Containers []dockerx.Container
 	Stats      map[string]Stat
 	Drivers    []agent.DriverInfo
+	CmdLinks   []agent.CmdLinkInfo
 	Config     *edgeconfig.EdgeConfig
 	Hist       *history
+	Host       *agent.HostMetrics // 데몬이 쓴 호스트 지표. 없으면 nil
+	Daemon     Daemon
+	JournalDir string
+	Events     []event // 홈 화면 이벤트 칸 (ui 실행 중에만)
 }
 
-// device 는 수집 영역 한 줄이다.
+// device 는 수집 설비 하나다.
 type device struct {
 	Service string
 	Driver  string
@@ -78,7 +83,11 @@ func collect(ctx context.Context, a *agent.Agent, stats map[string]Stat, h *hist
 	s.State, _ = a.LoadState()
 	s.Containers, _ = a.Docker.Containers(ctx)
 	s.Drivers, _ = a.Drivers(ctx)
+	s.CmdLinks, _ = a.CmdLinks(ctx)
 	s.Config = a.CurrentEdgeConfig()
+	s.Host = readHostMetrics(a)
+	s.Daemon = findDaemon("/proc")
+	s.JournalDir = a.P.JournalDir()
 	if h != nil {
 		h.observe(s)
 	}
@@ -166,7 +175,7 @@ func (h *history) observe(s *Snapshot) {
 	}
 	if s.S != nil && !s.S.EdgeStatusStale {
 		for _, d := range s.devices() {
-			push(h.conn, d.D.DeviceID, sample{s.Now, connWord(d.D.Connected)}, 10, true)
+			push(h.conn, d.D.DeviceID, sample{s.Now, connWord(d.D.Connected)}, 5, true)
 			if d.D.Reason != nil && *d.D.Reason != "" {
 				push(h.errs, d.D.DeviceID, sample{s.Now, *d.D.Reason}, 5, true)
 			}
@@ -190,33 +199,63 @@ func dot(p painter, b bool) string {
 	return p.c(red, "○") + " " + p.status("끊김")
 }
 
-func ago(now time.Time, ts *int64) string {
+func (p painter) agoD(d time.Duration) string {
+	switch {
+	case d < 0:
+		return p.t("방금")
+	case d < 10*time.Second:
+		return p.f("%.1f초 전", d.Seconds())
+	case d < time.Minute:
+		return p.f("%d초 전", int(d.Seconds()))
+	case d < time.Hour:
+		return p.f("%d분 전", int(d.Minutes()))
+	case d < 48*time.Hour:
+		return p.f("%d시간 전", int(d.Hours()))
+	}
+	return p.f("%d일 전", int(d.Hours()/24))
+}
+
+func (p painter) ago(now time.Time, ts *int64) string {
 	if ts == nil || *ts == 0 {
 		return "-"
 	}
-	d := now.Sub(time.UnixMilli(*ts))
-	switch {
-	case d < 0:
-		return "방금"
-	case d < 10*time.Second:
-		return fmt.Sprintf("%.1f초 전", d.Seconds())
-	case d < time.Minute:
-		return fmt.Sprintf("%d초 전", int(d.Seconds()))
-	case d < time.Hour:
-		return fmt.Sprintf("%d분 전", int(d.Minutes()))
-	}
-	return fmt.Sprintf("%d시간 전", int(d.Hours()))
+	return p.agoD(now.Sub(time.UnixMilli(*ts)))
 }
 
-func until(now, t time.Time) string {
+func (p painter) until(now, t time.Time) string {
 	d := t.Sub(now)
 	if d <= 0 {
-		return "곧"
+		return p.t("곧")
 	}
 	if d < time.Minute {
-		return fmt.Sprintf("%d초 뒤", int(d.Seconds()))
+		return p.f("%d초 뒤", int(d.Seconds()))
 	}
-	return fmt.Sprintf("%d분 %d초 뒤", int(d.Minutes()), int(d.Seconds())%60)
+	return p.f("%d분 %d초 뒤", int(d.Minutes()), int(d.Seconds())%60)
+}
+
+// shortDur 는 주기 표기다: 300 → "5m", 90 → "90s".
+func shortDur(sec int64) string {
+	switch {
+	case sec <= 0:
+		return "-"
+	case sec%3600 == 0:
+		return fmt.Sprintf("%dh", sec/3600)
+	case sec%60 == 0:
+		return fmt.Sprintf("%dm", sec/60)
+	}
+	return fmt.Sprintf("%ds", sec)
+}
+
+func humanBytes(n int64) string {
+	switch {
+	case n >= 1<<30:
+		return fmt.Sprintf("%.1fGB", float64(n)/(1<<30))
+	case n >= 1<<20:
+		return fmt.Sprintf("%.1fMB", float64(n)/(1<<20))
+	case n >= 1<<10:
+		return fmt.Sprintf("%.1fKB", float64(n)/(1<<10))
+	}
+	return fmt.Sprintf("%dB", n)
 }
 
 func short7(d string) string {
@@ -250,139 +289,325 @@ func syncWord(r string) string {
 		return "일부 (드라이버 롤백)"
 	case "failed":
 		return "실패"
+	case "busy":
+		return "건너뜀 (다른 작업 중)"
 	}
 	return r
 }
 
-func staleAge(s *Snapshot) string {
+// syncText 는 동기화 결과를 색과 언어에 맞춰 쓴다 (첫 낱말에만 색).
+func (p painter) syncText(r string) string {
+	w := syncWord(r)
+	return p.status(firstWord(w)) + strings.TrimPrefix(p.t(w), p.t(firstWord(w)))
+}
+
+func (p painter) staleAge(s *Snapshot) string {
 	if s.S == nil || s.S.EdgeStatus == nil {
-		return "edge-status.json 없음"
+		return p.t("edge-status.json 없음")
 	}
-	return fmt.Sprintf("edge-status.json 이 %d초 동안 갱신되지 않음", int(s.Now.Sub(time.UnixMilli(s.S.EdgeStatus.Ts)).Seconds()))
+	return p.f("edge-status.json 이 %d초 동안 갱신되지 않음", int(s.Now.Sub(time.UnixMilli(s.S.EdgeStatus.Ts)).Seconds()))
+}
+
+func (p painter) pct(v float64, warn, bad float64) string {
+	t := fmt.Sprintf("%.1f%%", v)
+	switch {
+	case v >= bad:
+		return p.c(red, t)
+	case v >= warn:
+		return p.c(yellow, t)
+	}
+	return t
+}
+
+// ---- 화면 상태와 키 막대 ----
+
+// view 는 지금 보고 있는 화면과 선택이다.
+type view struct {
+	screen  string // home, service, cert, sync, journal, cmd, logs, help
+	svcSel  int
+	target  string // 상세·로그 대상 서비스 이름. 로그 화면에서 "" 이면 에이전트
+	back    string // 로그 화면에서 Esc 로 돌아갈 화면
+	message string
+}
+
+type keyItem struct{ key, label string }
+
+// homeKeys 는 홈 화면 키 막대다. 변경 조작(롤백, 재시작)은 root 일 때만 보인다 (S2-34).
+func homeKeys(root bool, p painter) []keyItem {
+	k := []keyItem{{"↑↓", "선택"}, {"Enter", "상세"}, {"s", "동기화"}}
+	if root {
+		k = append(k, keyItem{"b", "롤백"})
+	}
+	k = append(k, keyItem{"n", "인증서"})
+	if root {
+		k = append(k, keyItem{"r", "재시작"})
+	}
+	other := "English"
+	if p.lang == "en" {
+		other = "한국어"
+	}
+	return append(k, keyItem{"l", "로그"}, keyItem{"u", "저널"}, keyItem{"c", "명령"}, keyItem{"a", "에이전트로그"}, keyItem{"d", "진단"},
+		keyItem{"L", other}, keyItem{"q", "끝내기"})
+}
+
+// screenKeys 는 상세 화면의 키 막대다.
+func screenKeys(screen string, root bool) []keyItem {
+	var k []keyItem
+	switch screen {
+	case "service":
+		k = append(k, keyItem{"l", "로그"})
+		if root {
+			k = append(k, keyItem{"r", "재시작"})
+		}
+	case "sync":
+		if root {
+			k = append(k, keyItem{"s", "지금 동기화"}, keyItem{"b", "롤백"})
+		}
+	case "cert":
+		if root {
+			k = append(k, keyItem{"r", "지금 갱신"})
+		}
+	case "cmd":
+		if root {
+			k = append(k, keyItem{"t", "스위치 켜기/끄기"})
+		}
+	}
+	return append(k, keyItem{"Esc", "뒤로"}, keyItem{"q", "끝내기"})
+}
+
+// keyBar 는 "[키]이름" 을 폭에 맞춰 줄로 나눈다. tail 은 맨 끝에 붙는 안내다 (조회 전용 등).
+func keyBar(items []keyItem, tail string, w int, p painter) []string {
+	var lines []string
+	cur, cw := "", 0
+	put := func(plain, shown string) {
+		n := Width(plain) + 1
+		if cw > 0 && cw+n-1 > w {
+			lines = append(lines, Fit(strings.TrimRight(cur, " "), w))
+			cur, cw = "", 0
+		}
+		cur += shown + " "
+		cw += n
+	}
+	for _, it := range items {
+		label := p.t(it.label)
+		put("["+it.key+"]"+label, "["+it.key+"]"+p.c(invert, label))
+	}
+	if tail != "" {
+		put(p.t(tail), p.c(dim, p.t(tail)))
+	}
+	return append(lines, Fit(strings.TrimRight(cur, " "), w))
+}
+
+func (p painter) rule(title string, w int) string {
+	if title == "" {
+		return p.c(cyan, Rule("", w))
+	}
+	t := "─ " + title + " "
+	return p.c(cyan, "─ ") + p.c(bold, title) + " " + p.c(cyan, strings.Repeat("─", max(0, w-Width(t))))
+}
+
+// titleBar 는 맨 위 파란 줄이다: 왼쪽 제목, 오른쪽 시각.
+func (p painter) titleBar(left string, now time.Time, w int) string {
+	right := now.Format("15:04:05")
+	left = Trunc(left, max(1, w-Width(right)-2))
+	left = strings.TrimRight(left, " ")
+	line := left + strings.Repeat(" ", max(1, w-Width(left)-Width(right))) + right
+	return p.c(banner, Fit(line, w))
+}
+
+func finish(l []string, keys []string, w, h int) []string {
+	room := max(0, h-len(keys))
+	if len(l) > room {
+		l = l[:room]
+	}
+	for len(l) < room {
+		l = append(l, Fit("", w))
+	}
+	l = append(l, keys...)
+	return l[:min(len(l), h)]
 }
 
 // ---- 홈 화면 ----
 
-// view 는 지금 보고 있는 화면과 선택이다.
-type view struct {
-	screen  string // home, service, device, cert, sync, logs, help
-	area    int    // 0 수집, 1 서비스, 2 인증서, 3 동기화
-	devSel  int
-	svcSel  int
-	target  string // 상세·로그 대상 (서비스 이름 또는 장치 ID)
-	message string
-}
-
-const (
-	areaDevices = iota
-	areaServices
-	areaCert
-	areaSync
-	areaCount
-)
-
-// footerKeys 는 맨 아래 줄이다. 변경 조작(s, r, x)은 root 일 때만 보인다 (S2-34).
-func footerKeys(root bool, screen string) string {
-	switch screen {
-	case "home":
-		if root {
-			return " ↑↓ 이동 Tab 영역 Enter 상세 s 동기화 r 갱신 x 재시작 l 로그 ? 도움말 q 종료"
-		}
-		return " ↑↓ 이동 Tab 영역 Enter 상세 l 로그 d 진단 ? 도움말 q 종료 (조회 전용)"
-	case "service":
-		if root {
-			return " Esc 뒤로  l 로그 따라가기  x 재시작  q 종료"
-		}
-		return " Esc 뒤로  l 로그 따라가기  q 종료"
+// equipOf 는 컨테이너 표의 "설비" 칸이다: 수집 서비스가 맡은 설비. 끊긴 설비는 표시한다.
+func equipOf(s *Snapshot, svc string, p painter) string {
+	if !strings.HasPrefix(svc, "collector-") {
+		return "-"
 	}
-	return " Esc 뒤로  q 종료"
+	var out []string
+	seen := map[string]bool{}
+	if s.S != nil && s.S.EdgeStatus != nil && !s.S.EdgeStatusStale {
+		for _, d := range s.devices() {
+			if d.Service != svc {
+				continue
+			}
+			seen[d.D.DeviceID] = true
+			if d.D.Connected {
+				out = append(out, d.D.DeviceID)
+			} else {
+				out = append(out, d.D.DeviceID+"("+p.status("끊김")+")")
+			}
+		}
+	}
+	if s.Config != nil {
+		for _, d := range s.Config.DevicesOf(strings.TrimPrefix(svc, "collector-")) {
+			if !seen[d.DeviceID] {
+				out = append(out, d.DeviceID)
+			}
+		}
+	}
+	if len(out) == 0 {
+		return "-"
+	}
+	return strings.Join(out, ", ")
 }
 
-// renderHome 은 홈 화면이다. w×h 에 맞춘다 (80×24 에서 잘리지 않는다, MUST).
+const labelW = 13
+
+// renderHome 은 홈 화면이다: 에이전트, 호스트, 컨테이너, 이벤트, 키 막대. w×h 에 맞춘다 (80×24 에서 잘리지 않는다, MUST).
 func renderHome(s *Snapshot, v *view, root bool, w, h int, p painter) []string {
 	var lines []string
 	add := func(l string) { lines = append(lines, Fit(l, w)) }
+	kv := func(label, val string) { add(" " + Pad(p.t(label), labelW) + val) }
 	st := s.S
 	if st == nil {
 		st = &agent.Status{State: state.Unenrolled}
 	}
+	edge := orDash(st.EdgeNodeID)
 	group := ""
 	if st.Cert != nil && st.Cert.OU != "" {
 		group = " @ " + st.Cert.OU
 	}
-	left := " IREX 엣지  " + st.EdgeNodeID + group
-	right := p.status(string(st.State)) + "   " + s.Now.Format("15:04:05")
-	add(left + strings.Repeat(" ", max(1, w-Width(left)-Width(right)-1)) + right)
-	ring := st.Ring
-	if ring == "" {
-		ring = "-"
+	ver := p.f("에이전트 %s", st.AgentVersion)
+	if st.Dev {
+		ver += " dev"
 	}
-	add(fmt.Sprintf(" 에이전트 %s · 번들 %s %s (%s) · 설정 (%s) · 시각 오차 %+dms", st.AgentVersion, ring, orDash(st.BundleVersion),
-		short7(st.DeployRev), short7(st.ConfigRev), st.ClockOffsetMs))
-
-	services := s.services()
-	devs := s.devices()
-	// 고정 줄: 머리 2, 수집 2(구분선·열 제목), 업링크 2, 서비스 구분선 1, 인증서·동기화 4, 키 1 = 12. 나머지를 장치·서비스가 나눈다
-	free := max(2, h-12)
-	svcRows := max(1, min(len(services), free-1))
-	devRows := max(1, free-svcRows)
-
-	mark := func(area int, title string) string {
-		if v.area == area {
-			return p.c(bold, "▶"+title)
+	// 좁으면 사이트(@ OU), 그다음 "(C15)" 를 뺀다
+	name := p.t("IoT 엣지 관리 화면 (C15)")
+	title := " " + name + " | " + edge + group + " | " + ver
+	for _, alt := range []string{" " + name + " | " + edge + " | " + ver, " " + strings.TrimSuffix(name, " (C15)") + " | " + edge + " | " + ver} {
+		if Width(title)+10 > w {
+			title = alt
 		}
-		return title
 	}
-	add(Rule(mark(areaDevices, "수집"), w))
+	add(p.titleBar(title, s.Now, w))
+
+	// 에이전트
+	add(p.rule(p.t("에이전트"), w))
+	stLine := p.status(string(st.State))
+	switch {
+	case len(st.DegradedReasons) > 0:
+		stLine += "  " + strings.Join(st.DegradedReasons, ", ")
+	case st.InvalidConfig != "":
+		stLine += "  " + p.f("설정 거부 %s", short12(st.InvalidConfig)) + " " + st.InvalidConfigReason
+	}
+	if n := st.FailedCount + st.RejectedCount; n > 0 {
+		stLine += "  " + p.c(yellow, p.f("실패·거부 %d", n))
+	}
+	kv("상태", stLine)
+	if s.Daemon.Running {
+		kv("데몬", p.status("실행 중")+"  ["+s.Daemon.Kind+"]")
+	} else {
+		kv("데몬", p.status("중지")+"  "+p.t("(자동 동기화·헬스 감시가 돌지 않는다)"))
+	}
+	rel := short12(st.DeployRev)
+	if st.BundleVersion != "" && w >= 96 {
+		rel = st.BundleVersion + " " + rel
+	}
+	kv("릴리스", rel+"   "+p.t("설정")+" "+short12(st.ConfigRev)+"   "+p.t("링")+" "+orDash(st.Ring))
+	if c := st.Cert; c != nil {
+		left := p.f("%d일 남음", c.DaysLeft)
+		switch {
+		case c.DaysLeft <= 7:
+			left = p.c(red, left)
+		case c.DaysLeft <= 30:
+			left = p.c(yellow, left)
+		}
+		left += " " + p.f("(%s 까지)", c.NotAfter[:min(10, len(c.NotAfter))])
+		if st.CertRenewFailures > 0 {
+			left += "  " + p.c(red, p.f("갱신 실패 %d회", st.CertRenewFailures))
+		}
+		kv("인증서", left)
+	} else {
+		kv("인증서", p.c(red, p.t("없음 (등록 전)")))
+	}
+	if ls := st.LastSync; ls != nil {
+		x := p.ago(s.Now, &ls.EndTs) + " " + p.syncText(ls.Result)
+		if st.NextAutoSyncTs > 0 {
+			x += " · " + p.f("다음 %s", p.until(s.Now, time.UnixMilli(st.NextAutoSyncTs)))
+		}
+		kv("동기화", x+" "+p.f("(주기 %s)", shortDur(st.SyncIntervalS)))
+	} else {
+		kv("동기화", p.t("기록 없음"))
+	}
+	if la := st.LastApply; la != nil {
+		x := p.status(la.Result) + " " + time.UnixMilli(la.Ts).Format("01-02 15:04") + " " + short12(la.Pair.DeployRev)
+		if la.Result != "ok" && la.Message != "" {
+			x += "  " + la.Message
+		}
+		kv("마지막 적용", x)
+	} else {
+		kv("마지막 적용", "-")
+	}
 	stale := st.EdgeStatusStale || st.EdgeStatus == nil
-	if stale {
+	switch {
+	case stale:
 		// 오래된 값을 정상처럼 보여 주지 않는다 (아키텍처 §6.9 MUST)
-		add("  " + p.status(agent.StaleText) + "  (" + staleAge(s) + ")")
-		for i := 0; i < devRows; i++ {
-			add("")
-		}
-	} else {
-		add("  " + Pad("장치", 10) + Pad("드라이버", 10) + Pad("연결", 8) + Pad("마지막 수집", 13) + Pad("태그(GOOD/전체)", 17) + Pad("건/초", 8) + "오류")
-		start := 0
-		if v.devSel >= devRows {
-			start = v.devSel - devRows + 1
-		}
-		shown := 0
-		for i := start; i < len(devs) && shown < devRows; i++ {
-			d := devs[i]
-			cur := "  "
-			if v.area == areaDevices && i == v.devSel {
-				cur = "> "
-			}
-			add(cur + Pad(d.D.DeviceID, 10) + Pad(d.Driver, 10) + Pad(dot(p, d.D.Connected), 8) + Pad(ago(s.Now, d.D.LastCollectTs), 13) +
-				Pad(fmt.Sprintf("%d/%d", d.D.TagsGood, d.D.Tags), 17) + Pad(fmt.Sprintf("%.1f", d.D.RatePerSec), 8) + fmt.Sprint(d.D.ErrCnt))
-			shown++
-		}
-		if len(devs) == 0 {
-			add("  (수집 장치 없음)")
-			shown++
-		}
-		for ; shown < devRows; shown++ {
-			add("")
-		}
-	}
-	add(Rule("업링크·저널", w))
-	if stale || st.EdgeStatus.Uplink == nil {
-		add("  " + p.status(agent.StaleText))
-	} else {
+		kv("저널", p.status(agent.StaleText)+"  ("+p.staleAge(s)+")")
+	case st.EdgeStatus.Uplink == nil:
+		kv("저널", p.t("uplink 정보 없음"))
+	default:
 		u := st.EdgeStatus.Uplink
-		hs := "offline"
-		if u.HostStateOnline {
-			hs = "online"
+		x := p.status(orDash(u.JournalState)) + "   " + p.t("브로커") + " " + p.status(connWord(u.BrokerConnected)) + "   " +
+			p.f("미전송 %d (%s)", u.BacklogRows, humanBytes(u.BufferBytes)) + "   "
+		drop := p.f("버림 %d", u.DroppedTotal)
+		if u.DroppedTotal > 0 {
+			drop = p.c(red, drop)
 		}
-		mode := ""
-		if u.UplinkMode != "" && u.UplinkMode != "NORMAL" {
-			mode = "   모드 " + p.status(u.UplinkMode)
+		x += drop
+		if u.UplinkMode != "" && u.UplinkMode != "NORMAL" && u.UplinkMode != "S0" {
+			x += "   " + p.t("모드") + " " + p.status(u.UplinkMode)
 		}
-		add(fmt.Sprintf("  브로커 %s  호스트 STATE %s  저널 %s  밀린 행 %d  잔여 %.1fh  삭제 %d%s", dot(p, u.BrokerConnected), p.status(hs),
-			p.status(orDash(u.JournalState)), u.BacklogRows, u.BufferRemainH, u.DroppedTotal, mode))
+		if hint := "   [u] " + p.t("자세히"); 1+labelW+Width(x)+Width(hint) <= w {
+			x += p.c(dim, hint)
+		}
+		kv("저널", x)
 	}
-	add(Rule(mark(areaServices, "서비스"), w))
+	kv("레지스트리", orDash(st.Registry)+"   RA "+orDash(st.RA))
+
+	// 호스트
+	add(p.rule(p.t("호스트"), w))
+	if m := s.Host; m != nil {
+		add(" CPU " + p.pct(m.CPUPct, 80, 95) + "   " + p.t("메모리") + " " + p.pct(m.MemPct, 80, 95) + "   " + p.t("디스크") + " / " +
+			p.pct(m.Disk.RootPct, 80, 90) + "   " + p.t("저널 파티션") + " " + p.pct(m.Disk.BufferPct, 80, 90))
+		off := fmt.Sprintf("%dms", m.ClockOffsetMs)
+		if m.ClockOffsetMs > 1000 || m.ClockOffsetMs < -1000 {
+			off = p.c(yellow, off)
+		}
+		age := p.ago(s.Now, &m.Ts)
+		if s.Now.Sub(time.UnixMilli(m.Ts)) > 2*time.Minute {
+			age = p.c(red, age)
+		}
+		add(" " + p.t("시각 차이") + " " + off + "   Docker " + orDash(m.DockerVer) + "   " + p.t("지표") + " " + age)
+	} else {
+		add(" " + p.c(yellow, p.t("호스트 지표 없음")) + "  " + p.t("(데몬이 host-metrics.json 을 아직 쓰지 않았다)"))
+		add(" " + p.t("시각 차이") + fmt.Sprintf(" %dms", st.ClockOffsetMs))
+	}
+
+	// 컨테이너
+	services := s.services()
+	add(p.rule(p.f("컨테이너 %d", len(services)), w))
+	const cSvc, cState, cHealth, cRst = 22, 12, 12, 9
+	add(p.c(dim, "   "+Pad(p.t("서비스"), cSvc)+Pad(p.t("상태"), cState)+Pad(p.t("헬스"), cHealth)+Pad(p.t("재시작"), cRst)+p.t("설비")))
+
+	keyLines := keyBar(homeKeys(root, p), map[bool]string{true: "", false: "(조회 전용)"}[root], w, p)
+	if v.message != "" {
+		keyLines[len(keyLines)-1] = Fit(" "+v.message, w)
+	}
+	// 남는 줄을 컨테이너와 이벤트가 나눈다. 이벤트는 구분선 1줄 + 최소 2줄
+	free := max(1, h-len(lines)-len(keyLines)-1)
+	svcRows := max(1, min(max(1, len(services)), free-2))
+	evRows := max(0, free-svcRows)
 	start := 0
 	if v.svcSel >= svcRows {
 		start = v.svcSel - svcRows + 1
@@ -390,57 +615,46 @@ func renderHome(s *Snapshot, v *view, root bool, w, h int, p painter) []string {
 	shown := 0
 	for i := start; i < len(services) && shown < svcRows; i++ {
 		c := services[i]
-		cur := "  "
-		if v.area == areaServices && i == v.svcSel {
-			cur = "> "
+		sel := i == v.svcSel && v.svcSel >= 0
+		q, cur := p, "   "
+		if sel {
+			q, cur = p.plain(), " > "
 		}
-		stt := s.Stats[c.Service]
-		add(cur + Pad(c.Service, 19) + Pad(p.status(c.State), 10) + Pad(p.status(c.Health), 10) + Pad(fmt.Sprintf("재시작 %d", c.Restarts+restartsBy(s, c.Service)), 10) +
-			Pad("CPU "+PadL(orDash(stt.CPU), 4), 10) + "메모리 " + orDash(stt.Mem))
+		row := cur + Pad(c.Service, cSvc) + Pad(q.status(c.State), cState) + Pad(q.status(orDash(c.Health)), cHealth) +
+			Pad(fmt.Sprint(c.Restarts+restartsBy(s, c.Service)), cRst) + equipOf(s, c.Service, q)
+		if sel {
+			row = p.c(invert, Fit(row, w))
+		}
+		add(row)
 		shown++
 	}
 	if len(services) == 0 {
-		add("  (컨테이너 없음)")
+		add("   " + p.t("(컨테이너 없음)"))
+		shown++
 	}
-	// 인증서 · 동기화 두 칸
-	half := w / 2
-	add(Fit(Rule(mark(areaCert, "인증서"), half-1), half) + Rule(mark(areaSync, "동기화"), w-half))
-	var cl, sl [3]string
-	if c := st.Cert; c != nil {
-		cl[0] = "  CN " + c.CN + "  OU " + c.OU
-		cl[1] = fmt.Sprintf("  만료 %s (잔여 %d일)", c.NotAfter[:min(10, len(c.NotAfter))], c.DaysLeft)
-		cl[2] = "  일련번호 " + shortSerial(c.Serial)
-	} else {
-		cl[0] = "  인증서 없음 (등록 전)"
+	for ; shown < svcRows; shown++ {
+		add("")
 	}
-	if ls := st.LastSync; ls != nil {
-		sl[0] = "마지막 " + time.UnixMilli(ls.EndTs).Format("15:04:05") + " " + p.status(firstWord(syncWord(ls.Result))) + restWords(syncWord(ls.Result))
-	} else {
-		sl[0] = "마지막 동기화 없음"
+
+	// 이벤트
+	add(p.rule(p.t("이벤트"), w))
+	ev := s.Events
+	if len(ev) > evRows {
+		ev = ev[len(ev)-evRows:]
 	}
-	if st.NextAutoSyncTs > 0 {
-		sl[1] = "다음 자동 실행 " + until(s.Now, time.UnixMilli(st.NextAutoSyncTs))
+	n := 0
+	for _, e := range ev {
+		add(p.c(dim, e.Ts.Format("15:04:05")) + " " + p.c(e.color(), e.text(p)))
+		n++
 	}
-	if st.FailedCount+st.RejectedCount > 0 {
-		sl[1] += fmt.Sprintf("  실패·거부 %d", st.FailedCount+st.RejectedCount)
+	if len(s.Events) == 0 && evRows > 0 {
+		if st.LastLocalOp != "" {
+			add(" " + p.t("마지막 로컬 조작") + "  " + st.LastLocalOp)
+		} else {
+			add(" " + p.c(dim, p.t("(이벤트 없음)")))
+		}
 	}
-	sw := map[string]string{"enabled": "켜짐", "disabled": "꺼짐"}[st.CmdSwitch]
-	sl[2] = "명령 스위치 " + p.status(orDash(sw))
-	for i := 0; i < 3; i++ {
-		add(Fit(cl[i], half) + " " + sl[i])
-	}
-	foot := footerKeys(root, "home")
-	if v.message != "" {
-		foot = " " + v.message
-	}
-	add(p.c(dim, foot))
-	for len(lines) < h {
-		lines = append(lines, Fit("", w))
-	}
-	if len(lines) > h {
-		lines = lines[:h]
-	}
-	return lines
+	return finish(lines, keyLines, w, h)
 }
 
 func restartsBy(s *Snapshot, svc string) int {
@@ -448,13 +662,6 @@ func restartsBy(s *Snapshot, svc string) int {
 		return 0
 	}
 	return s.State.AgentRestarts[svc]
-}
-
-func boolInt(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
 }
 
 func orDash(s string) string {
@@ -465,13 +672,6 @@ func orDash(s string) string {
 }
 
 func firstWord(s string) string { return strings.SplitN(s, " ", 2)[0] }
-func restWords(s string) string {
-	p := strings.SplitN(s, " ", 2)
-	if len(p) == 2 {
-		return " " + p[1]
-	}
-	return ""
-}
 
 // ---- 상세 화면 ----
 
@@ -487,16 +687,16 @@ func (s *Snapshot) container(svc string) *dockerx.Container {
 func renderService(s *Snapshot, svc string, logs []string, root bool, w, h int, p painter) []string {
 	var l []string
 	add := func(x string) { l = append(l, Fit(x, w)) }
-	add(p.c(bold, " 서비스 "+svc) + "   " + s.Now.Format("15:04:05"))
-	add(Rule("", w))
+	add(p.titleBar(" "+p.f("컨테이너 %s", svc), s.Now, w))
+	add(p.rule("", w))
 	c := s.container(svc)
 	if c == nil {
-		add("  컨테이너 없음")
+		add("  " + p.t("컨테이너 없음"))
 	} else {
-		add("  상태 " + p.status(c.State) + " / " + p.status(c.Health) + fmt.Sprintf("   재시작 %d", c.Restarts+restartsBy(s, svc)))
-		add("  이미지 " + orDash(c.Image))
+		add("  " + p.t("상태") + " " + p.status(c.State) + " / " + p.status(orDash(c.Health)) + "   " + p.f("재시작 %d", c.Restarts+restartsBy(s, svc)))
+		add("  " + p.t("이미지") + " " + orDash(c.Image))
 		if !c.StartedAt.IsZero() {
-			add("  시작 " + c.StartedAt.Local().Format("2006-01-02 15:04:05"))
+			add("  " + p.t("시작") + " " + c.StartedAt.Local().Format("2006-01-02 15:04:05"))
 		}
 	}
 	if hs := s.Hist.health[svc]; len(hs) > 0 {
@@ -504,31 +704,28 @@ func renderService(s *Snapshot, svc string, logs []string, root bool, w, h int, 
 		for _, e := range hs {
 			x = append(x, e.Ts.Format("15:04:05")+" "+e.Text)
 		}
-		add("  헬스 이력 " + strings.Join(x, " · "))
+		add("  " + p.t("헬스 이력") + " " + strings.Join(x, " · "))
 	}
 	if us := s.Hist.usage[svc]; len(us) > 0 {
 		var x []string
 		for _, e := range us {
 			x = append(x, e.Text)
 		}
-		add("  CPU·메모리 추이 " + strings.Join(x, " → "))
+		add("  " + p.t("CPU·메모리 추이") + " " + strings.Join(x, " → "))
 	}
 	for _, x := range serviceMetrics(s, svc, p) {
 		add("  " + x)
 	}
-	add(Rule("최근 로그", w))
-	room := h - len(l) - 1
+	add(p.rule(p.t("최근 로그"), w))
+	keys := keyBar(screenKeys("service", root), "", w, p)
+	room := max(0, h-len(l)-len(keys))
 	if len(logs) > room {
 		logs = logs[len(logs)-room:]
 	}
 	for _, x := range logs {
 		add(" " + x)
 	}
-	for len(l) < h-1 {
-		add("")
-	}
-	add(p.c(dim, footerKeys(root, "service")))
-	return l[:min(len(l), h)]
+	return finish(l, keys, w, h)
 }
 
 // serviceMetrics 는 서비스별 지표다 (B14 (8) 표). 값은 edge-status.json 에서 온다.
@@ -538,53 +735,123 @@ func serviceMetrics(s *Snapshot, svc string, p painter) []string {
 		return nil
 	}
 	stale := st.EdgeStatusStale || st.EdgeStatus == nil
-	if stale && (svc == "uplink" || svc == "cmd" || svc == "health" || strings.HasPrefix(svc, "collector-")) {
-		return []string{p.status(agent.StaleText) + " (" + staleAge(s) + ")"}
-	}
 	var out []string
-	switch {
-	case svc == "uplink" && st.EdgeStatus.Uplink != nil:
-		u := st.EdgeStatus.Uplink
-		out = append(out, fmt.Sprintf("브로커 %s (%s)  저널 %s  모드 %s", connWord(u.BrokerConnected), brokerOf(s), p.status(orDash(u.JournalState)), orDash(u.UplinkMode)))
-		out = append(out, fmt.Sprintf("밀린 행 %d  가장 오래된 %d초  버퍼 %.1fMB  잔여 %.1fh  초당 전송 %.1f  삭제 %d", u.BacklogRows, u.OldestAgeS,
-			float64(u.BufferBytes)/1e6, u.BufferRemainH, u.SentPerSec, u.DroppedTotal))
-		if u.JournalUnacked != nil {
-			out = append(out, fmt.Sprintf("미확인 %d  마지막 전송 %s", *u.JournalUnacked, ago(s.Now, u.LastSentTs)))
-		}
-	case strings.HasPrefix(svc, "collector-"):
+	if strings.HasPrefix(svc, "collector-") {
 		name := strings.TrimPrefix(svc, "collector-")
 		for _, d := range s.Drivers {
 			if d.Name == name {
-				out = append(out, fmt.Sprintf("드라이버 팩 %s %s (%s)  검수 %s (%d인)  읽기 전용", d.Name, d.Version, short7(d.Digest), orDash(d.Review), d.Reviewers))
+				out = append(out, p.f("드라이버 팩 %s %s (%s)  검수 %s (%d인)  읽기 전용", d.Name, d.Version, short7(d.Digest), orDash(d.Review), d.Reviewers))
 			}
 		}
-		for _, c := range st.EdgeStatus.Collectors {
-			if c.Service != svc {
+	}
+	if stale && (svc == "uplink" || svc == "cmd" || svc == "health" || strings.HasPrefix(svc, "collector-")) {
+		out = append(out, p.status(agent.StaleText)+" ("+p.staleAge(s)+")")
+		if strings.HasPrefix(svc, "collector-") {
+			out = append(out, deviceConfigLines(s, svc, nil, p)...)
+		}
+		return out
+	}
+	switch {
+	case svc == "uplink" && st.EdgeStatus.Uplink != nil:
+		u := st.EdgeStatus.Uplink
+		out = append(out, p.t("브로커")+" "+p.status(connWord(u.BrokerConnected))+" ("+brokerOf(s)+")  "+p.t("저널")+" "+p.status(orDash(u.JournalState))+
+			"  "+p.t("모드")+" "+orDash(u.UplinkMode))
+		out = append(out, p.f("미전송 %d  가장 오래된 %d초  버퍼 %s  잔여 %.1fh  초당 전송 %.1f  버림 %d", u.BacklogRows, u.OldestAgeS,
+			humanBytes(u.BufferBytes), u.BufferRemainH, u.SentPerSec, u.DroppedTotal))
+		if u.JournalUnacked != nil {
+			out = append(out, p.f("미확인 %d  마지막 전송 %s", *u.JournalUnacked, p.ago(s.Now, u.LastSentTs)))
+		}
+	case strings.HasPrefix(svc, "collector-"):
+		seen := map[string]bool{}
+		for _, d := range s.devices() {
+			if d.Service != svc {
 				continue
 			}
-			for _, d := range c.Devices {
-				out = append(out, fmt.Sprintf("%-10s %s  %.1f건/초  오류 %d  태그 %d/%d", d.DeviceID, connWord(d.Connected), d.RatePerSec, d.ErrCnt, d.TagsGood, d.Tags))
+			seen[d.D.DeviceID] = true
+			out = append(out, p.c(bold, d.D.DeviceID)+"  "+dot(p, d.D.Connected)+"  "+p.f("마지막 수집 %s", p.ago(s.Now, d.D.LastCollectTs))+"  "+
+				p.f("태그 GOOD %d / 전체 %d", d.D.TagsGood, d.D.Tags)+"  "+p.f("%.1f건/초  오류 %d", d.D.RatePerSec, d.D.ErrCnt))
+			if d.D.Reason != nil && *d.D.Reason != "" {
+				out = append(out, "  "+p.t("최근 사유")+" "+*d.D.Reason)
+			}
+			out = append(out, deviceConfigLines(s, svc, &d.D.DeviceID, p)...)
+			if hs := s.Hist.conn[d.D.DeviceID]; len(hs) > 1 {
+				var x []string
+				for _, e := range hs {
+					x = append(x, e.Ts.Format("15:04:05")+" "+p.t(e.Text))
+				}
+				out = append(out, "  "+p.t("연결 이력")+" "+strings.Join(x, " · "))
+			}
+		}
+		// 상태 파일에 아직 없는 설비 (설정에만 있다)
+		if s.Config != nil {
+			for _, d := range s.Config.DevicesOf(strings.TrimPrefix(svc, "collector-")) {
+				if !seen[d.DeviceID] {
+					id := d.DeviceID
+					out = append(out, p.c(bold, id)+"  "+p.t("(상태 파일에 아직 없음)"))
+					out = append(out, deviceConfigLines(s, svc, &id, p)...)
+				}
 			}
 		}
 	case svc == "cmd" && st.EdgeStatus.Cmd != nil:
-		c := st.EdgeStatus.Cmd
-		out = append(out, fmt.Sprintf("로컬 스위치 %s  받음 %d  검증 %d  거부 %d", map[bool]string{true: "켜짐", false: "꺼짐"}[c.LocalEnabled], c.Received, c.Verified, c.Rejected))
-		if c.Last != nil {
-			rc := ""
-			if c.Last.ReasonCode != nil {
-				rc = " " + *c.Last.ReasonCode
-			}
-			out = append(out, fmt.Sprintf("최근 명령 %s %s%s (%s)", short8(c.Last.CommandID), c.Last.Stage, rc, ago(s.Now, &c.Last.Ts)))
-		}
+		out = append(out, cmdLines(s, p)...)
 	case svc == "health" && st.EdgeStatus.Health != nil:
 		hh := st.EdgeStatus.Health
 		sv := "-"
 		if hh.ShadowVersion != nil {
 			sv = fmt.Sprint(*hh.ShadowVersion)
 		}
-		out = append(out, "마지막 sys 발행 "+ago(s.Now, hh.LastSysTs)+"  섀도 버전 "+sv)
+		out = append(out, p.f("마지막 sys 발행 %s  섀도 버전 %s", p.ago(s.Now, hh.LastSysTs), sv))
 	case svc == "localbus":
-		out = append(out, "접속 클라이언트·큐 적재·폐기 수: 상태 파일에 없음 (localbus 지표는 C05 가 아직 내리지 않는다)")
+		out = append(out, p.t("접속 클라이언트·큐 적재·폐기 수: 상태 파일에 없음 (localbus 지표는 C05 가 아직 내리지 않는다)"))
+	}
+	return out
+}
+
+// deviceConfigLines 는 엣지 설정에 적힌 설비 정보다 (엔드포인트, 수집 주기, 태그). only 가 nil 이면 그 수집 서비스의 설비 전부.
+func deviceConfigLines(s *Snapshot, svc string, only *string, p painter) []string {
+	if s.Config == nil {
+		return nil
+	}
+	var out []string
+	for _, d := range s.Config.DevicesOf(strings.TrimPrefix(svc, "collector-")) {
+		if only != nil && d.DeviceID != *only {
+			continue
+		}
+		ep, sc := "", "-"
+		if d.Endpoint != nil {
+			ep = *d.Endpoint
+		}
+		if d.ScanIntervalMs != nil {
+			sc = fmt.Sprintf("%dms", *d.ScanIntervalMs)
+		}
+		pre := "  "
+		if only == nil {
+			pre = d.DeviceID + "  "
+		}
+		var tags []string
+		for _, t := range d.Tags {
+			tags = append(tags, t.Tag)
+		}
+		out = append(out, pre+p.t("엔드포인트")+" "+orDash(ep)+"   "+p.t("수집 주기")+" "+sc+"   "+p.f("태그 %d개", len(tags)))
+		if len(tags) > 0 {
+			out = append(out, "  "+p.t("태그")+" "+strings.Join(tags, ", "))
+		}
+	}
+	return out
+}
+
+// cmdLines 는 C04 명령 처리 현황이다 (cmd 상세와 명령 화면이 같이 쓴다).
+func cmdLines(s *Snapshot, p painter) []string {
+	c := s.S.EdgeStatus.Cmd
+	out := []string{p.f("받음 %d  검증 %d  거부 %d  (cmd 컨테이너가 뜬 뒤 누계)", c.Received, c.Verified, c.Rejected)}
+	if c.Last != nil {
+		rc := ""
+		if c.Last.ReasonCode != nil {
+			rc = " " + *c.Last.ReasonCode
+		}
+		out = append(out, p.f("최근 명령 %s %s%s (%s)", short8(c.Last.CommandID), c.Last.Stage, rc, p.ago(s.Now, &c.Last.Ts)))
+	} else {
+		out = append(out, p.t("최근 명령 없음"))
 	}
 	return out
 }
@@ -603,173 +870,249 @@ func short8(s string) string {
 	return s
 }
 
-func renderDevice(s *Snapshot, id string, w, h int, p painter) []string {
+func renderCert(s *Snapshot, root bool, w, h int, p painter) []string {
 	var l []string
 	add := func(x string) { l = append(l, Fit(x, w)) }
-	add(p.c(bold, " 장치 "+id) + "   " + s.Now.Format("15:04:05"))
-	add(Rule("", w))
-	if s.Config != nil {
-		for _, d := range s.Config.Devices {
-			if d.DeviceID != id {
-				continue
-			}
-			ep := ""
-			if d.Endpoint != nil {
-				ep = *d.Endpoint
-			}
-			sc := "-"
-			if d.ScanIntervalMs != nil {
-				sc = fmt.Sprintf("%dms", *d.ScanIntervalMs)
-			}
-			add("  드라이버 " + d.Connector + "   엔드포인트 " + orDash(ep) + "   수집 주기 " + sc)
-			var tags []string
-			for _, t := range d.Tags {
-				tags = append(tags, t.Tag)
-			}
-			add("  태그 " + strings.Join(tags, ", "))
-		}
-	}
-	if s.S == nil || s.S.EdgeStatusStale || s.S.EdgeStatus == nil {
-		add("  " + p.status(agent.StaleText) + " (" + staleAge(s) + ")")
-	} else {
-		for _, d := range s.devices() {
-			if d.D.DeviceID != id {
-				continue
-			}
-			add(fmt.Sprintf("  연결 %s   마지막 수집 %s   태그 품질 GOOD %d / 전체 %d   %.1f건/초   오류 %d", dot(p, d.D.Connected), ago(s.Now, d.D.LastCollectTs),
-				d.D.TagsGood, d.D.Tags, d.D.RatePerSec, d.D.ErrCnt))
-			if d.D.Reason != nil {
-				add("  최근 사유 " + *d.D.Reason)
-			}
-		}
-	}
-	add(Rule("연결 이력 (ui 실행 중)", w))
-	for _, e := range s.Hist.conn[id] {
-		add("  " + e.Ts.Format("15:04:05") + " " + p.status(e.Text))
-	}
-	add(Rule("최근 오류 사유", w))
-	for _, e := range s.Hist.errs[id] {
-		add("  " + e.Ts.Format("15:04:05") + " " + e.Text)
-	}
-	for len(l) < h-1 {
-		add("")
-	}
-	add(p.c(dim, footerKeys(false, "detail")))
-	return l[:min(len(l), h)]
-}
-
-func renderCert(s *Snapshot, w, h int, p painter) []string {
-	var l []string
-	add := func(x string) { l = append(l, Fit(x, w)) }
-	add(p.c(bold, " 인증서") + "   " + s.Now.Format("15:04:05"))
-	add(Rule("", w))
+	add(p.titleBar(" "+p.t("인증서"), s.Now, w))
+	add(p.rule("", w))
 	if s.S == nil || s.S.Cert == nil {
-		add("  인증서 없음")
+		add("  " + p.t("인증서 없음"))
 	} else {
 		for _, x := range strings.Split(strings.TrimRight(s.S.Cert.Text(), "\n"), "\n") {
 			add("  " + x)
 		}
+		if s.S.CertRenewFailures > 0 {
+			add("  " + p.c(red, p.f("갱신 실패 %d회", s.S.CertRenewFailures)))
+		}
 	}
-	add(Rule("갱신 이력", w))
+	add(p.rule(p.t("갱신 이력"), w))
 	if s.State != nil {
 		for i := len(s.State.RenewHistory) - 1; i >= 0; i-- {
 			r := s.State.RenewHistory[i]
 			add(fmt.Sprintf("  %s %-7s %-12s %s %s", time.UnixMilli(r.Ts).Format("01-02 15:04:05"), r.Trigger, r.Result, r.Serial, r.Message))
 		}
+		if len(s.State.RenewHistory) == 0 {
+			add("  " + p.c(dim, p.t("(기록 없음)")))
+		}
 	}
-	for len(l) < h-1 {
-		add("")
-	}
-	add(p.c(dim, footerKeys(false, "detail")))
-	return l[:min(len(l), h)]
+	add("")
+	add("  " + p.c(dim, p.t("자동 갱신: 잔여 30일 이하가 되면 데몬이 갱신한다. 수동 갱신은 엣지당 1시간 3회까지.")))
+	return finish(l, keyBar(screenKeys("cert", root), "", w, p), w, h)
 }
 
-func renderSync(s *Snapshot, w, h int, p painter) []string {
+func renderSync(s *Snapshot, root bool, w, h int, p painter) []string {
 	var l []string
 	add := func(x string) { l = append(l, Fit(x, w)) }
-	add(p.c(bold, " 동기화") + "   " + s.Now.Format("15:04:05"))
-	add(Rule("현재 조합", w))
+	add(p.titleBar(" "+p.t("동기화"), s.Now, w))
+	add(p.rule(p.t("현재 조합"), w))
 	if st := s.State; st != nil {
-		add("  번들 " + orDash(st.DeployRev))
-		add("  설정 " + orDash(st.ConfigRev))
+		add("  " + Pad(p.t("릴리스"), 12) + orDash(st.DeployRev))
+		add("  " + Pad(p.t("설정"), 12) + orDash(st.ConfigRev))
 		for _, n := range st.Drivers.Names() {
-			add("  드라이버 " + n + " " + st.Drivers.Get(n))
+			add("  " + Pad(p.t("드라이버"), 12) + n + " " + st.Drivers.Get(n))
+		}
+		for _, n := range st.CmdLinks.Names() {
+			add("  " + Pad(p.t("명령 링크"), 12) + n + " " + st.CmdLinks.Get(n))
+		}
+		if st.Previous != nil && !st.Previous.Empty() {
+			add("  " + Pad(p.t("직전 릴리스"), 12) + short12(st.Previous.DeployRev) + "  " + p.t("설정") + " " + short12(st.Previous.ConfigRev) + "  " + p.c(dim, p.t("(롤백 대상)")))
+		} else {
+			add("  " + Pad(p.t("직전 릴리스"), 12) + p.c(dim, p.t("없음 (롤백할 수 없다)")))
 		}
 		if st.Pending != nil {
-			add("  대기 " + st.Pending.Key())
+			add("  " + Pad(p.t("대기"), 12) + st.Pending.Key())
 		}
 		for _, f := range st.Failed {
-			add("  " + p.status("실패") + " " + short7(strings.Split(f, "|")[0]) + " (번들|설정 조합)")
+			add("  " + p.status("실패") + " " + short7(strings.Split(f, "|")[0]) + " " + p.t("(릴리스|설정 조합)"))
 		}
 		for _, f := range st.FailedDrivers {
-			add("  " + p.status("실패") + " 드라이버 " + f)
+			add("  " + p.status("실패") + " " + p.t("드라이버") + " " + f)
+		}
+		for _, f := range st.FailedCmdLinks {
+			add("  " + p.status("실패") + " " + p.t("명령 링크") + " " + f)
 		}
 		for d, why := range st.Rejected {
-			add("  거부 번들 " + short7(d) + " " + why)
+			add("  " + p.t("거부") + " " + p.t("릴리스") + " " + short7(d) + " " + why)
 		}
 		for d, why := range st.RejectedDrivers {
-			add("  거부 드라이버 " + short7(d) + " " + why)
+			add("  " + p.t("거부") + " " + p.t("드라이버") + " " + short7(d) + " " + why)
 		}
-		add(Rule("최근 10회", w))
+		for d, why := range st.RejectedCmdLinks {
+			add("  " + p.t("거부") + " " + p.t("명령 링크") + " " + short7(d) + " " + why)
+		}
+		if s.S != nil && s.S.NextAutoSyncTs > 0 {
+			add("  " + Pad(p.t("다음 자동"), 12) + p.until(s.Now, time.UnixMilli(s.S.NextAutoSyncTs)) + " " + p.f("(주기 %s)", shortDur(s.S.SyncIntervalS)))
+		}
+		add(p.rule(p.t("최근 10회"), w))
 		for i := len(st.SyncHistory) - 1; i >= 0; i-- {
 			r := st.SyncHistory[i]
-			add(fmt.Sprintf("  %s %-6s %s  %s", time.UnixMilli(r.EndTs).Format("01-02 15:04:05"), r.Trigger, syncWord(r.Result), r.Summary))
+			add(fmt.Sprintf("  %s %-6s ", time.UnixMilli(r.EndTs).Format("01-02 15:04:05"), r.Trigger) + p.syncText(r.Result) + "  " + firstLineOf(r.Summary))
+		}
+		if len(st.SyncHistory) == 0 {
+			add("  " + p.c(dim, p.t("(기록 없음)")))
 		}
 	}
-	for len(l) < h-1 {
-		add("")
+	return finish(l, keyBar(screenKeys("sync", root), "", w, p), w, h)
+}
+
+// renderJournal 은 저널(끊겼을 때 쌓아 두는 버퍼)과 업링크 상세다 ([u]).
+func renderJournal(s *Snapshot, root bool, w, h int, p painter) []string {
+	var l []string
+	add := func(x string) { l = append(l, Fit(x, w)) }
+	kv := func(label, val string) { add("  " + Pad(p.t(label), 16) + val) }
+	add(p.titleBar(" "+p.t("저널·업링크"), s.Now, w))
+	add(p.rule("", w))
+	st := s.S
+	switch {
+	case st == nil || st.EdgeStatusStale || st.EdgeStatus == nil:
+		add("  " + p.status(agent.StaleText) + " (" + p.staleAge(s) + ")")
+		add("  " + p.t("상태 파일(5초 주기)이 멈췄다. health 컨테이너를 확인한다."))
+	case st.EdgeStatus.Uplink == nil:
+		add("  " + p.t("uplink 정보 없음"))
+	default:
+		u := st.EdgeStatus.Uplink
+		kv("저널 상태", p.status(orDash(u.JournalState)))
+		if u.UplinkMode != "" {
+			kv("전송 모드", p.status(u.UplinkMode))
+		}
+		kv("사이트 브로커", dot(p, u.BrokerConnected)+"  "+brokerOf(s))
+		hs := "offline"
+		if u.HostStateOnline {
+			hs = "online"
+		}
+		kv("호스트 STATE", p.status(hs))
+		kv("미전송", p.f("%d행", u.BacklogRows)+"  "+p.f("가장 오래된 것 %d초", u.OldestAgeS))
+		if u.JournalUnacked != nil {
+			kv("미확인", fmt.Sprint(*u.JournalUnacked))
+		}
+		kv("버퍼 크기", humanBytes(u.BufferBytes))
+		remain := fmt.Sprintf("%.1fh", u.BufferRemainH)
+		if u.BufferRemainH >= 9999 {
+			remain = p.t("9999h 이상")
+		} else if u.BufferRemainH < 24 {
+			remain = p.c(red, remain)
+		}
+		kv("버퍼 잔여", remain)
+		kv("초당 전송", fmt.Sprintf("%.1f", u.SentPerSec))
+		kv("마지막 전송", p.ago(s.Now, u.LastSentTs))
+		drop := fmt.Sprint(u.DroppedTotal)
+		if u.DroppedTotal > 0 {
+			drop = p.c(red, drop)
+		}
+		kv("버림 (누계)", drop)
+		if u.JournalCompleteUntilTs != nil && *u.JournalCompleteUntilTs > 0 {
+			kv("전송 완료 시점", time.UnixMilli(*u.JournalCompleteUntilTs).Format("2006-01-02 15:04:05"))
+		}
 	}
-	add(p.c(dim, footerKeys(false, "detail")))
-	return l[:min(len(l), h)]
+	if m := s.Host; m != nil {
+		kv("저널 파티션", p.pct(m.Disk.BufferPct, 80, 90)+"  "+s.JournalDir)
+	}
+	add(p.rule(p.t("상태 읽는 법"), w))
+	add("  " + Pad("LIVE", 11) + p.t("받는 대로 사이트 브로커로 보낸다 (정상)"))
+	add("  " + Pad("HOLD", 11) + p.t("브로커 끊김 또는 호스트 STATE offline. 저널에 쌓는다"))
+	add("  " + Pad("REPLAY", 11) + p.t("다시 이어져 쌓인 것을 보내는 중 (정상 복귀 과정)"))
+	add("  " + Pad("CONGESTED", 11) + p.t("전송이 밀려 속도를 조절하는 중"))
+	return finish(l, keyBar(screenKeys("journal", root), "", w, p), w, h)
+}
+
+// renderCmd 는 명령(제어) 경로 화면이다 ([c]): 로컬 명령 스위치, C04 처리 현황, 명령 링크.
+func renderCmd(s *Snapshot, root bool, w, h int, p painter) []string {
+	var l []string
+	add := func(x string) { l = append(l, Fit(x, w)) }
+	add(p.titleBar(" "+p.t("명령"), s.Now, w))
+	add(p.rule(p.t("로컬 명령 스위치"), w))
+	sw := "disabled"
+	if s.S != nil {
+		sw = s.S.CmdSwitch
+	}
+	word := p.status(switchWord(sw))
+	if sw != "enabled" {
+		add("  " + word + "  " + p.t("— 내려온 명령을 모두 거부한다 (E_LOCAL_DISABLED). 설비 쓰기가 일어나지 않는다"))
+	} else {
+		add("  " + word + "  " + p.t("— 서명 검증을 통과한 명령을 설비에 쓴다"))
+	}
+	add("  " + p.c(dim, p.t("바꾸기는 엣지 PC 콘솔에서만 된다 (원격 세션 거부). CLI: iiot-agent local cmd-switch on|off")))
+	add(p.rule(p.t("명령 처리 (cmd 컨테이너)"), w))
+	if c := s.container("cmd"); c != nil {
+		add("  " + p.t("컨테이너") + " " + p.status(c.State) + " / " + p.status(orDash(c.Health)))
+	} else {
+		add("  " + p.t("컨테이너 없음"))
+	}
+	st := s.S
+	switch {
+	case st == nil || st.EdgeStatusStale || st.EdgeStatus == nil:
+		add("  " + p.status(agent.StaleText) + " (" + p.staleAge(s) + ")")
+	case st.EdgeStatus.Cmd == nil:
+		add("  " + p.t("명령 처리 정보 없음"))
+	default:
+		for _, x := range cmdLines(s, p) {
+			add("  " + x)
+		}
+	}
+	add(p.rule(p.f("명령 링크 %d", len(s.CmdLinks)), w))
+	if len(s.CmdLinks) == 0 {
+		add("  " + p.c(dim, p.t("(적용된 명령 링크 없음)")))
+	} else {
+		add(p.c(dim, "  "+Pad(p.t("이름"), 14)+Pad(p.t("버전"), 10)+Pad(p.t("다이제스트"), 22)+p.t("설비")))
+		for _, c := range s.CmdLinks {
+			devs := "-"
+			if len(c.Devices) > 0 {
+				devs = strings.Join(c.Devices, ", ")
+			}
+			name := c.Name
+			if c.Dev {
+				name += " (dev)"
+			}
+			add("  " + Pad(name, 14) + Pad(orDash(c.Version), 10) + Pad(short12(c.Digest), 22) + devs)
+		}
+	}
+	return finish(l, keyBar(screenKeys("cmd", root), "", w, p), w, h)
 }
 
 func renderLogs(title string, logs []string, w, h int, p painter) []string {
 	var l []string
 	add := func(x string) { l = append(l, Fit(x, w)) }
-	add(p.c(bold, " 로그 "+title) + "  (2초마다 다시 읽는다)")
-	add(Rule("", w))
-	room := h - 3
+	add(p.titleBar(" "+p.f("로그 %s", title)+"  "+p.t("(2초마다 다시 읽는다)"), time.Now(), w))
+	add(p.rule("", w))
+	keys := keyBar(screenKeys("logs", false), "", w, p)
+	room := max(0, h-len(l)-len(keys))
 	if len(logs) > room {
 		logs = logs[len(logs)-room:]
 	}
 	for _, x := range logs {
 		add(" " + x)
 	}
-	for len(l) < h-1 {
-		add("")
-	}
-	add(p.c(dim, " Esc 뒤로  q 종료"))
-	return l[:min(len(l), h)]
+	return finish(l, keys, w, h)
 }
 
 func renderHelp(root bool, w, h int, p painter) []string {
-	rows := []string{
-		p.c(bold, " 도움말"),
-		Rule("", w),
-		"  ↑ ↓      목록 안 이동 (수집 장치, 서비스)",
-		"  Tab      영역 전환: 수집 → 서비스 → 인증서 → 동기화",
-		"  Enter    선택한 장치·서비스·인증서·동기화의 상세",
-		"  Esc      뒤로",
-		"  l        로그 (서비스 영역이면 그 서비스, 아니면 에이전트)",
-		"  d        진단 파일 만들기 (꾸러미·토큰·키는 넣지 않는다)",
-	}
-	if root {
-		rows = append(rows,
-			"  s        지금 동기화 (y/N 확인, 단계별 진행 표시)",
-			"  r        인증서 지금 갱신 (y/N 확인, 엣지당 1시간 3회 제한)",
-			"  x        선택한 서비스 재시작 (서비스 이름 입력. cmd 는 경고를 한 번 더)")
-	} else {
-		rows = append(rows, "  s r x    변경 조작은 root 권한(sudo)으로 실행했을 때만 보인다")
-	}
-	rows = append(rows, "  q        종료", "", "  상태 파일이 15초 넘게 갱신되지 않으면 수집·업링크 값 대신 '상태 정보 지연' 을 표시한다.",
-		"  변경 조작은 /var/log/iiot-agent-audit.log 에 남는다.")
 	var l []string
-	for _, r := range rows {
-		l = append(l, Fit(r, w))
+	add := func(x string) { l = append(l, Fit(x, w)) }
+	row := func(k, text string) { add("  " + Pad(k, 9) + p.t(text)) }
+	add(p.titleBar(" "+p.t("도움말"), time.Now(), w))
+	add(p.rule("", w))
+	row("↑ ↓", "컨테이너 선택")
+	row("Enter", "선택한 컨테이너의 상세 (지표, 설비, 최근 로그)")
+	row("s", "동기화 화면 (현재 조합, 최근 10회, 실패·거부)")
+	row("n", "인증서 화면 (내용, 갱신 이력)")
+	row("l", "선택한 컨테이너의 로그")
+	row("u", "저널·업링크 상세")
+	row("c", "명령 화면 (로컬 명령 스위치, 처리 현황, 명령 링크)")
+	row("a", "에이전트(데몬) 로그")
+	row("d", "진단 파일 만들기 (꾸러미·토큰·키는 넣지 않는다)")
+	row("L", "한국어 / English 전환")
+	row("Esc", "뒤로")
+	row("q", "끝내기")
+	add("")
+	if root {
+		row("b", "직전 릴리스로 롤백 (y/N 확인)")
+		row("r", "선택한 컨테이너 재시작 (이름 입력. cmd 는 경고를 한 번 더)")
+		add("  " + p.t("동기화 화면의 s 는 지금 동기화, 인증서 화면의 r 은 지금 갱신, 명령 화면의 t 는 스위치 전환이다."))
+	} else {
+		add("  " + p.t("변경 조작(동기화, 롤백, 갱신, 재시작, 스위치)은 root 권한(sudo)으로 실행했을 때만 보인다."))
 	}
-	for len(l) < h-1 {
-		l = append(l, Fit("", w))
-	}
-	l = append(l, Fit(p.c(dim, " Esc 뒤로  q 종료"), w))
-	return l[:min(len(l), h)]
+	add("")
+	add("  " + p.t("상태 파일이 15초 넘게 갱신되지 않으면 저널·설비 값 대신 '상태 정보 지연' 을 표시한다."))
+	add("  " + p.t("변경 조작은 /var/log/iiot-agent-audit.log 에 남는다."))
+	return finish(l, keyBar(screenKeys("help", root), "", w, p), w, h)
 }

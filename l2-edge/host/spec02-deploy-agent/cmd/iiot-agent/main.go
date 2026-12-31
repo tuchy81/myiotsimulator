@@ -36,7 +36,7 @@ const usage = `iiot-agent — IIoT 엣지 배포 모듈 (C15)
                                                                   명령 링크·C04 상태·로컬 버스 계정까지 지우고 명령 스위치를 끈다
 조회
   status [--json] [--watch]                                       상태 (0 정상, 1 저하)
-  ui [--once]                                                     대시보드 (터미널이 아니거나 --once 면 글자로 한 번)
+  ui [--once] [--lang ko|en]                                      관리 화면 (터미널이 아니거나 --once 면 글자로 한 번)
   cert show [--json]                                              인증서
   config show [--rendered]                                        적용 중인 엣지 설정, .env, 렌더링 결과
   logs [서비스] [-f] [--tail N]                                    에이전트(서비스 생략) 또는 컨테이너 로그
@@ -145,6 +145,7 @@ func main() {
 		edge, token, registry, ra, pack, out, file                   string
 		plainHTTP, noSync, asJSON, watch, check, retry, ifDue, rekey bool
 		rendered, follow, purge, yes, once                           bool
+		uiLang                                                       string
 		syncIv, healthIv, certIv                                     time.Duration
 		gate, keep, tail                                             int
 	)
@@ -199,6 +200,7 @@ func main() {
 		fs.StringVar(&ra, "ra", "", "새 RA https://host:port")
 	case "ui":
 		fs.BoolVar(&once, "once", false, "글자로 한 번 출력하고 끝낸다")
+		fs.StringVar(&uiLang, "lang", "", "화면 언어 ko|en (기본 ko, 환경변수 IIOT_UI_LANG. 화면에서는 L 로 바꾼다)")
 	case "diag":
 		fs.StringVar(&out, "out", "", "출력 파일 (tar.gz)")
 	case "local", "rollback", "run":
@@ -463,7 +465,7 @@ func main() {
 	case "cmdlink":
 		runCmdLink(ctx, a, pos, asJSON, file, audited)
 	case "ui":
-		os.Exit(tui.Run(ctx, a, tui.Options{Once: once, AuditArgs: auditArgs}))
+		os.Exit(tui.Run(ctx, a, tui.Options{Once: once, AuditArgs: auditArgs, Lang: uiLang}))
 	case "diag":
 		if out == "" {
 			die(2, "--out 이 필요하다")

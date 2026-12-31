@@ -24,7 +24,7 @@ internal/
   cmdlinkpack/               cmdlink.yaml 검사 (Java CommandLinkManifestValidator 와 같은 규칙·문구, review.reviewers ≥ 2)
   connschema/                커넥터 스키마 프로파일 v1 검증기 (Java ConnectorSchema 와 같은 규칙, 공용 벡터 통과)
   testvectors/               계약 공용 시험 벡터 디렉터리 찾기 (shared/spec00-contract/schemas/test-vectors, IIOT_TEST_VECTORS)
-  tui/                       대시보드 `iiot-agent ui` (ANSI 직접 그림, 프레임워크 없음)
+  tui/                       관리 화면 `iiot-agent ui` (ANSI 직접 그림, 프레임워크 없음. 한국어/English)
   state/                     state.json, 상태 기계 (스펙 02 §5)
   oci/                       OCI Distribution API 클라이언트, 아티팩트·서명 형식, 번들 tar.gz (ocitest/ = 시험용 메모리 레지스트리)
   policy/                    compose.yaml 정책 R1–R13 (Java BundlePolicy 와 같은 규칙·문구), compose 파일 합치기, cmd 덧씌움 합치기
@@ -90,7 +90,7 @@ iiot-agent [--root DIR] [--dev] <명령>
                                 --purge: 저널·릴리스·엣지 설정·드라이버 팩·명령 링크 팩·C04 상태·로컬 버스 계정까지 지우고 명령 스위치를 disabled 로
 조회
   status [--json] [--watch]     0 = RUNNING 이고 모든 컨테이너 healthy, 1 = 그 밖
-  ui [--once]                   대시보드 (터미널이 아니거나 --once 면 글자로 한 번 출력, 0)
+  ui [--once] [--lang ko|en]    관리 화면 (터미널이 아니거나 --once 면 글자로 한 번 출력, 0)
   cert show [--json] | config show [--rendered] | logs [서비스] [-f] [--tail N]
   driver ls [--json] | driver show NAME
   cmdlink ls [--json] | cmdlink show NAME
@@ -176,19 +176,56 @@ iiot-agent [--root DIR] [--dev] <명령>
 
 `status` 종료 코드는 `RUNNING` 이고 모든 컨테이너가 healthy 일 때만 0 이다. `CONFIG_INVALID`·`UNENROLLED` 를 포함한 그 밖의 상태는 1.
 
-### 대시보드 `iiot-agent ui` (B14 (8))
+### 관리 화면 `iiot-agent ui` (B14 (8))
 
-홈(수집·업링크/저널·서비스·인증서·동기화·명령 스위치) 을 2초마다 다시 그린다. 80×24 에서 잘리지 않는다(시험으로 확인).
-상세 화면: 서비스(이미지, 헬스 이력 5건, CPU·메모리 추이, 서비스별 지표, 최근 로그 50줄), 장치(엔드포인트, 수집 주기, 태그 품질, 연결 이력, 최근 오류 사유),
-인증서(갱신 이력, 다음 자동 확인), 동기화(최근 10회, 현재 조합, 대기·실패·거부). 키: ↑↓ Tab Enter Esc `s` `r` `x` `l` `d` `?` `q`.
+2027-01-01에 화면을 새로 짰다. 홈은 머리줄, 에이전트, 호스트, 컨테이너, 이벤트, 키 막대이고 2초마다 다시 그린다. 80×24 에서 잘리지 않는다(시험으로 확인. 키 막대는 두 줄로 접힌다).
 
-- 값의 출처: `state.json`, `host-metrics.json`(시각 오차), `/run/iiot/status/edge-status.json`(C05, 계약 `EdgeStatus`), Docker(`docker inspect`, `docker stats`), 인증서 파일.
-- `edge-status.json` 의 `ts` 가 15초보다 오래됐거나 파일이 없으면 수집·업링크 값 대신 **"상태 정보 지연"** 을 쓴다. 서비스 영역(Docker)은 계속 갱신된다.
+```
+ IoT 엣지 관리 화면 (C15) | WELD-EDGE-013 @ HHI-D01-P03 | 에이전트 2.1.0 dev      15:37:39
+─ 에이전트 ────────────────────────────────────────────────────────────────────────────────
+ 상태         RUNNING
+ 데몬         실행 중  [process]
+ 릴리스       3.1.0 sha256:cb8595ca9858…   설정 sha256:96242990e401…   링 ring-25
+ 인증서       364일 남음 (2027-12-31 까지)
+ 동기화       23초 전 성공 (변경 없음) · 다음 4분 36초 뒤 (주기 5m)
+ 마지막 적용  ok 12-31 10:16 sha256:cb8595ca9858…
+ 저널         LIVE   브로커 연결   미전송 0 (590B)   버림 0   [u] 자세히
+ 레지스트리   harbor.p03.local:5000   RA https://est.p03.local:8443
+─ 호스트 ──────────────────────────────────────────────────────────────────────────────────
+ CPU 13.4%   메모리 57.0%   디스크 / 14.0%   저널 파티션 14.0%
+ 시각 차이 0ms   Docker 27.5.1   지표 5.1초 전
+─ 컨테이너 6 ──────────────────────────────────────────────────────────────────────────────
+   서비스                상태        헬스        재시작   설비
+ > uplink                running     healthy     0        -
+   collector-opcua       running     healthy     0        PLC-03
+─ 이벤트 ──────────────────────────────────────────────────────────────────────────────────
+15:37:35 관리 화면 시작 (사용자 root). 변경 조작은 감사 기록에 남는다
+[↑↓]선택 [Enter]상세 [s]동기화 [b]롤백 [n]인증서 [r]재시작 [l]로그 [u]저널 [c]명령
+[a]에이전트로그 [d]진단 [L]English [q]끝내기
+```
+
+| 키 | 화면·동작 |
+|---|---|
+| ↑↓, Enter | 컨테이너 선택, 상세(이미지, 헬스 이력 5건, CPU·메모리 추이, 서비스별 지표, 수집 컨테이너는 설비별 연결·태그 품질·엔드포인트·수집 주기·최근 사유, 최근 로그) |
+| `s` | 동기화 화면(현재 조합: 릴리스·설정·드라이버·명령 링크, 직전 릴리스, 대기·실패·거부, 최근 10회). 그 안에서 `s` 지금 동기화(y/N, 단계 목록), `b` 롤백 |
+| `b` | 직전 릴리스로 롤백 (y/N. 직전 릴리스가 없으면 묻지 않는다) |
+| `n` | 인증서 화면(내용, 갱신 이력, 다음 자동 확인). 그 안에서 `r` 지금 갱신 (y/N) |
+| `r` | 선택한 컨테이너 재시작 (컨테이너 이름 입력. `cmd` 는 경고 한 번 더) |
+| `l`, `a` | 선택한 컨테이너 로그, 에이전트 로그 |
+| `u` | 저널·업링크 화면 (상태, 모드, 브로커, 미전송, 미확인, 버퍼, 버림, 저널 파티션) |
+| `c` | 명령 화면 (로컬 명령 스위치, C04 처리 현황, 명령 링크). 그 안에서 `t` 스위치 전환 (y/N, 원격 세션이면 거부) |
+| `d`, `L`, `?`, `q` | 진단 파일, 한국어/English, 도움말, 끝내기 |
+
+- 값의 출처: `state.json`, `host-metrics.json`(호스트 구역), `/run/iiot/status/edge-status.json`(C05, 계약 `EdgeStatus`), Docker(`docker inspect`, `docker stats`), 인증서 파일, `/proc`(데몬 `iiot-agent run` 이 떠 있는지. cgroup 이 `iiot-agent.service` 면 `[systemd]`, 아니면 `[process]`).
+- 이벤트는 ui 가 떠 있는 동안만 기억한다(200건): 화면에서 한 조작의 시작·결과와 그동안의 에이전트 로그 줄, 그리고 2초마다 직전 값과 비교해 찾은 변화(상태, 데몬, 컨테이너 상태·재시작, 동기화·적용 결과, 인증서 교체, 상태 파일 지연·복구, 저널 상태, 브로커, 설비 연결, 명령 스위치, 최근 명령). 변경 없는 자동 동기화는 적지 않는다.
+- `edge-status.json` 의 `ts` 가 15초보다 오래됐거나 파일이 없으면 저널 줄과 저널·명령 화면, 컨테이너 상세의 지표 대신 **"상태 정보 지연"** 을 쓴다. 컨테이너 표(Docker)와 호스트 구역은 계속 갱신된다.
 - 상태는 색과 함께 항상 글자(`healthy`, `HOLD`, `연결`/`끊김`)로도 쓴다.
-- 변경 조작(`s` 동기화, `r` 갱신, `x` 재시작)은 root(euid 0) 일 때만 메뉴에 보이고 키도 동작한다. `s`·`r` 은 y/N, `x` 는 서비스 이름 입력(`cmd` 는 경고 한 번 더).
-  모두 감사 기록에 남는다. `s` 는 단계 목록을 보여 준다. 토큰·키는 어느 화면에도 나오지 않는다.
-- 터미널이 아니거나 `--once` 면 홈 화면을 색 없이 한 번 출력하고 0 으로 끝난다.
-- `localbus` 상세의 접속 수·큐·폐기 수는 상태 파일에 값이 없어 "정보 없음" 으로 둔다.
+- 변경 조작(동기화, 롤백, 갱신, 재시작, 명령 스위치)은 root(euid 0) 일 때만 메뉴에 보이고 키도 동작한다. 모두 감사 기록에 남는다
+  (`ui sync`, `ui rollback`, `ui renew`, `ui restart 서비스`, `ui cmd-switch on|off`). 토큰·키는 어느 화면에도 나오지 않는다.
+- 언어: `L` 로 한국어와 영어를 바꾼다. `--lang en` 이나 `IIOT_UI_LANG=en` 으로 영어로 시작한다. 번역 표는 `internal/tui/i18n.go` 하나이고,
+  화면 글자를 더하면 표에도 넣어야 한다 (`TestEnglishTableCovers` 가 빠진 것을 잡는다). 에이전트가 만든 글(오류, 로그, 인증서 내용)은 옮기지 않는다.
+- 터미널이 아니거나 `--once` 면 홈 화면을 색 없이 한 번 출력하고 0 으로 끝난다 (컨테이너가 많으면 줄을 늘려 모두 보인다).
+- `localbus` 상세의 접속 수·큐·폐기 수는 상태 파일에 값이 없어 비워 둔다.
 
 ### 수집 드라이버 팩 (B05, 계약 2.0: INTERFACES-v2.3)
 
@@ -531,7 +568,7 @@ docker run --rm --network <…> -v $PWD:/w -v $PWD/shared/dev-pki/out/cosign:/ke
 | S2-22 | 원격 SSH 세션 cmd-switch on | 예 | 확인 + 단위 시험 | `SSH_CONNECTION` 있으면 32, 스위치 그대로. SSH_* 없이 부모 프로세스가 `sshd` 여도 32 (키트: 이름이 `sshd` 인 스크립트 아래에서 `env -i` 로 실행). logind 원격 세션·audit 세션 ID·자기 이름 제외는 `TestRemoteSessionSignals`. 실제 SSH 로그인으로는 돌려 보지 않았다 |
 | S2-23 | `endpoint set` 잘못된 주소 | 예 | 확인 | 31, `agent.yaml` 그대로, status 0 |
 | S2-24 | 전원 재투입 | 예 (데몬 첫 동기화 즉시) | 미확인 | systemd 실기 없음 |
-| S2-25 | `ui` 홈 | 예 | 확인 | `ui --once` 홈에 서비스·인증서·동기화, 80열 이내 (키트), 80×24·값 출처 (`TestHomeFits80x24`) |
+| S2-25 | `ui` 홈 | 예 | 확인 (엣지 쌍 `ui --once`) + 단위 시험 | 홈에 에이전트·호스트·컨테이너·이벤트, 80열 이내, 80×24·값 출처 (`TestHomeFits80x24`, 한국어·영어) |
 | S2-26 | 서비스 선택 → 상세, Esc | 예 | 단위 시험 | `TestNavigation` (실제 터미널 조작은 하지 않음) |
 | S2-27 | health 정지 → 상태 정보 지연 | 예 | 확인 (파일 없음) | 키트에 C05 가 없어 항상 "상태 정보 지연". 15초 기준은 `TestStale` |
 | S2-28 | 수집 주기 바꿔 `s` | 예 | 단위 시험 | 설정만 바뀌면 바뀐 장치의 `collector-{connector}` 만 재시작 (`render.RenderDetail` + `restartTargets`). 런타임 통합은 미확인 |
@@ -540,7 +577,7 @@ docker run --rm --network <…> -v $PWD:/w -v $PWD/shared/dev-pki/out/cosign:/ke
 | S2-31 | 1시간 4번째 renew | 예 | 확인 | 모의 EST 429 → 24, 일련번호 그대로, 감사 기록 `exit 24` |
 | S2-32 | `sync --check` | 예 | 확인 | 1(변경 있음)·요약 출력·재시작 0·링크 그대로, 적용 뒤 0. 서명 없는 번들은 20 (`TestSyncCheck`) |
 | S2-33 | 터미널 아님 `ui --once` | 예 | 확인 | 0, 색 이스케이프 없음 (`TestOnceNonTTY`) |
-| S2-34 | 일반 계정 `ui` | 예 | 확인 | `su nobody` 로 `s 동기화`·`r 갱신` 없음, 키도 무시 (`TestRootOnlyKeys`) |
+| S2-34 | 일반 계정 `ui` | 예 | 단위 시험 (키트 문구는 2027-01-01 화면에 맞춰 고침, 다시 돌리지 않음) | `su nobody` 로 `[b]롤백`·`[r]재시작` 없음, 화면 안 실행 키도 없음, 키도 무시 (`TestRootOnlyKeys`) |
 | S3-19 (재) | 새 드라이버 팩 추가 | 예 | 확인 | 번들 다이제스트 그대로, `collector-xgt` 1개, uplink·collector-opcua·**localbus** 시작 시각 그대로, localbus 는 SIGHUP 으로 `c01-xgt` 를 읽음, 대체 재시작 경고 없음 (`TestDriverAddOnlyNewService`: 재시작 0·`HUP`·`mosquitto_sub -u c01-xgt`, `TestLocalbusSighupFallback`: 인증 실패 5 → restart 대체) |
 | S3-20 | 무서명·번들 키 서명 팩 | 예 | 확인 | 20, 풀지 않음, 기존 다이제스트 유지 |
 | S3-21 | spiVersion·minHostVer | 예 | 단위 시험 | 20, 풀지 않음 (`spiVersion 1 not supported (want 2)`, `minHostVer 4.0.0 > collector-host 3.0.0`). 새 번들의 수집 호스트와 맞지 않는 드라이버가 있으면 번들 통째로 거부 |
