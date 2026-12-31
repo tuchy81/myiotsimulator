@@ -1,0 +1,12 @@
+# C13(자산·태그 레지스트리) 대신 쓰는 정적 바인딩 (아키텍처 §5의 예시 값).
+# 여기 없는 태그는 iiot.unmapped.{site}로 간다.
+bindings:
+  - { site: HHI-D01-P03, edgeNodeId: WELD-EDGE-012, deviceId: PLC-03, tag: weld/current,
+      assetId: AST-000731, metricId: WELD_CURRENT, unit: A,
+      unsPath: hhi/ulsan-p03/hull-assembly/weld-line-2/robot-07/current, aasIdShort: WeldingCurrent }
+  - { site: HHI-D01-P03, edgeNodeId: WELD-EDGE-012, deviceId: PLC-03, tag: weld/voltage,
+      assetId: AST-000731, metricId: WELD_VOLTAGE, unit: V,
+      unsPath: hhi/ulsan-p03/hull-assembly/weld-line-2/robot-07/voltage, aasIdShort: WeldingVoltage }
+  - { site: HHI-D01-P03, edgeNodeId: WELD-EDGE-012, deviceId: PLC-03, tag: weld/current_sp,
+      assetId: AST-000731, metricId: WELD_CURRENT_SP, unit: A,
+      unsPath: hhi/ulsan-p03/hull-assembly/weld-line-2/robot-07/current-setpoint, aasIdShort: WeldingCurrentSetpoint }

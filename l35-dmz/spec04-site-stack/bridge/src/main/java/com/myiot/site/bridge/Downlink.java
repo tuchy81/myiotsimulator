@@ -29,7 +29,7 @@ import org.springframework.stereotype.Component;
  * 하향 중계 (스펙 04 §5.2 하향, 스펙 00 §6.1·6.4).
  * iiot.cmd.request.{site} → iiot/v1/{G}/{E}/cmd/req (JWS 그대로), iiot.device.shadow.desired.{site} → shadow/desired (retain).
  * MQTT 발행(PUBACK) 뒤에 오프셋을 커밋한다. 대상이 다른 사이트면 버리고 기록한다. 서명은 검증하지 않는다.
- * 컨슈머 그룹은 bridge-{site}.
+ * 컨슈머 그룹은 bridge-{site}. 이중화(B03)에서는 액티브만 그룹에 들어간다.
  */
 @Component
 public class Downlink {
@@ -76,9 +76,22 @@ public class Downlink {
         String shadowTopic = KafkaTopics.shadowDesired(props.site());
         while (running) {
             try (KafkaConsumer<String, byte[]> consumer = new KafkaConsumer<>(p, new StringDeserializer(), new ByteArrayDeserializer())) {
-                consumer.subscribe(List.of(cmdTopic, shadowTopic));
+                boolean subscribed = false;
                 while (running) {
-                    if (!leader.isLeader() || !mqtt.isConnected()) {
+                    if (!leader.isLeader()) {
+                        // 스탠바이는 하향 그룹에 들어가지 않는다 (B03). 들어가 있으면 파티션을 쥔 채 멈춰 명령이 밀린다
+                        if (subscribed) {
+                            consumer.unsubscribe();
+                            subscribed = false;
+                        }
+                        sleep(500);
+                        continue;
+                    }
+                    if (!subscribed) {
+                        consumer.subscribe(List.of(cmdTopic, shadowTopic));
+                        subscribed = true;
+                    }
+                    if (!mqtt.isConnected()) {
                         // MQTT가 없으면 가져오지 않는다
                         consumer.pause(consumer.assignment());
                         consumer.poll(Duration.ofMillis(500));

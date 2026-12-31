@@ -69,7 +69,7 @@ public class SiteController {
         return service.detail(site);
     }
 
-    /** 사이트 추가. 토픽 7개와 bridge-{site} 계정·ACL 을 만든다. 다시 불러도 안전하다 (빠진 것만 채움). */
+    /** 사이트 추가. 토픽 8개와 bridge-{site} 계정·ACL 을 만든다. 다시 불러도 안전하다 (빠진 것만 채움). */
     @PostMapping
     public Map<String, Object> add(@RequestBody AddSite body) throws Exception {
         return service.onboard(body.site() == null ? null : body.site().trim());

@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "/run/iiot/status/edge-status.json (B14 (8), IF-7, 계약 1.1)",
+  "type": "object",
+  "required": [
+    "ts",
+    "edgeNodeId"
+  ],
+  "properties": {
+    "ts": {
+      "type": "integer"
+    },
+    "edgeNodeId": {
+      "type": "string"
+    },
+    "uplink": {
+      "type": "object",
+      "properties": {
+        "brokerConnected": {},
+        "hostStateOnline": {},
+        "journalState": {},
+        "backlogRows": {},
+        "oldestAgeS": {},
+        "bufferBytes": {},
+        "bufferRemainH": {},
+        "droppedTotal": {},
+        "sentPerSec": {},
+        "lastSentTs": {},
+        "uplinkMode": {},
+        "journalUnacked": {},
+        "journalCompleteUntilTs": {}
+      }
+    },
+    "collectors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string"
+          },
+          "driver": {
+            "type": "string"
+          },
+          "driverVer": {
+            "type": "string"
+          },
+          "devices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "deviceId": {},
+                "connected": {},
+                "reason": {},
+                "lastCollectTs": {},
+                "tags": {},
+                "tagsGood": {},
+                "ratePerSec": {},
+                "errCnt": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "cmd": {
+      "type": "object"
+    },
+    "health": {
+      "type": "object"
+    }
+  }
+}

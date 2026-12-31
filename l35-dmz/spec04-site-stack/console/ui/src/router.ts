@@ -1,7 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useAuth } from './auth'
 
-// 왼쪽 메뉴 (D1~D10). 조회는 모두 viewer부터 가능하고, 변경 버튼만 역할로 막는다.
+// 왼쪽 메뉴 (D1~D11). 조회는 모두 viewer부터 가능하고, 변경 버튼만 역할로 막는다.
 export const MENU = [
   { path: '/install', no: 'D1', title: '설치 점검', component: () => import('./views/D1Install.vue') },
   { path: '/dashboard', no: 'D2', title: '대시보드', component: () => import('./views/D2Dashboard.vue') },
@@ -13,6 +13,7 @@ export const MENU = [
   { path: '/deploy', no: 'D8', title: '배포', component: () => import('./views/D8Deploy.vue') },
   { path: '/ext', no: 'D9', title: '예외 소스', component: () => import('./views/D9Ext.vue') },
   { path: '/alerts', no: 'D10', title: '경보·감사', component: () => import('./views/D10Alerts.vue') },
+  { path: '/drivers', no: 'D11', title: '드라이버', component: () => import('./views/D11Drivers.vue') },
 ]
 
 export const router = createRouter({

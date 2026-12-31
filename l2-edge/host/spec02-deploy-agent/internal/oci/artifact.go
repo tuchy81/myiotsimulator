@@ -38,6 +38,34 @@ func PushArtifact(ctx context.Context, c *Client, r Ref, artifactType, layerType
 	return c.PutManifest(ctx, r.Registry, r.Repo, r.Tag, body)
 }
 
+// PushArtifactConfig 는 PushArtifact 와 같고 config 블롭(nil 이면 빈 JSON)을 줄 수 있다.
+// immutable 이면 태그에 이미 다른 manifest 가 있을 때 거부한다 (드라이버 팩의 version 태그는 바꾸지 않는다).
+func PushArtifactConfig(ctx context.Context, c *Client, r Ref, artifactType, layerType, title string, data, config []byte, immutable bool) (string, error) {
+	cfgType := MediaEmpty
+	if config == nil {
+		config = []byte("{}")
+	} else {
+		cfgType = "application/vnd.iiot.edge.driver.config.v1+yaml"
+	}
+	cfg, err := c.PushBlob(ctx, r.Registry, r.Repo, cfgType, config)
+	if err != nil {
+		return "", err
+	}
+	layer, err := c.PushBlob(ctx, r.Registry, r.Repo, layerType, data)
+	if err != nil {
+		return "", err
+	}
+	layer.Annotations = map[string]string{AnnotationTitle: title}
+	m := Manifest{SchemaVersion: 2, MediaType: MediaManifest, ArtifactType: artifactType, Config: cfg, Layers: []Descriptor{layer}}
+	body, _ := json.Marshal(m)
+	if immutable {
+		if old, err := c.Resolve(ctx, r); err == nil && old != DigestOf(body) {
+			return "", fmt.Errorf("tag %s already points to %s (version tags are immutable)", r.Tag, old)
+		}
+	}
+	return c.PutManifest(ctx, r.Registry, r.Repo, r.Tag, body)
+}
+
 // FetchArtifact 는 다이제스트로 manifest 를 받아 형식을 확인하고 layer 내용을 돌려준다.
 // 서명 검증(Verify)을 먼저 통과한 다이제스트에만 부른다.
 func FetchArtifact(ctx context.Context, c *Client, registry, repo, digest, artifactType, layerType string, max int64) ([]byte, error) {

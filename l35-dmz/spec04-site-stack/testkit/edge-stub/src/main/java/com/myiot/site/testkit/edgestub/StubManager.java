@@ -79,10 +79,19 @@ public class StubManager {
             EdgeModel model = new EdgeModel(props.group(), id, s.devices(), s.tags());
             EdgePayloads payloads = new EdgePayloads(model);
             EdgeConnection[] conn = new EdgeConnection[1];
-            EdgeCore core = new EdgeCore(model, payloads, (topic, payload, qos1) -> {
-                EdgeConnection c = conn[0];
-                if (c != null) c.publish(topic, payload, qos1);
-            }, new EdgeCore.Settings(s.periodMs(), props.rewindSeconds() * 1000L, props.replayFactor(), props.bufferMaxSamples()));
+            EdgeCore core = new EdgeCore(model, payloads, new EdgeCore.Transport() {
+                @Override
+                public void publish(String topic, byte[] payload, boolean qos1) {
+                    EdgeConnection c = conn[0];
+                    if (c != null) c.publish(topic, payload, qos1);
+                }
+
+                @Override
+                public void publish(String topic, byte[] payload, boolean qos1, java.util.Map<String, String> userProperties) {
+                    EdgeConnection c = conn[0];
+                    if (c != null) c.publish(topic, payload, qos1, userProperties);
+                }
+            }, new EdgeCore.Settings(s.periodMs(), props.rewindSeconds() * 1000L, props.replayFactor(), props.bufferMaxSamples(), props.jid()));
             Edge e = new Edge(id, core, new ArrayList<>(), conn);
             edges.put(id, e);
             order.add(id);

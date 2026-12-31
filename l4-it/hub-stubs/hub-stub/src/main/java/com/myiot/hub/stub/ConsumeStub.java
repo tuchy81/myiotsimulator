@@ -36,9 +36,60 @@ public class ConsumeStub {
     final AtomicLong consumed = new AtomicLong();
     private volatile boolean running = true;
 
+    /** hub-services 모드면 C14 자리(최신값 표)는 쓰지 않는다 (C14 = l4-it/hub-services c14-sink). */
+    private final boolean keepLatest;
+    final AtomicLong protobuf = new AtomicLong(), json = new AtomicLong();
+
     public ConsumeStub(KafkaClients clients, Bindings bindings) {
+        this(clients, bindings, true);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public ConsumeStub(KafkaClients clients, Bindings bindings, StubProperties props) {
+        this(clients, bindings, !props.hubServices());
+    }
+
+    ConsumeStub(KafkaClients clients, Bindings bindings, boolean keepLatest) {
         this.clients = clients;
         this.bindings = bindings;
+        this.keepLatest = keepLatest;
+    }
+
+    public boolean keepsLatest() { return keepLatest; }
+
+    /** iiot.std 값 형식 헤더 (INTERFACES-v2.2 §6). 계약 KafkaHeaderNames 에 아직 없다. */
+    static final String CONTENT_TYPE = "contentType";
+
+    /**
+     * 헤더 contentType 이 Protobuf 면 Protobuf StdRecord(허브 C09), 아니면 1차 JSON StdRecord(stub C09) 로 읽는다.
+     */
+    StdRecord decode(byte[] value, String contentType) {
+        if (contentType != null && contentType.startsWith("application/x-protobuf")) {
+            try {
+                com.myiot.contracts.std.StdRecord p = com.myiot.contracts.std.StdRecord.parseFrom(value);
+                protobuf.incrementAndGet();
+                Object v = switch (p.getValueCase()) {
+                    case D -> p.getD();
+                    case I -> p.getI();
+                    case B -> p.getB();
+                    case S -> p.getS();
+                    case VALUE_NOT_SET -> null;
+                };
+                com.myiot.contracts.payload.Quality q;
+                try {
+                    q = com.myiot.contracts.payload.Quality.valueOf(p.getQuality());
+                } catch (IllegalArgumentException e) {
+                    q = com.myiot.contracts.payload.Quality.GOOD;
+                }
+                return new StdRecord(p.getAssetId(), p.getMetricId(), p.getTsMs(), v, q, p.getUnit(), p.getIsHistorical(), p.getSite(),
+                        p.getEdgeNodeId(), p.getDeviceId(), p.getSourceMetric(), p.getContractVer());
+            } catch (com.google.protobuf.InvalidProtocolBufferException e) {
+                throw new IllegalArgumentException("Protobuf StdRecord 아님: " + e.getMessage(), e);
+            }
+        }
+        StdRecord r = Json.read(value, StdRecord.class);
+        json.incrementAndGet();
+        return r;
     }
 
     @PostConstruct
@@ -58,7 +109,7 @@ public class ConsumeStub {
                 while (running) {
                     for (ConsumerRecord<String, byte[]> r : c.poll(Duration.ofMillis(500))) {
                         try {
-                            apply(Json.read(r.value(), StdRecord.class));
+                            apply(decode(r.value(), IngestStub.header(r.headers().toArray(), CONTENT_TYPE)));
                         } catch (RuntimeException e) {
                             log.debug("skip std record: {}", e.getMessage());
                         }
@@ -76,7 +127,8 @@ public class ConsumeStub {
         String k = r.assetId() + "/" + r.metricId();
         StdRecord prev = latest.get(k);
         if (prev != null && prev.tsMs() > r.tsMs()) return;   // 재전송된 과거 값은 현재값을 덮지 않는다
-        latest.put(k, r);
+        if (r.historical() && prev != null) return;            // is_historical 값은 현재값을 갱신하지 않는다 (B02)
+        latest.put(k, r);                                       // hub-services 모드에서는 현재값 판정용으로만 쓰고 C14 자리로 내보이지 않는다
         Bindings.Binding b = bindings.byAsset(r.assetId(), r.metricId());
         if (b == null) return;
         if (b.unsPath() != null) {

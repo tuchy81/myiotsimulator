@@ -22,7 +22,7 @@ public class InternalController {
     }
 
     @GetMapping(InternalApi.STATS)
-    public InternalApi.CmdStats stats() {
+    public CmdStatus stats() {
         return runtime.stats();
     }
 

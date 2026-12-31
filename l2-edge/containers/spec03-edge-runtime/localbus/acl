@@ -1,10 +1,14 @@
-# C02 ACL (스펙 00 §4 표). 서비스별 계정: c01 수집, c03 업링크, c04 명령, c05 헬스·섀도.
-# local/v1/cmd/write/# 는 c04만 발행한다 (MUST).
+# C02 ACL (스펙 00 §4 표). 서비스별 계정: c01 수집(N-1·개발용), c03 업링크, c04 명령, c05 헬스·섀도.
+# local/v1/cmd/write/# 는 c04만 발행한다 (MUST, S3-28).
+# 드라이버 팩마다의 계정(c01-{name})과 ACL은 C15가 render/localbus/acl.drivers로 만들고 entrypoint가 이 파일 뒤에 붙인다 (INTERFACES §1.3).
 user c01
 topic write local/v1/raw/+
 topic write local/v1/birth/+
 topic write local/v1/conn/+
 topic read local/v1/cmd/write/+
+# N-1·개발 모드(C15 없이 dev/compose.dev.yaml)에서 c01로 도는 수집 호스트의 쓰기 대행용
+topic write local/v1/cmd/result/+
+topic read local/v1/cmd/alive
 
 user c03
 topic read local/v1/raw/+
@@ -20,6 +24,10 @@ user c04
 topic read local/v1/cmd/req
 topic write local/v1/cmd/ack
 topic write local/v1/cmd/write/+
+# 쓰기 대행 (B05 (6), INTERFACES §1.5): 생존 신호, 드라이버 결과, 사전조건용 최근 수집값
+topic write local/v1/cmd/alive
+topic read local/v1/cmd/result/+
+topic read local/v1/raw/+
 
 user c05
 topic write local/v1/sys

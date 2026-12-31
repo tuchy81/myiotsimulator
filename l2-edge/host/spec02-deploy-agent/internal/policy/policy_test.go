@@ -90,3 +90,69 @@ func TestR10OtherDeviceOnUplink(t *testing.T) {
 		t.Fatalf("%v", v)
 	}
 }
+
+// R12 (BundlePolicy.checkDriverService 와 같은 문구).
+func TestR12DriverService(t *testing.T) {
+	good := `services:
+  collector-xgt:
+    image: ${IIOT_REGISTRY}/iiot/collector-host@sha256:` + strings.Repeat("a", 64) + `
+    environment: { COLLECTOR_DRIVER: xgt }
+    volumes:
+      - /opt/iiot/drivers/xgt/abc:/opt/iiot/driver:ro
+      - /opt/iiot/current/render/connectors:/opt/iiot/current/render/connectors:ro
+      - /opt/iiot/current/render/localbus/credentials/c01-xgt:/etc/iiot-localbus/c01:ro
+    networks: [edge-internal, edge-ot-xgt]
+    read_only: true
+    user: "1001:1001"
+    restart: unless-stopped
+    healthcheck: { test: ["CMD", "true"] }
+    cpus: 0.5
+    mem_limit: 512m
+`
+	if v := Check([]byte(good)); len(v) != 0 {
+		t.Fatalf("%v", v)
+	}
+	bad := strings.NewReplacer(
+		"      - /opt/iiot/drivers/xgt/abc:/opt/iiot/driver:ro", "      - /opt/iiot/drivers/xgt/abc:/opt/iiot/driver\n      - /opt/iiot/drivers/opcua/x:/x:ro",
+		"[edge-internal, edge-ot-xgt]", "[edge-internal, edge-ot-xgt, edge-upper]",
+		"read_only: true", "read_only: false\n    cap_add: [NET_ADMIN]\n    devices: [/dev/ttyS0]",
+		`user: "1001:1001"`, `user: "0:0"`).Replace(good)
+	v := strings.Join(Check([]byte(bad)), "\n")
+	for _, want := range []string{
+		"R12 collector-xgt: only read-only driver dir and connectors mounts allowed (/opt/iiot/drivers/xgt/abc:/opt/iiot/driver)",
+		"R12 collector-xgt: only read-only driver dir and connectors mounts allowed (/opt/iiot/drivers/opcua/x:/x:ro)",
+		"R12 collector-xgt: network edge-upper not allowed",
+		"R12 collector-xgt: read_only: true required",
+		"R12 collector-xgt: cap_add forbidden for driver service",
+		"R12 collector-xgt: devices forbidden for driver service",
+		"R12 collector-xgt: must not run as root",
+		"R10 collector-xgt: devices allowed only for uplink /dev/tpmrm0",
+	} {
+		if !strings.Contains(v, want) {
+			t.Errorf("missing %q in\n%s", want, v)
+		}
+	}
+	// 내장 이름(collector-opcua)은 COLLECTOR_DRIVER 가 없으면 R12 대상이 아니다 (번들 1.x)
+	legacy := strings.NewReplacer("collector-xgt", "collector-opcua", "    environment: { COLLECTOR_DRIVER: xgt }\n", "", "read_only: true", "read_only: false").Replace(good)
+	if v := Check([]byte(legacy)); len(v) != 0 {
+		t.Fatalf("%v", v)
+	}
+}
+
+func TestMerge(t *testing.T) {
+	base := "services:\n  uplink: {image: a}\nnetworks:\n  edge-internal: {}\n"
+	drv := "services:\n  collector-xgt: {image: b}\nnetworks:\n  edge-ot-xgt: {}\n"
+	m, err := Merge([]byte(base), []byte(drv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if names := ServiceNames(m); strings.Join(names, ",") != "uplink,collector-xgt" || !strings.Contains(string(m), "edge-ot-xgt") {
+		t.Fatalf("%s", m)
+	}
+	if _, err := Merge([]byte(base), []byte("services:\n  uplink: {image: evil}\n")); err == nil {
+		t.Fatal("duplicate service must fail")
+	}
+	if _, err := Merge([]byte(base), []byte("services: {}\n")); err != nil {
+		t.Fatal(err)
+	}
+}

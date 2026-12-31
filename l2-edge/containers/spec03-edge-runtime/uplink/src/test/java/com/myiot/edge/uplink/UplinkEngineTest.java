@@ -27,13 +27,16 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** 상태 기계(LIVE·HOLD·REPLAY), Sparkplug BIRTH·alias·seq·is_historical, 재전송 속도 제한 (스펙 03 §6, §7.2). */
+/**
+ * 상태 기계(LIVE·HOLD·REPLAY), Sparkplug BIRTH·alias·seq·is_historical, 재전송 속도 제한 (스펙 03 §6, §7.2).
+ * data/ack를 보내지 않으므로 모두 커서 방식(N-1 브리지) 동작이다. B02 ack 방식은 AckFlowTest.
+ */
 class UplinkEngineTest {
     static final String G = "HHI-D01-P03";
     static final String E = "WELD-EDGE-012";
     static final String D = "PLC-03";
 
-    record Msg(String topic, byte[] payload, int qos, boolean retain) {
+    record Msg(String topic, byte[] payload, int qos, boolean retain, Map<String, String> props) {
         Payload sp() {
             try {
                 return SparkplugCodec.decode(payload);
@@ -51,8 +54,8 @@ class UplinkEngineTest {
         final List<Msg> msgs = new ArrayList<>();
 
         @Override
-        public CompletableFuture<?> publish(String topic, byte[] payload, int qos, boolean retain) {
-            msgs.add(new Msg(topic, payload, qos, retain));
+        public CompletableFuture<?> publish(String topic, byte[] payload, int qos, boolean retain, Map<String, String> props) {
+            msgs.add(new Msg(topic, payload, qos, retain, props));
             return CompletableFuture.completedFuture(null);
         }
 
@@ -233,7 +236,7 @@ class UplinkEngineTest {
         for (int i = 0; i < 30; i++) expected.add(100f + i);
         assertEquals(expected, hist, "밀린 30건이 순서대로, 유실·중복 없이");
         assertEquals(0, engine.stats().bufferBytes());
-        assertEquals(journal.head(), engine.cursor());
+        assertEquals(0, journal.unsentCount());
         // LIVE로 돌아온 뒤에는 다시 실시간
         raw(5);
         assertFalse(up.of("DDATA").get(up.of("DDATA").size() - 1).sp().getMetrics(0).getIsHistorical());
@@ -346,7 +349,7 @@ class UplinkEngineTest {
     @Test
     void commandsAndAcksBypassJournal() throws Exception {
         connectOnline();
-        long before = journal.countAfter(com.myiot.edge.uplink.journal.Pos.START, 1000);
+        long before = journal.rowCount();
         engine.onCmdReq("a.b.c".getBytes());
         assertEquals("local/v1/cmd/req", local.msgs.get(0).topic);
         assertArrayEquals("a.b.c".getBytes(), local.msgs.get(0).payload);
@@ -356,7 +359,7 @@ class UplinkEngineTest {
         assertEquals(1, ack.qos);
         engine.onShadowDesired("{}".getBytes());
         assertEquals("local/v1/shadow/desired", local.msgs.get(1).topic);
-        assertEquals(before, journal.countAfter(com.myiot.edge.uplink.journal.Pos.START, 1000));
+        assertEquals(before, journal.rowCount());
         // 끊긴 동안의 ACK는 접속하면 보낸다
         engine.onDisconnected();
         up.msgs.clear();

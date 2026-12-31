@@ -1,7 +1,9 @@
 package state
 
 import (
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -37,7 +39,7 @@ func TestRecoverAndPersist(t *testing.T) {
 	}
 	s.To(Enrolled)
 	s.To(Syncing)
-	s.Pending = &Pair{"sha256:b", "sha256:c"}
+	s.Pending = &Pair{DeployRev: "sha256:b", ConfigRev: "sha256:c"}
 	if err := s.Save(p); err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +51,7 @@ func TestRecoverAndPersist(t *testing.T) {
 	if !s2.Recover() || s2.State != Enrolled {
 		t.Fatalf("recover: %s", s2.State)
 	}
-	s3 := &State{State: Syncing, Pair: Pair{"sha256:a", "sha256:c"}}
+	s3 := &State{State: Syncing, Pair: Pair{DeployRev: "sha256:a", ConfigRev: "sha256:c"}}
 	s3.Recover()
 	if s3.State != Running {
 		t.Fatalf("recover without prevState: %s", s3.State)
@@ -58,13 +60,41 @@ func TestRecoverAndPersist(t *testing.T) {
 
 func TestFailedNotRetried(t *testing.T) {
 	s := &State{}
-	p := Pair{"sha256:b", "sha256:c"}
+	p := Pair{DeployRev: "sha256:b", ConfigRev: "sha256:c"}
 	if s.IsFailed(p) {
 		t.Fatal()
 	}
 	s.MarkFailed(p)
 	s.MarkFailed(p)
-	if !s.IsFailed(p) || len(s.Failed) != 1 || s.IsFailed(Pair{"sha256:b", "sha256:d"}) {
+	if !s.IsFailed(p) || len(s.Failed) != 1 || s.IsFailed(Pair{DeployRev: "sha256:b", ConfigRev: "sha256:d"}) {
 		t.Fatalf("%v", s.Failed)
+	}
+}
+
+// B05: 조합에 드라이버 다이제스트가 들어간다. state.json 에는 객체로 쓰고, 드라이버가 없으면 예전 키와 같다.
+func TestDriverSet(t *testing.T) {
+	p := Pair{DeployRev: "sha256:a", ConfigRev: "sha256:c"}
+	if p.Key() != "sha256:a|sha256:c" {
+		t.Fatal(p.Key())
+	}
+	p.Drivers = NewDriverSet(map[string]string{"xgt": "sha256:x", "opcua": "sha256:o"})
+	if string(p.Drivers) != "opcua=sha256:o,xgt=sha256:x" || p.Drivers.Get("xgt") != "sha256:x" {
+		t.Fatal(p.Drivers)
+	}
+	s := &State{State: Running, Pair: p}
+	path := filepath.Join(t.TempDir(), "state.json")
+	if err := s.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(path)
+	if !strings.Contains(string(raw), `"drivers": {`) || !strings.Contains(string(raw), `"xgt": "sha256:x"`) {
+		t.Fatalf("%s", raw)
+	}
+	s2, err := Load(path)
+	if err != nil || s2.Pair != p {
+		t.Fatalf("%v %+v", err, s2.Pair)
+	}
+	if q := p.Drivers.With("xgt", ""); q.Get("xgt") != "" || q.Get("opcua") == "" {
+		t.Fatal(q)
 	}
 }

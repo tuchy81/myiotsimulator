@@ -14,7 +14,8 @@
 #   kafka-clients/{name}/client.{crt,key}      Kafka 클라이언트 (CN={name}) — $KAFKA_CLIENTS
 #   cmd-sign/{kid}.{key,pub}                   명령 서명 Ed25519 (kid = $CMD_KID)
 #   cosign/cosign.{key,pub}                    번들 서명 ECDSA P-256 (cosign 호환 공개키 PEM)
-#   trust/{kid}.pub, trust/cosign.pub, trust/ca-roots.pem   엣지 호스트 /etc/iiot/trust 에 놓을 신뢰 앵커
+#   driver-sign/{dkid}.{key,pub}               드라이버 팩 서명 ECDSA P-256 (B05, 번들 키와 별도, dkid = $DRIVER_KID)
+#   trust/{kid}.pub, trust/cosign.pub, trust/{dkid}.pub, trust/ca-roots.pem   엣지 호스트 /etc/iiot/trust 에 놓을 신뢰 앵커
 #
 # compose는 서비스 시작 전에 없는 바인드 경로를 root 소유로 만든다.
 # 그래서 root로 실행하고 마지막에 OWNER(uid:gid)로 소유권을 돌려준다.
@@ -26,8 +27,9 @@ BROKER_HOST=${BROKER_HOST:-mqtt.p03.local}
 EST_HOST=${EST_HOST:-est.p03.local}
 EDGES=${EDGES:-WELD-EDGE-012}
 KAFKA_HOSTS=${KAFKA_HOSTS:-kafka-d01.hhi.local kafka kafka-1 kafka-2 kafka-3 localhost}
-KAFKA_CLIENTS=${KAFKA_CLIENTS:-iiot-kafka-admin kafka-console kafka-console-maint c09-ingest c10-command dev-test}
+KAFKA_CLIENTS=${KAFKA_CLIENTS:-iiot-kafka-admin kafka-console kafka-console-maint c09-ingest c10-command c11-registry c12-state c13-registry c14-sink dev-test}
 CMD_KID=${CMD_KID:-cmd-sign-2026q4}
+DRIVER_KID=${DRIVER_KID:-driver-sign-2027}
 DAYS=${DAYS:-365}
 
 mkdir -p "$OUT"
@@ -79,7 +81,7 @@ for c in $KAFKA_CLIENTS; do
   issue "kafka-clients/$c" "/CN=$c" "" clientAuth
 done
 
-mkdir -p cmd-sign cosign trust
+mkdir -p cmd-sign cosign driver-sign trust
 if [[ ! -f "cmd-sign/$CMD_KID.key" ]]; then
   echo "[pki] creating Ed25519 command signing key $CMD_KID"
   openssl genpkey -algorithm ed25519 -out "cmd-sign/$CMD_KID.key"
@@ -91,7 +93,12 @@ if [[ ! -f cosign/cosign.key ]]; then
   openssl pkey -in cosign/cosign.key -pubout -out cosign/cosign.pub
 fi
 cp "cmd-sign/$CMD_KID.pub" trust/
+if [[ ! -f "driver-sign/$DRIVER_KID.key" ]]; then
+  newkey "driver-sign/$DRIVER_KID.key"
+  openssl pkey -in "driver-sign/$DRIVER_KID.key" -pubout -out "driver-sign/$DRIVER_KID.pub"
+fi
 cp cosign/cosign.pub trust/cosign.pub
+cp "driver-sign/$DRIVER_KID.pub" trust/
 cp ca.crt trust/ca-roots.pem
 
 chmod -R a+rX "$OUT"

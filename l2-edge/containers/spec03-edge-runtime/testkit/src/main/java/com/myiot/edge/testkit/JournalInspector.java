@@ -25,11 +25,16 @@ import org.eclipse.tahu.protobuf.SparkplugBProto.DataType;
 import org.eclipse.tahu.protobuf.SparkplugBProto.Payload;
 
 /**
- * 저널 검사기 (스펙 03 §11.2). 세그먼트와 커서를 읽어 유실·중복·순서를 판정한다.
+ * 저널 검사기 (스펙 03 §11.2, B02). 세그먼트와 행 상태(또는 이전 형식의 커서)를 읽어 유실·중복·순서를 판정한다.
  *
  * <ul>
- * <li>세그먼트 안: id 빈틈(유실), 같은 기록의 반복(중복), 장치별 수집 시각 역전(순서)</li>
- * <li>커서: 위치와 아직 보내지 않은 건수</li>
+ * <li>세그먼트 안: id(jid) 빈틈(유실), 같은 기록의 반복(중복), 장치별 수집 시각 역전(순서).
+ *     B02 형식(state 열)은 jid가 세그먼트를 넘어 이어지고, 재기동 때 10,000 단위 블록을 건너뛰므로
+ *     블록 첫 번호(jid % 10000 == 1)로 넘어가는 빈틈은 유실로 세지 않는다.</li>
+ * <li>B02 형식: state 0 미송신, 1 송신·미확인, 2 확인, 3 송신 완료(확인 불필요). 보낸 것 = state ≥ 1.
+ *     이전 형식: 커서 위치와 아직 보내지 않은 건수</li>
+ * <li>--export-jids PATH|-: data 행의 jid 목록을 CSV(jid,segment,ts_ms,device,state)로 내보낸다.
+ *     P5 시험 도구가 Kafka 레코드의 jid 헤더와 대조한다 (B02 시험 도구 보강). 표준 출력에는 범위 요약.</li>
  * <li>--dump N: 판정 대신 기록을 풀어서 보여 준다 (메트릭 이름, 타입, 값, 수집 시각, Quality, engUnit).
  *     --segment(기본: 가장 최근), --from-id(기본: 끝에서 N건), --device, --kind(data·birth·conn·sys)로 고른다.
  *     저널에는 alias와 seq가 없다(보낼 때 붙인다, 스펙 03 §7.1). 값이 그대로 나오므로 개발·시험 환경에서만 쓴다.</li>
@@ -39,7 +44,8 @@ import org.eclipse.tahu.protobuf.SparkplugBProto.Payload;
  */
 public final class JournalInspector {
     public record Report(int segments, long rows, long idGaps, long duplicates, long orderViolations, String cursor,
-                         long pending, long expectedPoints, long lostPoints, long duplicatePoints, List<String> notes) {
+                         long pending, long expectedPoints, long lostPoints, long duplicatePoints, List<String> notes,
+                         long unacked, long acked) {
         public boolean ok() {
             return idGaps == 0 && orderViolations == 0 && lostPoints == 0;
         }
@@ -76,25 +82,32 @@ public final class JournalInspector {
                 recv.put(p[0] + "|" + p[1] + "|" + p[2], new long[] {Long.parseLong(p[3]), Long.parseLong(p[4])});
             }
         }
-        long rows = 0, gaps = 0, dups = 0, order = 0, pending = 0, expected = 0, lost = 0, dupPoints = 0;
+        long rows = 0, gaps = 0, dups = 0, order = 0, pending = 0, expected = 0, lost = 0, dupPoints = 0, unacked = 0, acked = 0;
         MessageDigest md = MessageDigest.getInstance("SHA-256");
         for (String seg : segs) {
             Set<String> seen = new HashSet<>();
             Map<String, Long> lastTs = new HashMap<>();
             long prevId = 0, segRows = 0;
-            try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + dir.resolve(seg + ".db"));
-                 Statement st = c.createStatement();
-                 ResultSet rs = st.executeQuery("SELECT id, ts_ms, device_id, kind, payload FROM msg ORDER BY id")) {
+            try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + dir.resolve(seg + ".db"))) {
+                boolean b02 = hasState(c);
+                try (Statement st = c.createStatement();
+                     ResultSet rs = st.executeQuery("SELECT id, ts_ms, device_id, kind, payload" + (b02 ? ", state" : ", -1")
+                             + " FROM msg ORDER BY id")) {
                 while (rs.next()) {
                     long id = rs.getLong(1);
                     long ts = rs.getLong(2);
                     String dev = rs.getString(3);
                     int kind = rs.getInt(4);
                     byte[] payload = rs.getBytes(5);
+                    int state = rs.getInt(6);
                     segRows++;
                     if (prevId != 0 && id != prevId + 1) {
-                        gaps += id - prevId - 1;
-                        notes.add(seg + ": id gap " + prevId + " → " + id);
+                        if (b02 && id % JID_BLOCK == 1) {
+                            notes.add(seg + ": jid block skip " + prevId + " → " + id + " (restart)");
+                        } else {
+                            gaps += id - prevId - 1;
+                            notes.add(seg + ": id gap " + prevId + " → " + id);
+                        }
                     }
                     prevId = id;
                     if (kind == 1) {
@@ -106,8 +119,10 @@ public final class JournalInspector {
                             if (order <= 5) notes.add(seg + "#" + id + ": " + dev + " ts went back " + lt + " → " + ts);
                         }
                     }
-                    boolean sent = seg.compareTo(curSeg) < 0 || (seg.equals(curSeg) && id <= curId);
+                    boolean sent = b02 ? state >= 1 : seg.compareTo(curSeg) < 0 || (seg.equals(curSeg) && id <= curId);
                     if (!sent) pending++;
+                    if (state == 1) unacked++;
+                    if (state == 2) acked++;
                     if (recv != null && kind == 1 && sent) {
                         for (Payload.Metric m : Payload.parseFrom(payload).getMetricsList()) {
                             expected++;
@@ -121,12 +136,43 @@ public final class JournalInspector {
                         }
                     }
                 }
+                }
             }
             rows += segRows;
             notes.add(seg + ": " + segRows + " rows");
         }
         return new Report(segs.size(), rows, gaps, dups, order, curSeg.isEmpty() ? "START" : curSeg + "#" + curId, pending,
-                expected, lost, dupPoints, notes);
+                expected, lost, dupPoints, notes, unacked, acked);
+    }
+
+    /** B02 jid 예약 블록 (uplink Journal.JID_BLOCK와 같은 값). */
+    static final long JID_BLOCK = 10_000;
+
+    static boolean hasState(Connection c) throws Exception {
+        try (Statement st = c.createStatement(); ResultSet rs = st.executeQuery("PRAGMA table_info(msg)")) {
+            while (rs.next()) if ("state".equals(rs.getString("name"))) return true;
+        }
+        return false;
+    }
+
+    /** data 행의 jid 목록 (jid 순). 각 원소는 "jid,segment,ts_ms,device,state" (이전 형식은 state -1). */
+    public static List<String> jidList(Path dir) throws Exception {
+        List<String> out = new ArrayList<>();
+        List<String> segs;
+        try (Stream<Path> s = Files.list(dir)) {
+            segs = s.map(p -> p.getFileName().toString()).filter(n -> n.matches("seg-\\d{10}\\.db"))
+                    .map(n -> n.substring(0, n.length() - 3)).sorted().toList();
+        }
+        for (String seg : segs) {
+            try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + dir.resolve(seg + ".db"))) {
+                boolean b02 = hasState(c);
+                try (Statement st = c.createStatement();
+                     ResultSet rs = st.executeQuery("SELECT id, ts_ms, device_id" + (b02 ? ", state" : ", -1") + " FROM msg WHERE kind = 1 ORDER BY id")) {
+                    while (rs.next()) out.add(rs.getLong(1) + "," + seg + "," + rs.getLong(2) + "," + rs.getString(3) + "," + rs.getInt(4));
+                }
+            }
+        }
+        return out;
     }
 
     static final List<String> KINDS = List.of("?", "data", "birth", "conn", "sys");
@@ -206,6 +252,20 @@ public final class JournalInspector {
         String dir = TestkitApplication.arg(a, "dir", "/var/lib/iiot/buffer");
         String received = TestkitApplication.arg(a, "received", null);
         String dump = TestkitApplication.arg(a, "dump", null);
+        String export = TestkitApplication.arg(a, "export-jids", null);
+        if (export != null) {
+            List<String> jids = jidList(Path.of(dir));
+            List<String> lines = new ArrayList<>();
+            lines.add("jid,segment,ts_ms,device,state");
+            lines.addAll(jids);
+            if (export.equals("-")) lines.forEach(System.out::println);
+            else Files.write(Path.of(export), lines);
+            List<Long> ids = new ArrayList<>();
+            for (String l : jids) ids.add(Long.parseLong(l.substring(0, l.indexOf(','))));
+            System.err.printf("data rows=%d jid ranges=%s%n", ids.size(), com.myiot.contracts.payload.JidRanges.format(
+                    com.myiot.contracts.payload.JidRanges.compress(ids)));
+            return 0;
+        }
         if (dump != null) {
             String kindArg = TestkitApplication.arg(a, "kind", null);
             Integer kind = null;
@@ -219,7 +279,8 @@ public final class JournalInspector {
         }
         Report r = inspect(Path.of(dir), received == null ? null : readLines(received));
         r.notes().forEach(n -> System.out.println("  " + n));
-        System.out.printf("segments=%d rows=%d cursor=%s pending=%d%n", r.segments(), r.rows(), r.cursor(), r.pending());
+        System.out.printf("segments=%d rows=%d cursor=%s pending=%d unacked=%d acked=%d%n", r.segments(), r.rows(), r.cursor(), r.pending(),
+                r.unacked(), r.acked());
         System.out.printf("journal: idGaps(loss)=%d duplicates=%d orderViolations=%d%n", r.idGaps(), r.duplicates(), r.orderViolations());
         if (received != null) {
             System.out.printf("delivery: expectedPoints=%d lost=%d receivedMoreThanOnce=%d%n", r.expectedPoints(), r.lostPoints(), r.duplicatePoints());

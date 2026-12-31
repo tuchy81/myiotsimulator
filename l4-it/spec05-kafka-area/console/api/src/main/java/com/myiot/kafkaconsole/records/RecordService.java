@@ -151,6 +151,9 @@ public class RecordService {
         m.put("msgType", h.get(KafkaHeaderNames.MSG_TYPE));
         m.put("seq", h.get(KafkaHeaderNames.SEQ));
         m.put("brokerRecvTs", RecordDecoder.parseLong(h.get(KafkaHeaderNames.BROKER_RECV_TS)));
+        // B02: 저널 행 번호 범위와 전송 등급 (DDATA 만, 1.0 브리지에서는 없음)
+        m.put("jid", h.get(KafkaHeaderNames.JID));
+        m.put("tier", h.get(KafkaHeaderNames.TIER));
         m.put("size", r.value() == null ? 0 : r.value().length);
         m.putAll(RecordDecoder.decode(r.topic(), h, r.value(), aliases));
         return m;

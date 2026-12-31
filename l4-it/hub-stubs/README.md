@@ -4,11 +4,28 @@
 
 | 자리 | stub이 하는 일 | 하지 않는 일 |
 |---|---|---|
-| C09 수집 | `iiot.raw.*`·`iiot.device.birth.*`를 읽어 alias를 이름으로 풀고 `iiot.std.{site}`에 StdRecord를 쓴다. 바인딩 없는 것은 `iiot.unmapped.{site}`, 풀 수 없는 것은 `iiot.dlq.{site}` | 미매핑 재처리, `iiot.registry.change` |
+| C09 수집 (hub-services 모드에서 꺼짐) | `iiot.raw.*`·`iiot.device.birth.*`를 읽어 alias를 이름으로 풀고 `iiot.std.{site}`에 StdRecord(JSON)를 쓴다. 바인딩 없는 것은 `iiot.unmapped.{site}`, 풀 수 없는 것은 `iiot.dlq.{site}` | 미매핑 재처리, `iiot.registry.change` (→ hub-services `c09-ingest`) |
 | C13 레지스트리 | 정적 파일 [config/bindings.yaml](config/bindings.yaml) | DB, 변경 이벤트 |
-| C14 싱크 | 자산·메트릭별 최신값을 메모리에 둔다 | 시계열 DB |
+| C14 싱크 (hub-services 모드에서 꺼짐) | 자산·메트릭별 최신값을 메모리에 둔다 | 시계열 DB (→ hub-services `c14-sink`) |
 | C16 → C17 UNS | UNS 경로별 현재값을 메모리에 두고 REST로 보여준다 | MQTT 브로커, `iiot.uns.state` |
 | C18 → C19 AAS | Shell `urn:hhi:aas:{assetId}` / Submodel `OperationalData` / Property | AAS 표준 API 전체, 이력 |
+
+## v2.2: hub-services 와 같이 쓰기 (INTERFACES-v2.2 §6)
+
+C09·C13·C14 는 이제 `l4-it/hub-services` 의 실제 서비스가 맡는다. 이 stub 은 **C16(UNS)·C18(AAS) 자리**로 남는다.
+
+| 설정 (환경변수) | 기본 | 뜻 |
+|---|---|---|
+| `STUB_HUB_SERVICES` | `false` | `true` 면 stub 의 C09(`IngestStub`)를 돌리지 않고, C14 자리(`/api/std/latest`, 화면의 최신값 표)를 비운다. iiot.std 를 읽어 UNS·AAS 만 만든다 |
+| `STUB_C13_URL` | (비움) | `STUB_HUB_SERVICES=true` 일 때 UNS 경로·AAS 참조를 C13 `GET /api/bindings/export` 에서 30초마다 읽는다 (예 `http://c13-registry:8080`). 비우면 정적 `config/bindings.yaml` |
+
+- `iiot.std.{site}` 값은 헤더 `contentType` 이 `application/x-protobuf;type=hd.iiot.std.v1.StdRecord` 이면 Protobuf `StdRecord`(허브 C09), 없으면 1차 JSON `StdRecord`(stub C09)로 읽는다. `/api/overview` 의 `stdProtobuf`·`stdJson` 이 각각의 건수다.
+- `is_historical=true` 값은 UNS·AAS 현재값을 갱신하지 않는다 (B02).
+- `STUB_HUB_SERVICES=false`(기본)면 1차와 똑같이 stub 이 C09·C14 자리까지 돈다. 두 C09 를 같이 돌리면 `iiot.std` 에 같은 값이 두 형식으로 두 번 들어가므로 hub-services 를 쓸 때는 반드시 `true` 로 한다.
+
+```bash
+STUB_HUB_SERVICES=true STUB_C13_URL=http://c13-registry:8080 docker compose -f l4-it/hub-stubs/deploy/compose.yaml up -d --build
+```
 
 - Kafka 주체는 `c09-ingest` (인증서 `shared/dev-pki/out/kafka-clients/c09-ingest`), 컨슈머 그룹은 `c09-ingest-stub`, `c16-uns-stub`.
 - 화면: http://localhost:3003 (2초마다 갱신). API: `/api/overview`, `/api/std/latest`, `/api/uns`, `/api/aas/shells`, `/api/aas/shells/{id}/submodels/OperationalData`.

@@ -17,7 +17,7 @@ schemaRegistry:
   upstream: https://schema.hd.local
 console:
   oidcIssuer: https://sso.hd.local/realms/iiot
-contractVer: "1.0"
+contractVer: "1.1"
 
 dev:
   pkiDir: ../../../shared/dev-pki/out

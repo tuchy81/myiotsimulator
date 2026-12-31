@@ -71,8 +71,15 @@ class EnrollServiceTest {
         public CertRow findCert(String serial) { return certs.get(serial); }
         public void saveCert(String serial, String edge, String subject, long nb, long na, String via) { certs.put(serial, new CertRow(serial, edge, na, null)); }
         public void markEnrolled(String edge) { edges.computeIfPresent(edge, (k, v) -> new Edge(k, v.groupId(), "ENROLLED")); }
-        public void recordEvent(long ts, String edge, String action, String result, int status, String reason, String serial, Long na, String remote) {
-            events.add(action + ":" + result + ":" + status);
+        final List<Event> rows = new ArrayList<>();
+        final Map<String, String> replaced = new HashMap<>();
+        public void recordEvent(Event e) {
+            events.add(e.action() + ":" + e.result() + ":" + e.httpStatus());
+            rows.add(e);
+        }
+        public void markReplaced(String oldSerial, String newSerial, long ts) { replaced.put(oldSerial, newSerial); }
+        public List<Long> successTimes(String edge, String action, long since) {
+            return rows.stream().filter(r -> edge.equals(r.edgeNodeId()) && action.equals(r.action()) && "OK".equals(r.result()) && r.ts() > since).map(Event::ts).toList();
         }
     }
 
@@ -224,6 +231,70 @@ class EnrollServiceTest {
         CMSSignedData p7 = new CMSSignedData(EstController.certsOnly(List.of(c)));
         assertEquals(1, p7.getCertificates().getMatches(null).size());
         assertEquals(0, p7.getSignerInfos().size());
+    }
+
+    @Test
+    void tokenUseIsRecordedWithSourceIpAndCsrKeyFingerprint() throws Exception {
+        String token = reg.addToken(E, now.get() + DAY);
+        KeyPair kp = ec();
+        svc.enroll(token, csr(kp, "CN=" + E, null), "10.20.30.40");
+        Registry.Event ev = reg.rows.get(0);
+        assertEquals("enroll", ev.action());
+        assertEquals("10.20.30.40", ev.remoteAddr());
+        assertNotNull(ev.tokenId());
+        String fp = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(kp.getPublic().getEncoded()));
+        assertEquals(fp, ev.keyFp());
+        // 거부된 시도에도 토큰 ID·지문이 남는다 (CN 불일치)
+        String t2 = reg.addToken(E, now.get() + DAY);
+        KeyPair other = ec();
+        byte[] bad = csr(other, "CN=WELD-EDGE-013", null);
+        assertEquals(403, status(() -> svc.enroll(t2, bad, "10.20.30.41")));
+        Registry.Event denied = reg.rows.get(1);
+        assertEquals("DENIED", denied.result());
+        assertNotNull(denied.tokenId());
+        assertEquals(java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(other.getPublic().getEncoded())), denied.keyFp());
+    }
+
+    @Test
+    void reenrollMarksReplacedCertificate() {
+        X509Certificate first = svc.enroll(reg.addToken(E, now.get() + DAY), csr(ec(), "CN=" + E, null), null);
+        X509Certificate second = svc.reenroll(first, csr(ec(), "CN=" + E, null), "10.0.0.9");
+        assertEquals(EnrollService.serialOf(second), reg.replaced.get(EnrollService.serialOf(first)));
+        Registry.Event rep = reg.rows.stream().filter(r -> r.action().equals("replace")).findFirst().orElseThrow();
+        assertEquals(EnrollService.serialOf(first), rep.replacedSerial());
+        assertEquals(EnrollService.serialOf(second), rep.serial());
+    }
+
+    @Test
+    void fourthReenrollWithinAnHourIs429WithRetryAfter() {
+        X509Certificate cur = svc.enroll(reg.addToken(E, now.get() + DAY), csr(ec(), "CN=" + E, null), null);
+        long t0 = now.get();
+        for (int i = 0; i < 3; i++) {
+            now.set(t0 + i * 60_000L); // 0, 1, 2분
+            cur = svc.reenroll(cur, csr(ec(), "CN=" + E, null), null);
+        }
+        now.set(t0 + 10 * 60_000L); // 10분
+        X509Certificate last = cur;
+        byte[] c = csr(ec(), "CN=" + E, null);
+        EstException ex = assertThrows(EstException.class, () -> svc.reenroll(last, c, null));
+        assertEquals(429, ex.status);
+        assertEquals(50 * 60, ex.retryAfterSec); // 첫 갱신(0분)이 창에서 빠지는 60분까지
+        assertEquals("reenroll:DENIED:429", reg.events.get(reg.events.size() - 1));
+        int certs = reg.certs.size();
+        // 거부는 횟수에 들어가지 않고, 창이 지나면 다시 된다
+        now.set(t0 + 60 * 60_000L + 1);
+        assertNotNull(svc.reenroll(last, c, null));
+        assertEquals(certs + 1, reg.certs.size());
+    }
+
+    @Test
+    void rateLimitRule() {
+        long h = RenewRateLimit.WINDOW_MS;
+        assertEquals(0, RenewRateLimit.retryAfterSeconds(List.of(), 10 * h));
+        assertEquals(0, RenewRateLimit.retryAfterSeconds(List.of(10 * h - 1000, 10 * h - 2000), 10 * h));
+        assertEquals(1, RenewRateLimit.retryAfterSeconds(List.of(9 * h + 1, 9 * h + 2000, 9 * h + 3000), 10 * h));
+        // 창 밖(정확히 1시간 전)은 세지 않는다
+        assertEquals(0, RenewRateLimit.retryAfterSeconds(List.of(9 * h, 9 * h + 2000, 9 * h + 3000), 10 * h));
     }
 
     @Test

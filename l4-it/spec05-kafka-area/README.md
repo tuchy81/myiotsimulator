@@ -39,7 +39,7 @@ console/api/                Kafka 콘솔 API (Spring Boot 3, AdminClient, Flyway
   monitor/                    대시보드, 랙, 경보, 토픽 크기 표본(UsageService), 인증서 만료(CertService), 관리자 계정 사용 감지(AdminUseDetector)
   catalog/ site/ install/ records/ auth/ common/ schema/
 console/ui/                 Kafka 콘솔 화면 (Vue 3 + TS + Vite + vue-router + pinia + Element Plus), K1–K10
-testkit/                    시험 키트: raw-gen, cmd-pub, catalog-check (이미지 iiot/kafka-testkit:dev)
+testkit/                    시험 키트: raw-gen, cmd-pub, catalog-check, jid-check (이미지 iiot/kafka-testkit:dev)
 ```
 
 | 이미지 | 내용 | 메모리 한도 |
@@ -115,7 +115,7 @@ flock /tmp/iiot-docker.lock ./iiot-kafka install -f kafka-area.3node.yaml --appl
 
 ## 4. 카탈로그와 ACL
 
-- `catalog/topics.yaml` 은 스펙 05 §4 그대로다. 공용 8개, 사이트별 7개. 읽을 때 계약 라이브러리의 `KafkaTopics` 에 없는 이름이면 거부한다.
+- `catalog/topics.yaml` 은 스펙 05 §4 그대로다. 공용 8개, 사이트별 **8개** (v2.2: B03 브리지 이중화 리더 선출 토픽 `iiot.bridge.leader.{site}` — 파티션 1, 보존 1시간, delete. INTERFACES-v2.2 §4). 읽을 때 계약 라이브러리의 `KafkaTopics` 에 없는 이름이면 거부한다. `contractVer` 는 `"1.1"` (`kafka-area*.yaml` 도 `"1.1"`, 설치 점검이 `ContractVersion.CURRENT` 와 비교한다).
 - `catalog/acls.yaml` 은 스펙 05 §5 의 다섯 주체에 **`groups:`** 를 더했다 (스펙 발췌에는 2차 서비스의 컨슈머 그룹이 없어서, 기본 거부에서는 읽을 수 없다): `c09-ingest` → `c09-*`, `c10-command` → `c10-*`.
 - v1.1: `kafka-console-maint` 를 스펙 그대로 넣었다 (`write: iiot.device.birth.*`, `delete: iiot.dlq.*, iiot.unmapped.*`). `kafka-console` 에는 **`cluster: [describeConfigs]`** 하나를 더했다 (아래 "kafka-console 에 더한 권한").
 
@@ -135,8 +135,12 @@ READ·WRITE 는 Kafka 에서 DESCRIBE 를 포함하므로 따로 넣지 않는�
 
 | 주체 (= 인증서 CN) | 쓰기 | 읽기 | 컨슈머 그룹 | 비고 |
 |---|---|---|---|---|
-| `bridge-{site}` | `iiot.raw.{site}`, `iiot.device.birth.{site}`, `iiot.device.lifecycle`, `iiot.device.health`, `iiot.cmd.result`, `iiot.device.shadow.reported` | `iiot.cmd.request.{site}`, `iiot.device.shadow.desired.{site}` | `bridge-{site}` | 사이트 온보딩 때 생성. ACL 10건 (IdempotentWrite 포함) |
-| `c09-ingest` | `iiot.std.*`, `iiot.unmapped.*`, `iiot.dlq.*` | `iiot.raw.*`, `iiot.device.birth.*`, `iiot.registry.change` | `c09-*` | 개발 덧씌움에서 넓어진다 (아래) |
+| `bridge-{site}` | `iiot.raw.{site}`, `iiot.device.birth.{site}`, `iiot.device.lifecycle`, `iiot.device.health`, `iiot.cmd.result`, `iiot.device.shadow.reported`, `iiot.bridge.leader.{site}` | `iiot.cmd.request.{site}`, `iiot.device.shadow.desired.{site}`, `iiot.bridge.leader.{site}`, `iiot.device.birth.{site}` (B03 스탠바이 BIRTH 캐시) | `bridge-{site}`, `bridge-{site}-leader` | 사이트 온보딩 때 생성. v2.2: ACL 18건 (리더 토픽 Read·Write·Describe, birth 토픽 Read·Describe(describe 는 +DescribeConfigs), 리더 그룹 Read, IdempotentWrite 포함). 접속 패키지에도 리더 토픽(쓰기·읽기)과 birth 토픽(읽기)이 더 들어간다 |
+| `c09-ingest` | `iiot.std.*`, `iiot.unmapped.*`, `iiot.dlq.*` | `iiot.raw.*`, `iiot.device.birth.*`, `iiot.registry.change`, `iiot.unmapped.*` (v2.2: 미매핑 자동 재처리) | `c09-*` | 개발 덧씌움에서 넓어진다 (아래) |
+| `c11-registry` (v2.2) | `iiot.device.shadow.desired.*` | `iiot.device.shadow.reported` | `c11-*` | 허브 C11 장치 레지스트리·섀도 (`l4-it/hub-services`) |
+| `c12-state` (v2.2) | `iiot.device.state` | `iiot.device.lifecycle`, `iiot.device.health`, `iiot.device.state` (재기동 복원) | `c12-*` | 허브 C12 장치 상태 |
+| `c13-registry` (v2.2) | `iiot.registry.change` | 없음 | 없음 | 허브 C13 자산·태그 레지스트리. 변경 이벤트를 쓰는 유일한 주체 |
+| `c14-sink` (v2.2) | 없음 | `iiot.std.*` | `c14-*` | 허브 C14 시계열 싱크 |
 | `c10-command` | `iiot.cmd.request.*`, `iiot.cmd.audit` | `iiot.cmd.result`, `iiot.device.state` | `c10-*` | `iiot.cmd.request.*` 쓰기는 이 주체만 (MUST) |
 | `kafka-console` | 없음 | `iiot.*` (+ describe `*`, 클러스터 DESCRIBE_CONFIGS) | 없음 (assign 으로만 읽음) | 콘솔의 평소 계정. 읽기 전용 |
 | `kafka-console-maint` | `iiot.device.birth.*` (빈 값 기록만) | 없음 | 없음 | 삭제 `iiot.dlq.*`, `iiot.unmapped.*`. §6.6 조작을 실행하는 순간에만 쓴다. ACL 4건 (IdempotentWrite 포함) |
@@ -210,7 +214,7 @@ v1.0 의 콘솔은 조회까지 모두 슈퍼유저 인증서(`iiot-kafka-admin`
 - **카탈로그 차이 (K3)**: `MISSING`(없음), `CONFIG_DIFF`(설정 다름: `cleanup.policy`, `retention.ms`), `PARTITION_INCREASE`(실제가 적음), `PARTITION_EXCEEDS`(실제가 많음), `RF_DIFF`, `EXTRA`(카탈로그 밖). 적용은 없는 토픽 생성과 설정 맞춤만 한다. 파티션 증가는 영향(키 재분배, compact 토픽의 중복, 되돌릴 수 없음)을 보여 주고 `confirm=true` 가 있어야 한다 (없으면 409). v1.1: 파티션 증가는 `topics.yaml` 을 먼저 고친 뒤 클러스터에 적용한다. 카탈로그 밖 토픽은 자동으로 지우지 않는다. `__` 로 시작하는 내부 토픽은 비교하지 않는다.
 - **사이트 온보딩 (K4)**: 사이트 코드 형식 `^[A-Z][A-Z0-9]{1,7}-[A-Z][0-9]{2}-[A-Z][0-9]{2,3}$` 과 사업부 코드 일치(`kafka-area.yaml` 의 `division`)를 검사한다. 토픽 7개와 `bridge-{site}` ACL 10건을 만든다. 다시 불러도 안전하다. 중지는 ACL 을 거두고 토픽은 남긴다. 상태: 대기(첫 레코드 전) → 수신 중 → 무수신(마지막 수신 뒤 5분) / 중지. 수신 여부와 마지막 수신 시각은 `iiot.raw.{site}` 의 끝 오프셋과 최대 타임스탬프로 5초마다 본다.
 - **컨슈머 랙 (K6)**: 건수 = 끝 오프셋 − 커밋. 초 = 지금 − (그룹이 다음에 읽을 레코드의 시각). 밀린 파티션에서 그 레코드 한 건을 읽어 구한다 (그룹당 랙이 큰 24개 파티션까지). 30초마다 표본을 쌓아 추세를 보여 준다 (메모리, 2시간).
-- **레코드 뷰어 (K7)**: 조건 없음(가장 최근), 오프셋(파티션 필요), 시간 범위, key(포함 일치). **500건, 1시간을 넘으면 줄이지 않고 400 으로 거부한다.** raw 는 같은 key 의 최신 BIRTH 를 `iiot.device.birth.{site}` 에서 찾아 alias 를 이름으로 바꾸고(`nameFromBirth`), 헤더와 수집 지연(`brokerRecvTs` − 메트릭 timestamp)을 보여 준다. `iiot.std.*` 는 StdRecord, `iiot.cmd.request.*` 는 JWS 헤더·클레임(서명 검증 없음)으로 푼다. 내보내기는 JSON·CSV.
+- **레코드 뷰어 (K7)**: 조건 없음(가장 최근), 오프셋(파티션 필요), 시간 범위, key(포함 일치). **500건, 1시간을 넘으면 줄이지 않고 400 으로 거부한다.** raw 는 같은 key 의 최신 BIRTH 를 `iiot.device.birth.{site}` 에서 찾아 alias 를 이름으로 바꾸고(`nameFromBirth`), 헤더와 수집 지연(`brokerRecvTs` − 메트릭 timestamp)을 보여 준다. v2.2: B02 헤더 `jid`(저널 행 번호 범위)·`tier`(live/backfill)를 열로 보여 주고 CSV 에도 넣는다. `iiot.std.*` 는 헤더 `contentType` 이 `application/x-protobuf…` 이면 Protobuf StdRecord(형식 `std-protobuf`, 허브 C09), 아니면 JSON StdRecord(1차 stub), `iiot.cmd.request.*` 는 JWS 헤더·클레임(서명 검증 없음)으로 푼다. 내보내기는 JSON·CSV.
 - **경보 (K10, §6.4)**: 30초마다 평가 (어긋남 검사 결과가 바뀌면 바로). 복제 부족(1개 이상 5분 지속), 브로커 중단, 디스크 70% 초과(브로커 로그 디렉터리 볼륨 사용률), 컨슈머 랙 60초 초과, 사이트 무수신(`iiot.device.health` 5분, 한 번이라도 수신한 사이트만), DLQ·미매핑 비율(5분 창 1%), 카탈로그 차이(토픽·ACL 각각 1건 이상), 클러스터 연결 실패. v1.1 에서 더한 규칙은 §5.5.
 - **스키마 (K9)**: `shared/spec00-contract/schemas` 가 아직 비어 있어서, 계약 라이브러리의 페이로드 레코드(Lifecycle, Health, StdRecord, CommandClaims, CmdAck, ConnectionPackage)에서 구조를 뽑고 Sparkplug B proto 디스크립터를 함께 보여 준다. 디렉터리에 파일이 생기면 그것도 나온다. Apicurio 는 선택이고(`dev.schemaRegistry: true`), 켜면 "동기화 재시도"가 묶음 스키마를 올린다. 그룹 원본(`schemaRegistry.upstream`)과의 복제는 하지 않는다.
 
@@ -325,10 +329,14 @@ v1.0 의 콘솔은 조회까지 모두 슈퍼유저 인증서(`iiot-kafka-admin`
 # 카탈로그 검사기 (CI 용): 차이 없음 0, 차이 있음 1, 실행 오류 2
 ./iiot-kafka check --overlay acls.dev.yaml                       # 개발 클러스터
 ./iiot-kafka testkit catalog-check --offline --production        # 운영 카탈로그 규칙만 (S5-12)
+# v2.2 B02 유실 판정: 엣지 journal-inspect 가 내보낸 jid 목록과 iiot.raw.{site} 의 jid 헤더를 대조 (빠진 jid 있으면 종료 코드 1)
+./iiot-kafka testkit jid-check --site HHI-D01-P03 --edge WELD-EDGE-012 --jids - < jids.txt [--from-ts 1798…]   # "-" = 표준 입력
+./iiot-kafka testkit raw-gen --jid --edges 1 --duration-s 10      # 생성기가 jid(1부터)·tier=live 헤더를 붙인다 (jid-check 자체 시험용)
 ```
 
 - raw 생성기의 레코드: key `edgeNodeId[/deviceId]`, 헤더 9종(스펙 00 §6.2), NBIRTH·DBIRTH 는 birth 토픽(DBIRTH 는 raw 에도), DDATA 는 alias 만 실어 raw 에, lifecycle·health 는 JSON. 프로듀서는 `acks=all`, idempotence, lz4. 끝날 때 보낸 수·확인 수·오류·ack 지연 p50/p95 를 한 줄로 찍고, 오류가 있으면 종료 코드 1.
 - 엣지 ID 는 `GEN-EDGE-001…`, 장치는 `PLC-01…`, 태그는 `gen/tag_0001…`.
+- **jid-check (v2.2, B02)**: 그룹 없이 assign 으로 `iiot.raw.{site}` 를 처음부터(또는 `--from-ts` 이후) 시작 시점의 끝 오프셋까지 읽고, 헤더 `edgeNodeId` 가 그 엣지이고 `msgType=DDATA` 인 레코드의 `jid` 범위를 모은다. 기대 목록(파일) − 본 범위 = 빠진 jid. 출력: 기대 수, 본 수, 중복 수(재전송, 유실 아님), 빠진 수와 범위(앞 20개), 목록 밖 jid 수. 빠진 것이 있으면 `summary: LOSS` 와 종료 코드 1. 기본 계정은 읽기 전용 `kafka-console`. 목록 파일 형식: 줄마다 범위 목록(`JidRanges.format`, 공백 구분도 됨) 또는 첫 칸이 jid 인 CSV(숫자로 시작하지 않는 줄은 머리줄로 건너뜀). `journal-inspect` 의 내보내기 형식이 정해지면 맞춘다 (P3 B02 시험 도구 보강).
 
 ## 7. 빌드와 시험
 
@@ -350,7 +358,7 @@ v1.1 에서 더한 단위 테스트: `kafka-console-maint` 가 스펙이 적은 
 
 ## 8. 수용 기준 (스펙 05 §8)
 
-확인 방법 (v1.1 기준): 단위 테스트(Docker, 46개: catalog-core 21, console:api 21, testkit 4), `install/test/smoke-test.sh`(단일 노드, 확인 항목 173개 모두 통과 — v1.0 의 69개 포함), `install/test/failover-test.sh`(3노드, 11개 모두 통과).
+확인 방법 (v1.1 기준, v2.2 에서 단위 테스트만 다시 돌림): 단위 테스트(Docker, v2.2: 51개 — catalog-core 22, console:api 21, testkit 8 모두 통과. v2.2 변경(리더 토픽·허브 주체 ACL·K7 jid/tier·Protobuf std·jid-check)은 `install/test/smoke-test.sh` 를 아직 다시 돌리지 않았다 — 기대값은 8/8·18/18 로 고쳐 두었다), `install/test/smoke-test.sh`(단일 노드, 확인 항목 173개 모두 통과 — v1.0 의 69개 포함), `install/test/failover-test.sh`(3노드, 11개 모두 통과).
 화면은 헤드리스 Chromium 으로 admin 으로 로그인해 K1–K10 을 실제 데이터로 열어 봤다 (v1.1 의 새 부분의 문구가 보이는지, JS 예외·콘솔 오류가 없는지 — 로그인 전의 `/api/auth/me` 401 하나만 나온다). 화면에서 직접 해 본 것은 K7 의 키 흐름 추적 실행, K6 의 오프셋 재설정 미리 보기, K4 의 인증서 등록 대화상자 열기까지다. **운영 조작의 실행 버튼(삭제, 폐기, 재설정 실행, 되돌리기)과 viewer·operator 로 본 화면은 눌러/열어 보지 않았고**, 같은 API 를 연기 시험이 부른다.
 
 | # | 시험 | 구현 | 확인 | 근거 |

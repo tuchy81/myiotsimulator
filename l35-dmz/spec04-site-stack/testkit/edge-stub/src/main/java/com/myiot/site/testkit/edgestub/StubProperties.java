@@ -26,10 +26,12 @@ public record StubProperties(
         double connectRate,
         int rewindSeconds,
         int replayFactor,
-        int bufferMaxSamples) {
+        int bufferMaxSamples,
+        Boolean jid) {
 
     public StubProperties {
         IdRules.requireNodeId(site, "STUB_SITE");
+        if (jid == null) jid = true;
     }
 
     /** MVP는 site = group_id. */

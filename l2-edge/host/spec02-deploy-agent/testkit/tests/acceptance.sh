@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
-# 스펙 02 수용 시험 (S2-01 … S2-14) — 시험 키트(레지스트리 + 모의 EST + 엣지 호스트 DinD) 위에서 돈다.
+# 스펙 02 수용 시험 (S2-01 … S2-14, B14 S2-18·21–23·25–34, B05 S3-19·20·22) — 시험 키트(레지스트리 + 모의 EST + 엣지 호스트 DinD) 위에서 돈다.
 # 올리기 → 확인 → down -v 까지 한 번에 한다. 반드시 잠금을 잡고 실행한다:
 #   flock /tmp/iiot-docker.lock l2-edge/host/spec02-deploy-agent/testkit/tests/acceptance.sh
 # KEEP=1 이면 끝나도 내리지 않는다 (디버깅용).
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 KIT=$HERE/../kit.sh
+ROOT_PKI=${PKI_DIR:-$(cd "$HERE/../../../../.." && pwd)/shared/dev-pki/out}
 REG=harbor.p03.local:5000
 RA=https://est.p03.local:8443
 EDGE=WELD-EDGE-012
 CT=iiot-agent-kit-edge-host-1
+export REG RA
 PASS=0; FAIL=0; RESULTS=()
 
 E() { docker exec -i "$CT" "$@"; }
@@ -91,7 +93,9 @@ check "S2-14 스키마 (스펙 00 §9)" python3 -c '
 import sys, json
 m = json.loads(sys.argv[1])
 num = (int, float)
-assert set(m) == {"ts","cpuPct","memPct","disk","clockOffsetMs","dockerVer","deployRev","configRev","certDaysLeft","unhealthy","restarts","containers"}, set(m)
+base = {"ts","cpuPct","memPct","disk","clockOffsetMs","dockerVer","deployRev","configRev","certDaysLeft","unhealthy","restarts","containers","deployerVer"}
+assert base <= set(m) <= base | {"lastLocalOp","imageVer"}, set(m)
+assert isinstance(m["deployerVer"], str) and m["deployerVer"]
 assert isinstance(m["ts"], int) and isinstance(m["cpuPct"], num) and isinstance(m["memPct"], num)
 assert set(m["disk"]) == {"rootPct","bufferPct"} and all(isinstance(v, num) for v in m["disk"].values())
 assert isinstance(m["clockOffsetMs"], int) and isinstance(m["dockerVer"], str) and m["dockerVer"]
@@ -103,7 +107,7 @@ for c in m["containers"]:
     assert c["state"] == "running" and c["health"] in ("healthy","starting")
 ' "$M2"
 check "S2-14 주기 갱신 (health 간격 5초로 줄여 확인)" python3 -c 'import sys,json; a=json.loads(sys.argv[1])["ts"]; b=json.loads(sys.argv[2])["ts"]; assert 4000 <= b-a <= 12000, b-a' "$M1" "$M2"
-check "S2-14 임시 파일이 남지 않는다" eq "$(E sh -c 'ls -A /run/iiot | tr "\n" " "')" "host-metrics.json "
+check "S2-14 임시 파일이 남지 않는다" eq "$(E sh -c 'ls -A /run/iiot | grep -v -x -e host-metrics.json -e agent.lock -e status | wc -l')" 0
 
 echo "== S2-04 서명 없는 번들 → 적용 안 함, 현재 릴리스 유지 =="
 BAD=$("$KIT" push bad-unsigned 2>/dev/null | sed 's/.*@//')
@@ -212,6 +216,112 @@ T0=$(date +%s)
 check "S2-09 복구됨" wait_for 120 '[ "$(E docker inspect --format "{{.State.Health.Status}}" "$(cid collector-opcua)")" = healthy ]'
 T1=$(date +%s)
 check "S2-09 5분 이내 ($((T1 - T0))초, sync 간격 10초)" test $((T1 - T0)) -lt 300
+
+# 이후 시험은 데몬의 자동 동기화와 겹치지 않게 간격을 1시간으로 되돌린다
+E sed -i 's/sync: .*/sync: 1h/' /etc/iiot/agent.yaml
+E pkill -f "iiot-agent ru[n]"
+sleep 4
+
+echo "== B14 (9) 수동 동기화: --check, 잠금, 단계 출력 =="
+"$KIT" push hello-v6 >/dev/null 2>&1
+U0=$(started uplink)
+check "S2-32 sync --check → 1 (변경 있음)" eq "$(rc_of agent sync --check)" 1
+check "S2-32 변경 요약 출력" grep -q "공통 번들" /tmp/s2-out.txt
+check "S2-32 컨테이너 재시작 0" eq "$(started uplink)" "$U0"
+check "S2-32 적용 안 함 (deployRev 그대로)" test "$(st 'd["deployRev"]')" != "" -a "$(E readlink /opt/iiot/current)" = "releases/$(st 'd["deployRev"]')"
+check "S2-29 잠금을 쥔 동안 sync → 23 (30초 대기)" eq "$(E sh -c 'flock /run/iiot/agent.lock sleep 34 & sleep 1; iiot-agent sync >/dev/null 2>&1; echo $?')" 23
+sleep 4
+check "sync 단계별 진행 출력, 0" eq "$(sync_rc)" 0
+check "sync 진행 표시 (설정 수신 … 헬스 게이트)" grep -q "헬스 게이트" /tmp/s2-out.txt
+check "S2-32b 바뀐 뒤 --check → 0" eq "$(rc_of agent sync --check)" 0
+check "수동 동기화 결과·다음 자동 실행 기록" eq "$(st '(d["lastSync"]["trigger"], d["nextAutoSyncTs"] - d["lastSync"]["endTs"])')" "('manual', 3600000)"
+check "감사 기록: sync" E grep -q '"op":"sync"' /var/log/iiot-agent-audit.log
+check "lastLocalOp 가 지표 파일에" wait_for 15 'E grep -q "\"lastLocalOp\":\"[^\"]* sync ok\"" /run/iiot/host-metrics.json'
+
+echo "== B14 (9) 수동 갱신: 잔여일 무관, 429 =="
+"$KIT" est-admin "ratelimit?reset=$EDGE"
+SER0=$(E iiot-agent cert show --json | python3 -c 'import sys,json; print(json.load(sys.stdin)["serial"])')
+check "S2-30 잔여 300일 넘는 인증서도 renew → 0" eq "$(rc_of agent renew)" 0
+SER1=$(E iiot-agent cert show --json | python3 -c 'import sys,json; print(json.load(sys.stdin)["serial"])')
+check "S2-30 새 일련번호" test "$SER0" != "$SER1"
+check "S2-30 uplink 재시작 후 healthy" wait_for 30 'agent status'
+check "renew --if-due 는 하지 않는다 (0)" eq "$(rc_of agent renew --if-due)" 0
+check "renew 2, 3번째 → 0" eq "$(rc_of agent renew) $(rc_of agent renew)" "0 0"
+SER3=$(E iiot-agent cert show --json | python3 -c 'import sys,json; print(json.load(sys.stdin)["serial"])')
+check "S2-31 1시간 안에 4번째 renew → 24" eq "$(rc_of agent renew)" 24
+check "S2-31 기존 인증서 유지" eq "$(E iiot-agent cert show --json | python3 -c 'import sys,json; print(json.load(sys.stdin)["serial"])')" "$SER3"
+check "renew 감사 기록 (exit 24)" E grep -q '"op":"renew".*"result":"exit 24' /var/log/iiot-agent-audit.log
+
+echo "== B14 (8) ui, status =="
+check "S2-33 터미널 아님: ui --once → 0" eq "$(rc_of agent ui --once)" 0
+check "S2-25 ui 홈에 서비스·인증서·동기화" test "$(grep -c -e 'uplink' -e '잔여' -e '마지막' /tmp/s2-out.txt)" -ge 3
+check "S2-25 80열 안에 그린다" python3 -c 'import sys,unicodedata as u; w=lambda s: sum(2 if u.east_asian_width(c) in "WF" else 1 for c in s); sys.exit(0 if all(w(l.rstrip("\n"))<=80 for l in open("/tmp/s2-out.txt")) else 1)'
+check "S2-27 상태 파일 없음 → 상태 정보 지연 표시" grep -q "상태 정보 지연" /tmp/s2-out.txt
+check "S2-34 일반 계정 ui: s·r·x 메뉴 없음" eq "$(E su nobody -s /bin/sh -c 'iiot-agent ui --once' 2>/dev/null | grep -c -e 's 동기화' -e 'r 갱신')" 0
+check "status --json 확장 (cert, lastSync, cmdSwitch)" eq "$(st '",".join(k for k in ("cert","lastSync","cmdSwitch","edgeStatusStale") if k in d)')" "cert,lastSync,cmdSwitch,edgeStatusStale"
+
+echo "== B14 (3) 관리 명령 =="
+check "S2-22 원격 세션 cmd-switch on → 32" eq "$(rc_of docker exec -e SSH_CONNECTION='10.0.0.9 5555 10.0.0.1 22' "$CT" iiot-agent local cmd-switch on)" 32
+check "S2-22 스위치 그대로 (disabled)" eq "$(E iiot-agent local cmd-switch show)" disabled
+check "콘솔 세션 cmd-switch on/off" eq "$(E iiot-agent local cmd-switch on) $(E iiot-agent local cmd-switch off)" "enabled disabled"
+AY0=$(E md5sum /etc/iiot/agent.yaml)
+check "S2-23 endpoint set 잘못된 주소 → 31" eq "$(rc_of agent endpoint set --registry nowhere.p03.local:5000)" 31
+check "S2-23 agent.yaml 유지, 수집 지속" eq "$(E md5sum /etc/iiot/agent.yaml) $(rc_of agent status)" "$AY0 0"
+check "cert show → 0" eq "$(rc_of agent cert show)" 0
+check "config show --rendered (uplink.yaml 포함, 비밀번호 내용 없음)" eq "$(rc_of agent config show --rendered)" 0
+check "logs uplink → 0" eq "$(rc_of agent logs uplink --tail 5)" 0
+check "preflight (--dev, DinD: TPM SKIP, NIC·인바운드 WARN) → 0" eq "$(rc_of agent preflight)" 0
+check "preflight TPM SKIP" grep -q "^SKIP  tpm" /tmp/s2-out.txt
+check "S2-21 unenroll 확인 문구 불일치 → 33" eq "$(rc_of sh -c "echo WRONG-ID | docker exec -i $CT iiot-agent unenroll --purge")" 33
+check "S2-21 불일치면 아무것도 지우지 않는다" eq "$(E sh -c 'ls /etc/iiot/certs/edge.crt | wc -l') $(rc_of agent status)" "1 0"
+
+echo "== B14 (2)(3) 등록 꾸러미 (다른 루트, 첫 동기화 없이) =="
+CASHA=$(E sh -c "openssl x509 -in /etc/iiot/trust/ca-roots.pem -outform DER | sha256sum | cut -d' ' -f1")
+"$KIT" token pack-tok-13 WELD-EDGE-013 3600 365
+pack() { printf '{"v":1,"edgeNodeId":"WELD-EDGE-013","groupId":"HHI-D01-P03","registry":"%s","ra":"%s","raCaSha256":"%s","hosts":{"mqtt.p03.local":"10.30.1.10"},"token":"pack-tok-13","expiresAt":%s}' "$REG" "$RA" "$1" "$(( $(date +%s) * 1000 + 3600000 ))"; }
+E sh -c 'rm -rf /tmp/p13 && mkdir -p /tmp/p13/etc/iiot/trust && cp /etc/iiot/trust/* /tmp/p13/etc/iiot/trust/ && echo "127.0.0.1 localhost" > /tmp/p13/etc/hosts'
+check "S2-18 raCaSha256 변조 → 30" eq "$(rc_of bash -c "$(declare -f pack); pack $(printf 'f%.0s' $(seq 64)) | docker exec -i $CT iiot-agent --root /tmp/p13 enroll --pack - --plain-http --no-sync")" 30
+check "S2-18 토큰 미소모 (사용 0)" eq "$(curl -fsS --cacert "$ROOT_PKI/ca.crt" https://localhost:8444/admin/state | python3 -c 'import sys,json; print(json.load(sys.stdin)["issued"].get("WELD-EDGE-013","none"))')" none
+pack "$CASHA" | E sh -c 'cat > /tmp/p13/pack.json'
+check "enroll --pack 파일 → 0" eq "$(rc_of docker exec "$CT" iiot-agent --root /tmp/p13 enroll --pack /tmp/p13/pack.json --plain-http --health-gate 240s --no-sync)" 0
+check "꾸러미 파일 삭제" eq "$(E sh -c 'ls /tmp/p13/pack.json 2>/dev/null | wc -l')" 0
+check "hosts 관리 구역" E grep -q "10.30.1.10	mqtt.p03.local" /tmp/p13/etc/hosts
+check "헬스 게이트 240s 가 agent.yaml 에 240" E grep -q "healthGateSeconds: 240" /tmp/p13/etc/iiot/agent.yaml
+check "S2-19 꾸러미 토큰이 디스크·로그에 없다" eq "$(E sh -c 'grep -rl pack-tok-13 /tmp/p13 /etc/iiot /var/lib/iiot /var/log 2>/dev/null | wc -l')" 0
+check "unenroll --purge --yes (다른 루트) → 0, 인증서 삭제" eq "$(rc_of docker exec "$CT" iiot-agent --root /tmp/p13 unenroll --purge --yes) $(E sh -c 'ls /tmp/p13/etc/iiot/certs/edge.crt 2>/dev/null | wc -l')" "0 0"
+check "다른 루트 unenroll 이 본 엣지 컨테이너를 건드리지 않는다" agent status
+
+echo "== B05 드라이버 팩 (번들 2.0) =="
+"$KIT" push hello2 >/dev/null 2>&1
+"$KIT" push-driver opcua 1.0.0 >/dev/null 2>&1
+"$KIT" push-config edge-config-drivers.yaml >/dev/null 2>&1
+check "번들 2.0 + 드라이버 opcua → sync 0" eq "$(sync_rc)" 0
+tail -n 4 /tmp/s2-out.txt | sed 's/^/    /'
+check "collector-opcua 가 드라이버 팩에서 healthy" wait_for 30 '[ "$(E docker inspect --format "{{.State.Health.Status}}" "$(cid collector-opcua)")" = healthy ]'
+check "compose.drivers.yaml, ACL, uplink.yaml 렌더링" eq "$(E sh -c 'ls /opt/iiot/current/render/compose.drivers.yaml /opt/iiot/current/render/localbus/acl.drivers /opt/iiot/current/render/uplink.yaml | wc -l')" 3
+check "드라이버 컨테이너가 팩을 읽기 전용으로 본다" E docker exec "$(cid collector-opcua)" sh -c 'ls /opt/iiot/driver/lib && ! touch /opt/iiot/driver/x 2>/dev/null'
+B2=$(st 'd["deployRev"]'); UP0=$(started uplink); OP0=$(started collector-opcua)
+"$KIT" push-driver xgt 1.0.0 >/dev/null 2>&1
+"$KIT" push-config edge-config-drivers-xgt.yaml >/dev/null 2>&1
+check "S3-19 xgt 추가 → sync 0" eq "$(sync_rc)" 0
+check "S3-19 collector-xgt 1개 생성" wait_for 30 '[ "$(cid collector-xgt | wc -l)" = 1 ]'
+check "S3-19 번들 다이제스트 그대로" eq "$(st 'd["deployRev"]')" "$B2"
+check "S3-19 다른 컨테이너 재시작 0 (uplink, collector-opcua)" eq "$(started uplink) $(started collector-opcua)" "$UP0 $OP0"
+check "driver ls → opcua, xgt" eq "$(E iiot-agent driver ls --json | python3 -c 'import sys,json; print(",".join(d["name"] for d in json.load(sys.stdin)))')" "opcua,xgt"
+OPD=$(st 'd["drivers"]["opcua"]')
+"$KIT" push-driver opcua 1.0.1 unsigned >/dev/null 2>&1
+check "S3-20 서명 없는 팩 → 20" eq "$(sync_rc)" 20
+check "S3-20 사유: signature" grep -q "signature" /tmp/s2-out.txt
+"$KIT" push-driver opcua 1.0.2 bundlekey >/dev/null 2>&1
+check "S3-20 번들 키로 서명한 팩 → 20" eq "$(sync_rc)" 20
+check "S3-20 기존 드라이버 유지, 풀지 않음" eq "$(st 'd["drivers"]["opcua"]') $(E sh -c 'ls /opt/iiot/drivers/opcua | wc -l')" "$OPD 1"
+XG0=$(started collector-xgt)
+"$KIT" push-driver opcua 1.0.3 broken >/dev/null 2>&1
+check "S3-22 헬스 미통과 드라이버 → 21" eq "$(sync_rc)" 21
+check "S3-22 그 드라이버만 직전 버전" eq "$(st 'd["drivers"]["opcua"]+" "+d["state"]')" "$OPD RUNNING"
+check "S3-22 다른 서비스 무중단 (uplink, collector-xgt)" eq "$(started uplink) $(started collector-xgt)" "$UP0 $XG0"
+check "S3-22 collector-opcua 다시 healthy" wait_for 40 '[ "$(E docker inspect --format "{{.State.Health.Status}}" "$(cid collector-opcua)")" = healthy ]'
+check "driver rollback xgt (직전 없음) → 22" eq "$(rc_of agent driver rollback xgt)" 22
 
 echo "== diag, status =="
 check "diag 종료 코드 0" eq "$(rc_of agent diag --out /tmp/diag.tgz)" 0

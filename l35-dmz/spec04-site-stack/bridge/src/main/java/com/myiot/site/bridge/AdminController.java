@@ -21,9 +21,16 @@ public class AdminController {
     private final BridgeEvents events;
     private final LeaderElector leader;
     private final MessageTrace trace;
+    private final DataAckAggregator acks;
+    private final BackfillGovernor backfill;
+    private final BirthCacheWarmer warmer;
 
     public AdminController(BridgeProperties props, BridgeLifecycle lifecycle, MqttLink mqtt, KafkaUplink kafka, UplinkRouter router,
-                           Downlink downlink, EdgeSessions sessions, BridgeEvents events, LeaderElector leader, MessageTrace trace) {
+                           Downlink downlink, EdgeSessions sessions, BridgeEvents events, LeaderElector leader, MessageTrace trace,
+                           DataAckAggregator acks, BackfillGovernor backfill, BirthCacheWarmer warmer) {
+        this.acks = acks;
+        this.backfill = backfill;
+        this.warmer = warmer;
         this.props = props;
         this.lifecycle = lifecycle;
         this.mqtt = mqtt;
@@ -58,6 +65,9 @@ public class AdminController {
                 "routes", router.stats(),
                 "downlink", downlink.stats(),
                 "edgesOnline", sessions.onlineCount(),
+                "ha", ha(),
+                "dataAck", acks.stats(),
+                "backfill", backfill.stats(),
                 "uptimeSec", (System.currentTimeMillis() - lifecycle.startedAt()) / 1000);
     }
 
@@ -125,10 +135,22 @@ public class AdminController {
         return BridgeEvents.map("republished", ok, "online", mqtt.isStateOnline(), "timestamp", mqtt.stateTimestamp());
     }
 
-    /** 액티브 양보는 Kubernetes(Lease) 설치에서만 뜻이 있다 (스펙 04 §3.1). */
+    /**
+     * 액티브 양보 (B03). kafka 모드: 액티브가 리더 그룹에서 빠지고(202) 스탠바이가 이어받는다. 스탠바이에 요청하면 409.
+     * single 모드: 전환 대상이 없어 409.
+     */
     @PostMapping("/failover")
     public ResponseEntity<?> failover() {
-        return ResponseEntity.status(409).body(Map.of("ok", false, "message", "Compose 설치는 브리지가 단일 인스턴스라 전환 대상이 없습니다"));
+        LeaderElector.FailoverResult r = leader.failover();
+        if (r.ok()) events.emit("FAILOVER_REQUESTED", null, r.message());
+        return ResponseEntity.status(r.httpStatus()).body(BridgeEvents.map("ok", r.ok(), "message", r.message(), "ha", leader.status()));
+    }
+
+    private Map<String, Object> ha() {
+        Map<String, Object> m = leader.status();
+        m.put("instanceId", props.ha().instanceId());
+        if ("kafka".equals(leader.mode())) m.put("birthCache", warmer.stats());
+        return m;
     }
 
     @GetMapping("/events")

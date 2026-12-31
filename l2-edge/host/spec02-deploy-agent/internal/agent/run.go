@@ -47,29 +47,45 @@ func (a *Agent) Run(ctx context.Context) error {
 		}
 	}()
 
-	nextSync, nextCert := time.Now(), time.Now()
+	// 첫 동기화는 바로 한다 (전원 재투입 뒤 복구). 그 뒤 다음 자동 동기화 = 마지막 동기화(수동 포함) 종료 + 간격 (B14 (9)).
+	// 수동 동기화는 다른 프로세스(CLI)라 state.json 의 lastSyncEndTs 로 알아챈다. 그래서 최대 5초마다 깨어 다시 본다.
+	syncIv := cfg.Intervals.Sync.D()
+	first := true
+	nextCert := time.Now()
 	for {
 		now := time.Now()
 		if !now.Before(nextCert) {
 			nextCert = now.Add(cfg.Intervals.CertCheck.D())
-			if _, err := a.Renew(ctx, false); err != nil {
+			if _, err := a.RenewWith(ctx, RenewOpts{IfDue: true, Trigger: "auto"}); err != nil {
 				// 503 이면 5분 뒤, 그 밖에는 다음 확인 때 다시 시도한다 (스펙 00 §7, 스펙 02 §6.6)
 				if IsPKIUnavailable(err) && cfg.Intervals.CertCheck.D() > 5*time.Minute {
 					nextCert = now.Add(5 * time.Minute)
 				}
 			}
 		}
-		if !now.Before(nextSync) {
-			nextSync = now.Add(cfg.Intervals.Sync.D())
-			if err := a.Sync(ctx); err != nil {
-				a.logf("동기화 결과: %v", err)
+		nextSync := a.NextAutoSync(syncIv)
+		if first || !now.Before(nextSync) {
+			o := SyncOpts{Trigger: "auto"}
+			if !first {
+				// 잠금을 기다리는 동안 수동 동기화가 끝났으면 건너뛴다
+				o.MinGap = syncIv - time.Second
 			}
+			first = false
+			if res, err := a.SyncWith(ctx, o); err != nil {
+				a.logf("동기화 결과: %v", err)
+			} else if res != nil && res.Skipped {
+				a.logf("수동 동기화가 방금 끝났다. 자동 동기화를 미룬다")
+			}
+			nextSync = a.NextAutoSync(syncIv)
 		}
 		wake := nextSync
 		if nextCert.Before(wake) {
 			wake = nextCert
 		}
 		d := time.Until(wake)
+		if d > 5*time.Second {
+			d = 5 * time.Second
+		}
 		if d < 200*time.Millisecond {
 			d = 200 * time.Millisecond
 		}
@@ -78,4 +94,13 @@ func (a *Agent) Run(ctx context.Context) error {
 			return nil
 		}
 	}
+}
+
+// NextAutoSync 는 데몬의 다음 자동 동기화 시각이다: 마지막 동기화 종료 + 간격. 기록이 없으면 지금.
+func (a *Agent) NextAutoSync(interval time.Duration) time.Time {
+	st, err := a.loadState()
+	if err != nil || st.LastSyncEndTs == 0 {
+		return a.Now()
+	}
+	return time.UnixMilli(st.LastSyncEndTs).Add(interval)
 }

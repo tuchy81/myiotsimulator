@@ -8,6 +8,8 @@ import com.myiot.contracts.edgeconfig.EdgeConfig;
 import com.myiot.contracts.edgeconfig.EdgeConfigValidator;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import com.myiot.contracts.driver.DriverManifest;
 
 /** 엣지 설정 편집 도우미 (스펙 04 §8.3): 검증, 시작 템플릿, CSV 올리기. */
 public final class EdgeConfigs {
@@ -19,12 +21,26 @@ public final class EdgeConfigs {
 
     /** 스키마, device_id 형식, 태그 중복, 화이트리스트 범위 + 이 사이트·이 엣지의 것인지. */
     public static Validation validate(String yaml, String edgeNodeId, String site) {
+        return validate(yaml, edgeNodeId, site, null, null);
+    }
+
+    /**
+     * 드라이버 카탈로그를 넣은 검사 (B05 (4), S4-25). catalog = 미러에서 서명·검사를 통과한 팩의 driver.yaml(이름 → 선언),
+     * versions = 이름 → 쓸 수 있는 버전. 둘 다 null이면 팩 쪽 검사를 건너뛴다(미러 불통 시 검증·저장용).
+     * drivers[].version 고정값이 미러에 없으면 오류로 더한다 (C15가 받지 못한다).
+     */
+    public static Validation validate(String yaml, String edgeNodeId, String site, Map<String, DriverManifest> catalog, Map<String, List<String>> versions) {
         List<String> errors = new ArrayList<>();
         if (yaml == null || yaml.isBlank()) return new Validation(false, List.of("empty config"));
         try {
             EdgeConfig c = EdgeConfigValidator.parse(yaml);
-            errors.addAll(EdgeConfigValidator.validate(c, edgeNodeId));
+            errors.addAll(EdgeConfigValidator.validate(c, edgeNodeId, catalog));
             if (c != null && c.groupId() != null && !site.equals(c.groupId())) errors.add("groupId " + c.groupId() + " does not match site " + site);
+            if (c != null && versions != null && c.drivers() != null) for (EdgeConfig.Driver d : c.drivers()) {
+                if (d == null || d.version() == null || d.name() == null) continue;
+                List<String> vs = versions.get(d.name());
+                if (vs != null && !vs.contains(d.version())) errors.add("drivers[" + d.name() + "]: version " + d.version() + " is not in driver catalog (" + vs + ")");
+            }
         } catch (RuntimeException e) {
             errors.add(String.valueOf(e.getMessage()));
         }

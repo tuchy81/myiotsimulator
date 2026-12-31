@@ -10,13 +10,30 @@
 principals:
   - name: "bridge-{site}"            # 사이트마다
     write: ["iiot.raw.{site}", "iiot.device.birth.{site}", iiot.device.lifecycle,
-            iiot.device.health, iiot.cmd.result, iiot.device.shadow.reported]
-    read:  ["iiot.cmd.request.{site}", "iiot.device.shadow.desired.{site}"]
+            iiot.device.health, iiot.cmd.result, iiot.device.shadow.reported,
+            "iiot.bridge.leader.{site}"]                  # B03 리더 선출 토픽 (계약 1.1)
+    read:  ["iiot.cmd.request.{site}", "iiot.device.shadow.desired.{site}", "iiot.bridge.leader.{site}",
+            "iiot.device.birth.{site}"]                  # B03 스탠바이가 BIRTH 캐시를 채운다
+    describe: ["iiot.bridge.leader.{site}", "iiot.device.birth.{site}"]
     group: "bridge-{site}"
-  - name: c09-ingest                 # 2차
-    read:  ["iiot.raw.*", "iiot.device.birth.*", iiot.registry.change]
+    groups: ["bridge-{site}-leader"]                     # B03 리더 선출 컨슈머 그룹
+  - name: c09-ingest                 # 2차 (B09). unmapped 는 등록 이벤트 때 C09 가 다시 읽는다 (아키텍처 §8.2, §9.1)
+    read:  ["iiot.raw.*", "iiot.device.birth.*", iiot.registry.change, "iiot.unmapped.*"]
     write: ["iiot.std.*", "iiot.unmapped.*", "iiot.dlq.*"]
     groups: ["c09-*"]
+  - name: c11-registry               # 2차 (B09) 장치 레지스트리·섀도
+    read:  [iiot.device.shadow.reported]
+    write: ["iiot.device.shadow.desired.*"]
+    groups: ["c11-*"]
+  - name: c12-state                  # 2차 (B09) 장치 상태. 재기동 때 iiot.device.state(compact)를 읽어 상태를 되살린다
+    read:  [iiot.device.lifecycle, iiot.device.health, iiot.device.state]
+    write: [iiot.device.state]
+    groups: ["c12-*"]
+  - name: c13-registry               # 2차 (B09) 자산·태그 레지스트리. 변경 이벤트만 쓴다
+    write: [iiot.registry.change]
+  - name: c14-sink                   # 2차 (B09) 시계열 싱크
+    read:  ["iiot.std.*"]
+    groups: ["c14-*"]
   - name: c10-command                # 3차
     write: ["iiot.cmd.request.*", iiot.cmd.audit]
     read:  [iiot.cmd.result, iiot.device.state]

@@ -39,11 +39,24 @@ public final class Routing {
      */
     public List<ProducerRecord<String, byte[]>> sparkplug(Topics.SparkplugTopic t, byte[] payload, Payload decoded,
                                                           long recvTs, Map<Long, String> nodeAliases) {
+        return sparkplug(t, payload, decoded, recvTs, nodeAliases, null, null);
+    }
+
+    /**
+     * @param jid  DDATA의 MQTT 5 User Property jid (B02). 있으면 iiot.raw 레코드에 Kafka 헤더 jid로 그대로 붙인다. null 가능
+     * @param tier DDATA의 User Property tier (live|backfill). 있으면 헤더 tier. null 가능
+     */
+    public List<ProducerRecord<String, byte[]>> sparkplug(Topics.SparkplugTopic t, byte[] payload, Payload decoded,
+                                                          long recvTs, Map<Long, String> nodeAliases, String jid, String tier) {
         MsgType type = t.type();
         String e = t.edgeNodeId();
         String d = t.deviceId();
         Long seq = type != MsgType.NDEATH && decoded != null && decoded.hasSeq() ? decoded.getSeq() : null;
         RecordHeaders h = headers(type, e, d, seq, recvTs);
+        if (type == MsgType.DDATA) {
+            put(h, KafkaHeaderNames.JID, jid);
+            put(h, KafkaHeaderNames.TIER, tier);
+        }
         String key = KafkaTopics.deviceKey(e, d);
         List<ProducerRecord<String, byte[]>> out = new ArrayList<>(3);
         switch (type) {

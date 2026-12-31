@@ -143,6 +143,14 @@ class ConsoleUnitTest {
         // 다른 형식
         assertEquals("json", RecordDecoder.decode("iiot.device.health", Map.of(), "{\"edgeNodeId\":\"E\",\"ts\":1}".getBytes(), null).get("format"));
         assertEquals("std", RecordDecoder.decode("iiot.std.HHI-D01-P03", Map.of(), "{\"asset_id\":\"AST-000001\",\"ts_ms\":1}".getBytes(), null).get("format"));
+        // v2.2: 헤더 contentType 이 Protobuf 이면 Protobuf StdRecord 로 푼다 (INTERFACES-v2.2 §6)
+        byte[] pb = com.myiot.contracts.std.StdRecord.newBuilder().setAssetId("AST-000731").setMetricId("WELD_CURRENT").setTsMs(5)
+                .setD(245.5).setQuality("GOOD").build().toByteArray();
+        Map<String, Object> std = RecordDecoder.decode("iiot.std.HHI-D01-P03",
+                Map.of(RecordDecoder.STD_CONTENT_TYPE_HEADER, "application/x-protobuf;type=hd.iiot.std.v1.StdRecord"), pb, null);
+        assertEquals("std-protobuf", std.get("format"));
+        assertEquals(245.5, ((Map<?, ?>) std.get("value")).get("value"));
+        assertEquals("AST-000731", ((Map<?, ?>) std.get("value")).get("asset_id"));
         assertEquals("jws", RecordDecoder.decode("iiot.cmd.request.HHI-D01-P03", Map.of(), "e30.e30.c2ln".getBytes(), null).get("format"));
         assertEquals("tombstone", RecordDecoder.decode("iiot.device.state", Map.of(), null, null).get("format"));
         assertEquals("base64", RecordDecoder.decode("iiot.cmd.result", Map.of(), new byte[] {0, 1, 2, (byte) 0xff}, null).get("format"));

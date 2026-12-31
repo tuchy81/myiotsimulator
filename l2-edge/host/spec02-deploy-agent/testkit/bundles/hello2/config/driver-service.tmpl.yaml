@@ -1,0 +1,33 @@
+# 드라이버 서비스 템플릿 (INTERFACES §1.2, 시험 키트판). 실제 번들은 수집 호스트 이미지와 actuator 헬스체크를 쓴다.
+# 팩에 broken 파일이 있으면 헬스가 깨진다 (S3-22 드라이버 단위 롤백 시험).
+services:
+  collector-{{.Name}}:
+    image: {{.HostImage}}
+    command: ["sh", "-c", "echo collector {{.Name}} {{.Version}}; ls /opt/iiot/driver; touch /tmp/ready; exec sleep infinity"]
+    environment:
+      COLLECTOR_DRIVER: "{{.Name}}"
+      COLLECTOR_DRIVER_DIR: /opt/iiot/driver
+      COLLECTOR_CONFIG_DIR: /opt/iiot/current/render/connectors
+      LOCAL_BUS_USER: "c01-{{.Name}}"
+      COLLECTOR_ALLOW_WRITE: "{{.AllowWrite}}"
+    volumes:
+      - /opt/iiot/drivers/{{.Name}}/{{.Digest}}:/opt/iiot/driver:ro
+      - /opt/iiot/current/render/connectors:/opt/iiot/current/render/connectors:ro
+      - /opt/iiot/current/render/localbus/credentials/c01-{{.Name}}:/etc/iiot-localbus/c01:ro
+    networks: [edge-internal, edge-ot-{{.Name}}]
+    read_only: true
+    tmpfs: [/tmp]
+    user: "1001:1001"
+    restart: unless-stopped
+    stop_grace_period: 1s
+    oom_score_adj: 0
+    cpus: {{.Cpus}}
+    mem_limit: {{.Memory}}
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/ready && test ! -f /opt/iiot/driver/broken"]
+      interval: 2s
+      timeout: 2s
+      retries: 2
+      start_period: 1s
+networks:
+  edge-ot-{{.Name}}: {}

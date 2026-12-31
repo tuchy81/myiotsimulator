@@ -1,0 +1,27 @@
+# 드라이버 xgt 추가 (S3-19): collector-xgt 만 생기고 다른 컨테이너는 그대로
+apiVersion: iiot/v1
+kind: EdgeConfig
+edgeNodeId: WELD-EDGE-012
+groupId: HHI-D01-P03
+ring: ring-25
+brokerUrl: mqtts://mqtt.p03.local:8883
+profiles: [core]
+drivers:
+  - name: opcua
+  - name: xgt
+    allowWrite: false
+uplink:
+  tagGroups: [{name: weld, tier: realtime, tags: ["weld/*"]}]
+devices:
+  - deviceId: PLC-03
+    connector: opcua
+    endpoint: opc.tcp://plc-sim:4840
+    scanIntervalMs: 1000
+    tags:
+      - { tag: weld/current, nodeId: 'ns=3;s="DB10"."Weld"."Current"', type: Float, engUnit: A }
+  - deviceId: PLC-07
+    connector: xgt
+    endpoint: 10.20.3.17:2004
+    scanIntervalMs: 1000
+    tags:
+      - { tag: weld/current, addr: "%DW100", type: Float, engUnit: A }

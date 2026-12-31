@@ -1,0 +1,16 @@
+# 쓰기 대행 시험(S3-25): 가짜 PLC(Modbus)를 공식 modbus 드라이버 팩이 명령 영역에 쓴다. command.options.writeVia: driver + DEV_ALLOW_WRITE=true
+deviceId: PLC-03
+connector: modbus
+host: fake-plc
+port: 504
+unitId: 1
+scanIntervalMs: 1000
+tags:
+  - { tag: weld/current,    address: 100, words: 2, type: Float, engUnit: A }
+  - { tag: weld/voltage,    address: 102, words: 2, type: Float, engUnit: V }
+  - { tag: weld/current_sp, address: 104, words: 2, type: Float, engUnit: A }
+  - { tag: run/state,       address: 110, words: 2, type: Int32 }
+command:
+  base: '2000'
+  options: { writeVia: driver }
+  whitelist: [ { commandCode: 1201, tag: weld/current_sp, min: 80.0, max: 320.0 } ]

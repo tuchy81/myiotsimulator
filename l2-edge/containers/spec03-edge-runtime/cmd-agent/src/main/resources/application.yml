@@ -25,6 +25,8 @@ cmd:
   ack-timeout-ms: ${CMD_ACK_TIMEOUT_MS:2000}
   done-timeout-ms: ${CMD_DONE_TIMEOUT_MS:10000}
   readback-timeout-ms: ${CMD_READBACK_TIMEOUT_MS:2000}
+  # 쓰기 대행 허용 여부를 물어볼 수집 호스트 (%s = 드라이버 이름, INTERFACES §1.5)
+  collector-url-template: ${CMD_COLLECTOR_URL_TEMPLATE:http://collector-%s:8080}
 logging:
   level:
     org.eclipse.milo: warn

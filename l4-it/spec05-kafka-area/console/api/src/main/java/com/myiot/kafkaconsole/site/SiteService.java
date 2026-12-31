@@ -104,7 +104,7 @@ public class SiteService {
 
     // ---------- 온보딩 ----------
 
-    /** 사이트 추가: 형식 검사 → 원본(sites.yaml) → 토픽 7개 → bridge-{site} 계정·ACL (컨슈머 그룹 포함). 이미 있으면 빠진 것만 채운다. */
+    /** 사이트 추가: 형식 검사 → 원본(sites.yaml) → 사이트 토픽 8개 → bridge-{site} 계정·ACL (컨슈머 그룹 포함). 이미 있으면 빠진 것만 채운다. */
     public Map<String, Object> onboard(String site) throws Exception {
         String problem = SiteCode.problem(site, catalog.area().division());
         if (problem != null) throw ApiException.badRequest("SITE_CODE_INVALID", problem);
@@ -221,7 +221,7 @@ public class SiteService {
     /**
      * 사이트 폐기. 조건: 중지 상태, iiot.raw.{site} 유입 0. 가장 긴 보존 기간이 지나기 전이면 사유와 승인자가 있어야 한다.
      * 확인 토큰 없이 부르면 영향 범위(지워질 토픽과 레코드 수)를 409 로 돌려준다.
-     * 실행 순서: 원본(sites.yaml)에서 빼기 → 토픽 7개 삭제 → bridge-{site} ACL 삭제 → PKI 폐기 요청을 후속 조치로 기록.
+     * 실행 순서: 원본(sites.yaml)에서 빼기 → 사이트 토픽(8개) 삭제 → bridge-{site} ACL 삭제 → PKI 폐기 요청을 후속 조치로 기록.
      */
     public Map<String, Object> decommission(String site, String reason, String approver, String confirmToken,
                                             com.myiot.kafkaconsole.ops.ConfirmTokens tokens) throws Exception {
@@ -283,7 +283,7 @@ public class SiteService {
             throw new com.myiot.kafkaconsole.ops.ConfirmRequiredException("폐기 영향을 확인한 뒤 confirmToken 을 붙여 다시 요청하세요", impact, tokens.issue(opKey));
         }
         tokens.consume(confirmToken, opKey);
-        // 3. 원본을 먼저 고친다 → 토픽 7개 삭제 → 계정(ACL) 삭제
+        // 3. 원본을 먼저 고친다 → 사이트 토픽(8개) 삭제 → 계정(ACL) 삭제
         SiteList before = catalog.siteList();
         catalog.saveSites(before.without(site));
         audit.ok("CATALOG_SOURCE_EDIT", "sites.yaml", "사이트 폐기 " + site, Map.of("before", before.codes(), "after", catalog.siteList().codes()));
@@ -294,11 +294,14 @@ public class SiteService {
                 insp.deleteTopics(existing);
                 List<AclRule> mine = insp.actualAcls().stream().filter(r -> r.principal().equals(principal)).toList();
                 insp.deleteAcls(mine);
-                try {
-                    su.deleteConsumerGroups(List.of(principal)).all().get(10, TimeUnit.SECONDS);
-                    notes.add("컨슈머 그룹 " + principal + " 삭제");
-                } catch (Exception e) {
-                    // 그룹이 없으면 지울 것도 없다
+                // B03: 리더 선출 그룹 bridge-{site}-leader 도 같이 지운다
+                for (String g : List.of(principal, principal + "-leader")) {
+                    try {
+                        su.deleteConsumerGroups(List.of(g)).all().get(10, TimeUnit.SECONDS);
+                        notes.add("컨슈머 그룹 " + g + " 삭제");
+                    } catch (Exception e) {
+                        // 그룹이 없으면 지울 것도 없다
+                    }
                 }
                 for (int i = 0; i < 60; i++) {
                     Set<String> left = insp.actualTopics().stream().map(ActualTopic::name).filter(siteTopics::contains).collect(Collectors.toSet());

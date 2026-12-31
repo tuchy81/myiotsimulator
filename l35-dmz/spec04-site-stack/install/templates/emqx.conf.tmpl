@@ -24,6 +24,8 @@ api_key {
   bootstrap_file = "/opt/emqx/etc/api_keys"
 }
 
+## MQTT 5 User Property (B02 DDATA의 jid·tier): EMQX는 발행의 User Property를 MQTT 5 구독자에게 그대로 전달한다(별도 설정 없음).
+## 브리지는 MQTT 5로 구독하므로 받는다. 룰 엔진 republish·토픽 재작성은 쓰지 않는다(쓰면 User Property가 빠질 수 있다).
 mqtt {
   max_packet_size = 256KB            # 스펙 00 §5.3 메시지 크기
   session_expiry_interval = 2h

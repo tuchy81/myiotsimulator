@@ -55,6 +55,12 @@ func estExit(err error) *ExitError {
 			return exitErr(ExitToken, "등록 토큰이 없거나 만료됐거나 이미 쓰였다 (HTTP 401). 새 토큰을 받아 다시 실행한다")
 		case http.StatusForbidden:
 			return exitErr(ExitIDMismatch, "엣지 ID 가 등록값과 다르다 (HTTP 403)")
+		case http.StatusTooManyRequests:
+			msg := "인증서 갱신 횟수 제한 (HTTP 429, 엣지당 1시간 3회). 기존 인증서를 유지한다"
+			if e.RetryAfter > 0 {
+				msg += fmt.Sprintf(". %d초 뒤 다시 시도한다", e.RetryAfter)
+			}
+			return exitErr(ExitRateLimit, "%s", msg)
 		case http.StatusServiceUnavailable:
 			return exitErr(ExitPKI, "PKI 에 닿지 않는다 (HTTP 503). 5분 뒤 다시 시도한다: %s", e.Reason)
 		}
@@ -188,7 +194,7 @@ func (a *Agent) Enroll(ctx context.Context, o EnrollOpts) (already bool, err err
 	}
 	unlock, err := a.lock(true)
 	if err != nil {
-		return false, exitErr(ExitPKI, "lock: %v", err)
+		return false, err
 	}
 	st, _ := a.loadState()
 	if st == nil {
@@ -236,11 +242,29 @@ func verifyLeaf(cert *x509.Certificate, roots *x509.CertPool, cas []*x509.Certif
 	return err
 }
 
-// RenewThresholdDays: 잔여 30일 이하이면 갱신한다 (스펙 02 §6.6).
+// RenewThresholdDays: 잔여 30일 이하이면 갱신한다 (스펙 02 §6.6, renew --if-due).
 const RenewThresholdDays = 30
 
-// Renew 는 인증서를 갱신한다. force=false 면 잔여 30일 이하일 때만 한다. renewed 는 실제로 바꿨는지다.
+// RenewOpts 는 갱신 선택이다 (B14 (9)).
+type RenewOpts struct {
+	IfDue   bool   // 잔여 30일 이하일 때만 (데몬의 자동 확인)
+	Rekey   bool   // 새 키를 만들어 갱신
+	Trigger string // auto | manual
+}
+
+// Renew 는 예전 호출 형태다. force=false 면 --if-due 와 같다.
 func (a *Agent) Renew(ctx context.Context, force bool) (renewed bool, err error) {
+	trig := "manual"
+	if !force {
+		trig = "auto"
+	}
+	return a.RenewWith(ctx, RenewOpts{IfDue: !force, Trigger: trig})
+}
+
+// RenewWith 는 인증서를 갱신한다. IfDue 가 아니면 잔여일과 무관하게 지금 한다 (X13, I-16 정리).
+// 현재 인증서의 mTLS 로 simplereenroll → 검증 → 파일 교체 → uplink 재시작. 실패하면 기존 인증서·키를 그대로 둔다.
+// 429 (C20 의 엣지당 1시간 3회 제한) 는 종료 24.
+func (a *Agent) RenewWith(ctx context.Context, o RenewOpts) (renewed bool, err error) {
 	cfg, err := a.loadConfig()
 	if err != nil {
 		return false, exitErr(ExitPKI, "등록되지 않았다: %v", err)
@@ -251,7 +275,7 @@ func (a *Agent) Renew(ctx context.Context, force bool) (renewed bool, err error)
 	}
 	unlock, err := a.lock(true)
 	if err != nil {
-		return false, exitErr(ExitPKI, "lock: %v", err)
+		return false, err
 	}
 	defer unlock()
 	st, err := a.loadState()
@@ -260,11 +284,23 @@ func (a *Agent) Renew(ctx context.Context, force bool) (renewed bool, err error)
 	}
 	defer a.saveState(st)
 	st.LastCertCheckTs = a.Now().UnixMilli()
-	if !force && a.certDaysLeft(cert) > RenewThresholdDays {
+	if o.IfDue && a.certDaysLeft(cert) > RenewThresholdDays {
 		return false, nil
 	}
+	if o.Trigger == "" {
+		o.Trigger = "manual"
+	}
+	var restoreKey func()
 	fail := func(e *ExitError) (bool, error) {
+		if restoreKey != nil {
+			restoreKey()
+		}
 		st.CertRenewFailures++
+		r := state.RenewRecord{Ts: a.Now().UnixMilli(), Trigger: o.Trigger, Result: "failed", Message: e.Error()}
+		if e.Code == ExitRateLimit {
+			r.Result = "rate_limited"
+		}
+		st.AddRenew(r)
 		a.logf("인증서 갱신 실패 (%d회째): %v", st.CertRenewFailures, e)
 		return false, e
 	}
@@ -280,12 +316,24 @@ func (a *Agent) Renew(ctx context.Context, force bool) (renewed bool, err error)
 	if err != nil {
 		return fail(exitErr(ExitPKI, "%v", err))
 	}
+	newKey := key
+	if o.Rekey {
+		// 새 키. 실패하면 이전 키로 되돌린다 (개발 PEM 파일 키. TPM 은 새 핸들을 만들고 이전 핸들을 둔다)
+		prev, rerr := os.ReadFile(a.P.EdgeKey())
+		newKey, err = prov.Generate()
+		if err != nil {
+			return fail(exitErr(ExitPKI, "새 키 생성 실패: %v", err))
+		}
+		if rerr == nil {
+			restoreKey = func() { config.WriteFileAtomic(a.P.EdgeKey(), prev, 0o644) }
+		}
+	}
 	group, _ := est.CheckIdentity(cert, cfg.EdgeNodeID)
-	csr, err := est.NewCSR(key, cfg.EdgeNodeID, group)
+	csr, err := est.NewCSR(newKey, cfg.EdgeNodeID, group)
 	if err != nil {
 		return fail(exitErr(ExitPKI, "CSR: %v", err))
 	}
-	newCert, err := cl.SimpleReenroll(ctx, csr, cert, key)
+	newCert, err := cl.SimpleReenrollKey(ctx, csr, cert, key, newKey.Public())
 	if err != nil {
 		return fail(estExit(err))
 	}
@@ -293,6 +341,43 @@ func (a *Agent) Renew(ctx context.Context, force bool) (renewed bool, err error)
 		return fail(exitErr(ExitPKI, "%v", err))
 	}
 	roots, _ := a.roots()
+	cas := a.loadCAChain()
+	if err := verifyLeaf(newCert, roots, cas, a.Now()); err != nil {
+		return fail(exitErr(ExitPKI, "갱신된 인증서 검증 실패: %v", err))
+	}
+	if err := config.WriteFileAtomic(a.P.EdgeCrt(), certPEM(newCert), 0o644); err != nil {
+		return fail(exitErr(ExitPKI, "%v", err))
+	}
+	restoreKey = nil
+	st.CertRenewFailures = 0
+	st.AddRenew(state.RenewRecord{Ts: a.Now().UnixMilli(), Trigger: o.Trigger, Result: "ok", Serial: SerialHex(newCert),
+		NotAfter: newCert.NotAfter.UTC().Format(time.RFC3339)})
+	a.logf("인증서 갱신 완료: 만료 %s", newCert.NotAfter.Format(time.RFC3339))
+	a.restartService(ctx, UplinkService)
+	return true, nil
+}
+
+// restartService 는 그 서비스 컨테이너를 재시작한다. 인증서 갱신 뒤 uplink: 그동안의 메시지는 로컬 버스 큐와 저널이 지킨다 (스펙 02 §6.6).
+func (a *Agent) restartService(ctx context.Context, svc string) bool {
+	cs, err := a.Docker.Containers(ctx)
+	if err != nil {
+		return false
+	}
+	done := false
+	for _, c := range cs {
+		if c.Service == svc {
+			if err := a.Docker.Restart(ctx, c.ID); err != nil {
+				a.logf("%s 재시작 실패: %v", svc, err)
+			} else {
+				a.logf("%s 재시작", svc)
+				done = true
+			}
+		}
+	}
+	return done
+}
+
+func (a *Agent) loadCAChain() []*x509.Certificate {
 	var cas []*x509.Certificate
 	if b, err := os.ReadFile(a.P.CACrt()); err == nil {
 		for {
@@ -306,27 +391,17 @@ func (a *Agent) Renew(ctx context.Context, force bool) (renewed bool, err error)
 			}
 		}
 	}
-	if err := verifyLeaf(newCert, roots, cas, a.Now()); err != nil {
-		return fail(exitErr(ExitPKI, "갱신된 인증서 검증 실패: %v", err))
+	return cas
+}
+
+// SerialHex 는 인증서 일련번호를 "4A:1F:…" 로 쓴다.
+func SerialHex(c *x509.Certificate) string {
+	b := c.SerialNumber.Bytes()
+	parts := make([]string, len(b))
+	for i, x := range b {
+		parts[i] = fmt.Sprintf("%02X", x)
 	}
-	if err := config.WriteFileAtomic(a.P.EdgeCrt(), certPEM(newCert), 0o644); err != nil {
-		return fail(exitErr(ExitPKI, "%v", err))
-	}
-	st.CertRenewFailures = 0
-	a.logf("인증서 갱신 완료: 만료 %s", newCert.NotAfter.Format(time.RFC3339))
-	// 업링크 재시작. 그동안의 메시지는 로컬 버스 큐가 지킨다 (스펙 02 §6.6)
-	if cs, err := a.Docker.Containers(ctx); err == nil {
-		for _, c := range cs {
-			if c.Service == UplinkService {
-				if err := a.Docker.Restart(ctx, c.ID); err != nil {
-					a.logf("%s 재시작 실패: %v", UplinkService, err)
-				} else {
-					a.logf("%s 재시작", UplinkService)
-				}
-			}
-		}
-	}
-	return true, nil
+	return strings.Join(parts, ":")
 }
 
 // IsPKIUnavailable 은 503 (5분 뒤 재시도 대상) 인지 본다.

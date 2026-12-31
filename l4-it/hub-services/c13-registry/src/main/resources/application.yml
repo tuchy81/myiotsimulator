@@ -1,0 +1,31 @@
+server:
+  port: 8080
+spring:
+  application:
+    name: c13-registry
+  datasource:
+    url: ${HUB_DB_URL:jdbc:postgresql://hub-db:5432/iiot_hub?currentSchema=c13}
+    username: ${HUB_DB_USER:iiot}
+    password: ${HUB_DB_PASSWORD:dev-iiot}
+    hikari: { maximum-pool-size: 4 }
+  flyway:
+    schemas: c13
+    default-schema: c13
+management:
+  endpoints.web.exposure.include: health,prometheus
+  metrics.tags:
+    component: c13-registry
+    instance: ${HOSTNAME:local}
+hub:
+  kafka:
+    bootstrap: ${HUB_KAFKA_BOOTSTRAP:kafka-d01.hhi.local:9093}
+    auth: ${HUB_KAFKA_AUTH:mtls}
+    cert: ${HUB_KAFKA_CERT:/certs/client.crt}
+    key: ${HUB_KAFKA_KEY:/certs/client.key}
+    ca: ${HUB_KAFKA_CA:/certs/ca.crt}
+  auth:
+    users: ${HUB_USERS:admin:admin:admin,operator:operator:operator,viewer:viewer:viewer}
+    open-read: ${HUB_OPEN_READ:true}
+  c13:
+    seed-file: ${C13_SEED_FILE:/etc/iiot-hub/bindings.yaml}
+    read-only: ${C13_READ_ONLY:false}

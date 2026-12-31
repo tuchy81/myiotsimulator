@@ -1,0 +1,6 @@
+# 개발 모드 업링크 설정 예 (B02, 엣지 설정의 uplink 블록 형식). 운영은 C15가 /opt/iiot/current/render/uplink.yaml로 렌더링한다.
+uplink:
+  subscribeCmd: true
+  tagGroups:
+    - { name: weld, tier: realtime, tags: ["weld/*"] }
+    - { name: state, tier: realtime, alwaysLive: true, tags: ["run/*"] }

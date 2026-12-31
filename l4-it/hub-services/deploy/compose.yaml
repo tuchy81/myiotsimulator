@@ -1,0 +1,133 @@
+# 허브 서비스 단독 실행 (구현 사양서 B09). Kafka 영역(스펙 05, 네트워크 iiot-kafka_it)이 떠 있고 카탈로그가 적용돼 있어야 한다.
+#   docker compose -f shared/dev-pki/compose.yaml run --rm pki-init          # 인증서 (c09-ingest c11-registry c12-state c13-registry c14-sink)
+#   docker compose -f l4-it/hub-services/deploy/compose.yaml up -d --build
+# 포트: 3004 C13 · 3005 C09 · 3006 C11 · 3007 C12 · 3008 C14 (API, 컨테이너 8080). DB 는 호스트에 열지 않는다.
+# hub-stubs 와 같이 쓸 때는 stub 의 C09·C14 를 끈다: STUB_HUB_SERVICES=true STUB_C13_URL=http://c13-registry:8080 (l4-it/hub-stubs/README.md)
+name: iiot-hub
+
+x-java: &java
+  restart: unless-stopped
+  networks: [it]
+  mem_limit: 320m
+  healthcheck:
+    test: ["CMD", "curl", "-fs", "http://localhost:8080/actuator/health"]
+    interval: 15s
+    timeout: 5s
+    retries: 20
+    start_period: 30s
+
+x-env: &env
+  HUB_KAFKA_BOOTSTRAP: ${KAFKA_BOOTSTRAP:-kafka-d01.hhi.local:9093}
+  HUB_KAFKA_AUTH: ${KAFKA_AUTH:-mtls}
+  HUB_DB_USER: iiot
+  HUB_DB_PASSWORD: dev-iiot
+  HUB_USERS: admin:admin:admin,operator:operator:operator,viewer:viewer:viewer
+  JAVA_OPTS: "-Xmx192m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xss512k"
+
+services:
+  # 개발용 공용 PostgreSQL (스키마 c11·c13·c14). 시계열 제품 미정(O-10): HUB_DB_IMAGE=timescale/timescaledb:2.17.2-pg16 + C14_TIMESCALE=true 로 바꿔 볼 수 있다
+  hub-db:
+    image: ${HUB_DB_IMAGE:-postgres:16-alpine}
+    restart: unless-stopped
+    networks: [it]
+    environment:
+      POSTGRES_DB: iiot_hub
+      POSTGRES_USER: iiot
+      POSTGRES_PASSWORD: dev-iiot
+    volumes:
+      - hub-db:/var/lib/postgresql/data
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U iiot -d iiot_hub"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  c13-registry:
+    <<: *java
+    build:
+      context: ../../..
+      dockerfile: build-support/docker/java.Dockerfile
+      target: runtime
+      args: { SPEC_DIR: l4-it/hub-services, MODULE: c13-registry }
+    image: iiot/c13-registry:dev
+    depends_on: { hub-db: { condition: service_healthy } }
+    environment:
+      <<: *env
+      HUB_DB_URL: jdbc:postgresql://hub-db:5432/iiot_hub?currentSchema=c13
+      C13_SEED_FILE: /etc/iiot-hub/bindings.yaml          # 바인딩이 0건일 때만 넣는다 (B09)
+    volumes:
+      - ${PKI_DIR:-../../../shared/dev-pki/out}/kafka-clients/c13-registry:/certs:ro
+      - ../../hub-stubs/config/bindings.yaml:/etc/iiot-hub/bindings.yaml:ro
+    ports: ["${C13_PORT:-3004}:8080"]
+
+  c09-ingest:
+    <<: *java
+    build:
+      context: ../../..
+      dockerfile: build-support/docker/java.Dockerfile
+      target: runtime
+      args: { SPEC_DIR: l4-it/hub-services, MODULE: c09-ingest }
+    image: iiot/c09-ingest:dev
+    depends_on: { c13-registry: { condition: service_healthy } }
+    environment:
+      <<: *env
+      C13_URL: http://c13-registry:8080
+    volumes:
+      - ${PKI_DIR:-../../../shared/dev-pki/out}/kafka-clients/c09-ingest:/certs:ro
+    ports: ["${C09_PORT:-3005}:8080"]
+
+  c11-registry:
+    <<: *java
+    build:
+      context: ../../..
+      dockerfile: build-support/docker/java.Dockerfile
+      target: runtime
+      args: { SPEC_DIR: l4-it/hub-services, MODULE: c11-registry }
+    image: iiot/c11-registry:dev
+    depends_on: { hub-db: { condition: service_healthy } }
+    environment:
+      <<: *env
+      HUB_DB_URL: jdbc:postgresql://hub-db:5432/iiot_hub?currentSchema=c11
+    volumes:
+      - ${PKI_DIR:-../../../shared/dev-pki/out}/kafka-clients/c11-registry:/certs:ro
+    ports: ["${C11_PORT:-3006}:8080"]
+
+  c12-state:
+    <<: *java
+    build:
+      context: ../../..
+      dockerfile: build-support/docker/java.Dockerfile
+      target: runtime
+      args: { SPEC_DIR: l4-it/hub-services, MODULE: c12-state }
+    image: iiot/c12-state:dev
+    environment:
+      <<: *env
+    volumes:
+      - ${PKI_DIR:-../../../shared/dev-pki/out}/kafka-clients/c12-state:/certs:ro
+    ports: ["${C12_PORT:-3007}:8080"]
+
+  c14-sink:
+    <<: *java
+    build:
+      context: ../../..
+      dockerfile: build-support/docker/java.Dockerfile
+      target: runtime
+      args: { SPEC_DIR: l4-it/hub-services, MODULE: c14-sink }
+    image: iiot/c14-sink:dev
+    depends_on: { hub-db: { condition: service_healthy } }
+    environment:
+      <<: *env
+      HUB_DB_URL: jdbc:postgresql://hub-db:5432/iiot_hub?currentSchema=c14
+      C14_TIMESCALE: ${C14_TIMESCALE:-false}
+    volumes:
+      - ${PKI_DIR:-../../../shared/dev-pki/out}/kafka-clients/c14-sink:/certs:ro
+    ports: ["${C14_PORT:-3008}:8080"]
+
+volumes:
+  hub-db:
+
+networks:
+  it:
+    name: ${IT_NETWORK:-iiot-kafka_it}
+    external: true

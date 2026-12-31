@@ -1,0 +1,28 @@
+server:
+  port: 8080
+spring:
+  application:
+    name: collector-host
+  main:
+    banner-mode: off
+management:
+  endpoints.web.exposure.include: health,prometheus
+  endpoint.health.show-details: always
+  metrics.tags:
+    component: collector-${collector.driver}
+    instance: ${HOSTNAME:collector}
+collector:
+  # B05: 컨테이너 하나에 드라이버 하나. C15가 드라이버 템플릿으로 값을 넣는다 (INTERFACES §1.2)
+  driver: ${COLLECTOR_DRIVER}
+  driver-dir: ${COLLECTOR_DRIVER_DIR:/opt/iiot/driver}
+  config-dir: ${COLLECTOR_CONFIG_DIR:/opt/iiot/current/render/connectors}
+  allow-write: ${COLLECTOR_ALLOW_WRITE:false}
+  # 드라이버가 쓸 수 있는 유일한 경로 (tmpfs /tmp)
+  work-dir: ${COLLECTOR_WORK_DIR:/tmp/iiot-driver}
+  local-bus:
+    url: ${IIOT_LOCAL_BUS_URL:tcp://localbus:1883}
+    user: ${LOCAL_BUS_USER:c01}
+    password-file: ${LOCAL_BUS_PASSWORD_FILE:/etc/iiot-localbus/c01}
+logging:
+  level:
+    driver: info

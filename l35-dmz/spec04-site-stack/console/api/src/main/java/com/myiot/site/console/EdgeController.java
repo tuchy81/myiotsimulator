@@ -43,10 +43,34 @@ public class EdgeController {
         return edges.update(edge, b.ring(), b.org(), b.description(), b.status());
     }
 
+    /** 삭제 (admin): 살아 있는 인증서 폐기 + 브로커 세션 종료·접속 금지 뒤 등록 삭제 (I-22). */
     @DeleteMapping("/edges/{edge}")
-    public Map<String, Object> delete(@PathVariable String edge) {
-        edges.delete(edge);
-        return Map.of("ok", true);
+    public Map<String, Object> delete(@PathVariable String edge, Authentication auth) {
+        Map<String, Object> m = new java.util.LinkedHashMap<>(edges.delete(edge, auth.getName()));
+        m.put("ok", true);
+        return m;
+    }
+
+    record RevokeBody(String reason) {}
+
+    /** 등록 꾸러미 (operator, B14 (2)): 새 토큰을 담은 EnrollPack JSON 그 자체가 본문이다 (iiot-agent enroll --pack - 에 그대로 넣는다). */
+    @PostMapping("/edges/{edge}/pack")
+    public ResponseEntity<Map<String, Object>> pack(@PathVariable String edge, Authentication auth) {
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store").body(edges.pack(edge, auth.getName()));
+    }
+
+    /** 재발급 (operator): 현재 유효 인증서 폐기 + 새 꾸러미. 본문은 꾸러미, 폐기한 일련번호는 X-Revoked-Serials 헤더. */
+    @PostMapping("/edges/{edge}/reissue")
+    public ResponseEntity<Map<String, Object>> reissue(@PathVariable String edge, Authentication auth) {
+        EdgeService.Reissue r = edges.reissue(edge, auth.getName());
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .header("X-Revoked-Serials", String.join(",", r.revoked())).body(r.pack());
+    }
+
+    /** 엣지 단위 폐기 (operator): 인증서 전부 폐기 + 세션 종료 + 접속 금지. 등록은 남는다. */
+    @PostMapping("/edges/{edge}/revoke")
+    public Map<String, Object> revokeEdge(@PathVariable String edge, @RequestBody(required = false) RevokeBody b, Authentication auth) {
+        return edges.revokeEdge(edge, b == null ? null : b.reason(), auth.getName());
     }
 
     @PostMapping("/edges/{edge}/tokens")
@@ -72,14 +96,14 @@ public class EdgeController {
     @PostMapping("/edges/{edge}/config/validate")
     public EdgeConfigs.Validation validate(@PathVariable String edge, @RequestBody ConfigBody b) {
         edges.require(edge);
-        return EdgeConfigs.validate(b.yaml(), edge, props.site());
+        return edges.validateConfig(b.yaml(), edge);
     }
 
     @PostMapping("/edges/{edge}/config/import-csv")
     public Map<String, Object> importCsv(@PathVariable String edge, @RequestBody ConfigBody b) {
         edges.require(edge);
         String yaml = EdgeConfigs.importCsv(b.yaml(), b.csv());
-        EdgeConfigs.Validation v = EdgeConfigs.validate(yaml, edge, props.site());
+        EdgeConfigs.Validation v = edges.validateConfig(yaml, edge);
         return Map.of("yaml", yaml, "valid", v.valid(), "errors", v.errors());
     }
 

@@ -117,7 +117,7 @@ onMounted(async () => {
         <el-button :disabled="!result?.records.length" @click="exportAs('csv')">CSV 내보내기</el-button>
       </el-form-item>
     </el-form>
-    <div class="hint">조건을 주지 않으면 가장 최근 레코드부터 보여줍니다. 오프셋과 시간 범위는 함께 쓸 수 없습니다. raw 토픽은 같은 key 의 최신 BIRTH(iiot.device.birth.{site})로 alias 를 이름으로 바꿔 보여줍니다.</div>
+    <div class="hint">조건을 주지 않으면 가장 최근 레코드부터 보여줍니다. 오프셋과 시간 범위는 함께 쓸 수 없습니다. raw 토픽은 같은 key 의 최신 BIRTH(iiot.device.birth.{site})로 alias 를 이름으로 바꿔 보여줍니다. jid·tier 는 B02 업링크 신뢰성 헤더(저널 행 번호 범위, live/backfill)입니다. std 토픽은 헤더 contentType 이 Protobuf 이면 Protobuf StdRecord 로 풉니다.</div>
     <el-alert v-if="error" :title="error" type="error" :closable="false" style="margin-top: 10px" />
   </div>
 
@@ -171,6 +171,10 @@ onMounted(async () => {
       <el-table-column label="key" min-width="200"><template #default="{ row }"><span class="mono">{{ row.key }}</span></template></el-table-column>
       <el-table-column label="msgType" prop="msgType" width="100" />
       <el-table-column label="seq" prop="seq" width="65" />
+      <el-table-column label="jid" width="140"><template #default="{ row }"><span class="mono">{{ row.jid ?? '-' }}</span></template></el-table-column>
+      <el-table-column label="tier" width="90">
+        <template #default="{ row }"><el-tag v-if="row.tier" size="small" :type="row.tier === 'backfill' ? 'warning' : 'success'">{{ row.tier }}</el-tag><span v-else>-</span></template>
+      </el-table-column>
       <el-table-column label="brokerRecvTs" width="200"><template #default="{ row }">{{ fmtTimeMs(row.brokerRecvTs) }}</template></el-table-column>
       <el-table-column label="수집 지연" width="100"><template #default="{ row }">{{ row.collectDelayMs != null ? row.collectDelayMs + 'ms' : '-' }}</template></el-table-column>
       <el-table-column label="형식" prop="format" width="100" />

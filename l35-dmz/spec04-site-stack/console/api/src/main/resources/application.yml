@@ -41,6 +41,8 @@ console:
     health-url: ${EST_HEALTH_URL:http://est-proxy:8080/actuator/health}
     mode: ${EST_RA_MODE:pki}
     pki-url: ${EST_PKI_URL:}
+    # C20 서버 인증서를 발급한 CA (개발: dev CA = site-console 디렉터리의 ca.crt 사본). 등록 꾸러미의 raCaSha256 계산에 쓴다
+    ca-cert: ${CONSOLE_RA_CA_CERT:/certs/ca.crt}
   ext:
     admin-url: ${EXT_ADMIN_URL:http://ext-adapter:8082}
     enabled: ${EXT_ENABLED:false}
@@ -57,6 +59,10 @@ console:
   signing:
     key: ${CONSOLE_SIGN_KEY:/signing/cosign.key}
     pub: ${CONSOLE_SIGN_PUB:/signing/cosign.pub}
+  # 드라이버 카탈로그 D11 (B05): 미러의 iiot/edge-driver/* 를 읽어 서명을 이 디렉터리의 driver-sign-*.pub 로 검증한다
+  drivers:
+    trust-dir: ${CONSOLE_DRIVER_TRUST_DIR:/trust}
+    cache-ms: ${CONSOLE_DRIVER_CACHE_MS:30000}
   kafka:
     package-file: ${CONSOLE_KAFKA_PACKAGE_FILE:/etc/iiot-site/conn/bridge-conn.json}
   # 개발용 계정 user:password:role (운영: Keycloak OIDC — CONVENTIONS §6)

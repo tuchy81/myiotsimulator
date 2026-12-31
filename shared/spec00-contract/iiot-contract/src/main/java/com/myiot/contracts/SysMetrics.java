@@ -35,7 +35,23 @@ public final class SysMetrics {
     public static final String REPLAY_RATE = "replay_rate";                   // Float, 건/초
     public static final String JOURNAL_STATE = "journal_state";               // String: LIVE, HOLD, REPLAY
 
-    public static final List<String> JOURNAL_STATES = List.of("LIVE", "HOLD", "REPLAY");
+    // v1.1 (B02 업링크 신뢰성) — 기존 4종은 유지하고 신규만 추가
+    public static final String UPLINK_MODE = "uplink_mode";                         // String: S0..S3
+    public static final String SAMPLING_DIVISOR = "sampling_divisor";               // UInt32: 1, 5, 10, 60
+    public static final String JOURNAL_UNACKED = "journal_unacked";                 // UInt64
+    public static final String JOURNAL_UNSENT = "journal_unsent";                   // UInt64
+    public static final String JOURNAL_COMPLETE_UNTIL_TS = "journal_complete_until_ts"; // UInt64 (UTC ms)
+    public static final String JOURNAL_RESENT = "journal_resent";                   // UInt64
+    public static final String ACK_RTT_P95_MS = "ack_rtt_p95_ms";                   // UInt32
+    public static final String LOCALBUS_DROPPED = "localbus_dropped";               // UInt64
+    public static final String BUFFER_FULL_WARN = "buffer_full_warn";               // Boolean, 90% 경보 (X3)
+    // v1.1 (B14, B08)
+    public static final String LAST_LOCAL_OP = "last_local_op";                     // String
+    public static final String IMAGE_VER = "image_ver";                             // String
+    public static final String DEPLOYER_VER = "deployer_ver";                       // String
+
+    public static final List<String> JOURNAL_STATES = List.of("LIVE", "HOLD", "REPLAY", "CONGESTED");
+    public static final List<String> UPLINK_MODES = List.of("S0", "S1", "S2", "S3");
 
     private SysMetrics() {}
 

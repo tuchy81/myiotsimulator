@@ -13,6 +13,10 @@ public final class KafkaHeaderNames {
     public static final String BRIDGE_ID = "bridgeId";
     public static final String CONTRACT_VER = "contractVer";
     public static final String COMMAND_ID = "commandId";
+    /** B02: 저널 행 번호 범위 목록 ("1001-1050,1063"). DDATA의 MQTT 5 User Property를 그대로 옮긴다. */
+    public static final String JID = "jid";
+    /** B02: live | backfill. */
+    public static final String TIER = "tier";
 
     // DLQ 전용
     public static final String DLQ_REASON = "dlqReason";

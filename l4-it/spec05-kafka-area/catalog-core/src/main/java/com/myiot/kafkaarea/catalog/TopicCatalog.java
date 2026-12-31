@@ -71,7 +71,7 @@ public record TopicCatalog(String contractVer, List<TopicDef> shared, List<Topic
         return out;
     }
 
-    /** 사이트 하나의 토픽 7개. */
+    /** 사이트 하나의 토픽 (v1.1: 8개, B03 리더 선출 토픽 포함). */
     public List<TopicSpec> siteTopics(String site, short rf) {
         IdRules.requireNodeId(site, "site");
         List<TopicSpec> out = new ArrayList<>();

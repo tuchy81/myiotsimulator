@@ -26,9 +26,22 @@ public final class EdgeCore {
     /** 발행 통로. qos1=false면 QoS 0. */
     public interface Transport {
         void publish(String topic, byte[] payload, boolean qos1);
+
+        /** MQTT 5 User Property를 붙여 보낸다 (B02 DDATA의 jid·tier). 기본은 프로퍼티를 버린다. */
+        default void publish(String topic, byte[] payload, boolean qos1, Map<String, String> userProperties) {
+            publish(topic, payload, qos1);
+        }
     }
 
-    public record Settings(long periodMs, long rewindMs, int replayFactor, int bufferMaxSamples) {}
+    /** jid: true면 DDATA에 User Property jid·tier를 붙인다 (B02, 계약 1.1). false면 N-1(계약 1.0) 엣지처럼 보낸다. */
+    public record Settings(long periodMs, long rewindMs, int replayFactor, int bufferMaxSamples, boolean jid) {
+        public Settings(long periodMs, long rewindMs, int replayFactor, int bufferMaxSamples) {
+            this(periodMs, rewindMs, replayFactor, bufferMaxSamples, true);
+        }
+    }
+
+    /** 미확인 jid를 이만큼까지만 기억한다 (스텁은 저널이 없다: 상태 표시용). */
+    static final int UNACKED_MAX = 100_000;
 
     private record Sample(int device, long ts, long tick) {}
 
@@ -49,6 +62,12 @@ public final class EdgeCore {
     private final ArrayDeque<Sample> recent = new ArrayDeque<>();
 
     private long nbirthSent, dbirthSent, ddataSent, historicalSent, ndataSent, rebirthsReceived, dropped, seqGapsInjected;
+    // B02: jid는 엣지별 단조 증가(재사용 금지). 스텁은 저널이 없어 시작 시각(ms × 1000)에서 시작해 재시작 후에도 겹치지 않게 한다
+    private long nextJid = System.currentTimeMillis() * 1000L;
+    private final java.util.TreeSet<Long> unacked = new java.util.TreeSet<>();
+    private long jidAcked, acksReceived, lastAckTs, unackedEvicted;
+    private Boolean backfillAllowed;
+    private int backfillMaxKBps;
     private float replayRate;
     private String lastError;
     private long certNotAfterMs;
@@ -117,7 +136,7 @@ public final class EdgeCore {
             int budget = settings.replayFactor() * dn;
             Sample s;
             while (replayed < budget && (s = hold.poll()) != null) {
-                transport.publish(payloads.ddataTopic(s.device()), payloads.ddata(s.device(), s.ts(), takeSeq(), s.tick(), true), false);
+                sendDdata(s.device(), payloads.ddata(s.device(), s.ts(), takeSeq(), s.tick(), true), "backfill");
                 replayed++;
             }
             historicalSent += replayed;
@@ -125,12 +144,51 @@ public final class EdgeCore {
         }
         replayRate = replayed * 1000f / Math.max(1, settings.periodMs());
         for (int d = 0; d < dn; d++) {
-            transport.publish(payloads.ddataTopic(d), payloads.ddata(d, now, takeSeq(), tick, false), false);
+            sendDdata(d, payloads.ddata(d, now, takeSeq(), tick, false), "live");
             recent.add(new Sample(d, now, tick));
         }
         ddataSent += dn;
         while (!recent.isEmpty() && recent.peek().ts() < now - settings.rewindMs()) recent.poll();
     }
+
+    /** DDATA 1건 (QoS 0). jid 모드면 User Property jid·tier를 붙이고 미확인 집합에 넣는다. */
+    private void sendDdata(int device, byte[] payload, String tier) {
+        if (!settings.jid()) {
+            transport.publish(payloads.ddataTopic(device), payload, false);
+            return;
+        }
+        long jid = nextJid++;
+        unacked.add(jid);
+        while (unacked.size() > UNACKED_MAX) {
+            unacked.pollFirst();
+            unackedEvicted++;
+        }
+        Map<String, String> up = new LinkedHashMap<>();
+        up.put("jid", Long.toString(jid));
+        up.put("tier", tier);
+        transport.publish(payloads.ddataTopic(device), payload, false, up);
+    }
+
+    /** iiot/v1/{G}/{E}/data/ack 수신 (B02). 확인된 jid를 미확인 집합에서 지운다. */
+    public synchronized void onDataAck(com.myiot.contracts.payload.DataAck ack, long now) {
+        acksReceived++;
+        lastAckTs = now;
+        if (ack.ranges() != null) {
+            for (long[] r : ack.ranges()) {
+                var sub = unacked.subSet(r[0], true, r[1], true);
+                jidAcked += sub.size();
+                sub.clear();
+            }
+        }
+        if (ack.backfill() != null) {
+            backfillAllowed = ack.backfill().allowed();
+            backfillMaxKBps = ack.backfill().maxKBps();
+        }
+    }
+
+    public synchronized long jidUnacked() { return unacked.size(); }
+    public synchronized long jidAcked() { return jidAcked; }
+    public synchronized long acksReceived() { return acksReceived; }
 
     /** 헬스 주기마다 NDATA _sys/* (스펙 00 §5.6). */
     public synchronized void healthTick(long now) {
@@ -198,6 +256,9 @@ public final class EdgeCore {
         add(l, SysMetrics.BUFFER_OLDEST_AGE_S, DataType.UInt32, hold.isEmpty() ? 0L : Math.max(0, (now - hold.peek().ts()) / 1000));
         add(l, SysMetrics.BUFFER_DROPPED_TOTAL, DataType.UInt64, dropped);
         add(l, SysMetrics.REPLAY_RATE, DataType.Float, replayRate);
+        // B02: 버퍼(저널 흉내)에 밀린 표본 수 → 브리지 백필 허가 판단에 쓰인다. 미확인 jid 수
+        add(l, SysMetrics.JOURNAL_UNSENT, DataType.UInt64, (long) hold.size());
+        if (settings.jid()) add(l, SysMetrics.JOURNAL_UNACKED, DataType.UInt64, (long) unacked.size());
         add(l, SysMetrics.CERT_DAYS_LEFT, DataType.Int64, Math.max(0, (certNotAfterMs - now) / 86_400_000L));
         add(l, SysMetrics.CONTRACT_VER, DataType.String, ContractVersion.CURRENT);
         add(l, SysMetrics.AGENT_VER, DataType.String, "edge-stub-1.0.0");
@@ -238,6 +299,17 @@ public final class EdgeCore {
         m.put("buffered", hold.size());
         m.put("bufferDropped", dropped);
         m.put("replayRate", replayRate);
+        Map<String, Object> b02 = new LinkedHashMap<>();
+        b02.put("enabled", settings.jid());
+        b02.put("jidNext", nextJid);
+        b02.put("jidUnacked", unacked.size());
+        b02.put("jidUnackedEvicted", unackedEvicted);
+        b02.put("jidAcked", jidAcked);
+        b02.put("acksReceived", acksReceived);
+        b02.put("lastAckTs", lastAckTs == 0 ? null : lastAckTs);
+        b02.put("backfillAllowed", backfillAllowed);
+        b02.put("backfillMaxKBps", backfillMaxKBps);
+        m.put("uplink", b02);
         m.put("lastError", lastError);
         m.put("lastErrorTs", lastErrorTs == 0 ? null : lastErrorTs);
         return m;

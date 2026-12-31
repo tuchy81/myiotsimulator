@@ -1,0 +1,16 @@
+# B05 공식 드라이버 팩 (스펙 03 §5.2 Modbus TCP). 기존 collector 내장 드라이버를 옮긴 것이다.
+apiVersion: iiot/v1
+kind: EdgeDriver
+name: modbus
+version: 1.0.0
+spiVersion: "1"
+minHostVer: 2.0.0
+maker: 플랫폼 개발·운영 조직
+mode: poll
+capabilities: [read, write]
+egress:
+  - { proto: tcp, port: 502 }
+  - { proto: tcp, port: 504 }
+resources: { cpus: "0.5", memory: 512m }
+native: false
+review: { id: DRV-2027-0002, level: write }

@@ -1,0 +1,25 @@
+# hello2 번들 (번들 2.0 형식, B05): 정적 collector 서비스가 없다. collector-{name} 은 C15 가 드라이버 팩마다 템플릿으로 만든다.
+services:
+  uplink:
+    image: ${IIOT_REGISTRY}/@@IMAGE@@
+    profiles: [core]
+    command: ["sh", "-c", "echo hello uplink @@VERSION@@; touch /tmp/ready; exec sleep infinity"]
+    environment:
+      HELLO_VERSION: "@@VERSION@@"
+      IIOT_BROKER_URL: ${IIOT_BROKER_URL}
+    volumes:
+      - /etc/iiot/certs:/certs:ro
+      - /opt/iiot/current/render:/render:ro
+    tmpfs: [/tmp]
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/ready && test ! -f /tmp/hang"]
+      interval: 2s
+      timeout: 2s
+      retries: 2
+      start_period: 1s
+    restart: unless-stopped
+    stop_grace_period: 1s
+    cpus: 0.25
+    mem_limit: 32m
+networks:
+  edge-internal: {}

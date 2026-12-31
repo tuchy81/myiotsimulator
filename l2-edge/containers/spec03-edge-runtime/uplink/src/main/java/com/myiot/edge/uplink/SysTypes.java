@@ -19,6 +19,13 @@ final class SysTypes {
         TYPES.put(SysMetrics.CMD_LOCAL_ENABLED, DataType.Boolean);
         TYPES.put(SysMetrics.BUFFER_OLDEST_AGE_S, DataType.UInt32);
         TYPES.put(SysMetrics.BUFFER_DROPPED_TOTAL, DataType.UInt64);
+        // B02 (계약 1.1): 기존 4종은 그대로 두고 신규만 더한다 (아키텍처 §9.4)
+        TYPES.put(SysMetrics.UPLINK_MODE, DataType.String);
+        TYPES.put(SysMetrics.SAMPLING_DIVISOR, DataType.UInt32);
+        for (String k : new String[] {SysMetrics.JOURNAL_UNACKED, SysMetrics.JOURNAL_UNSENT, SysMetrics.JOURNAL_COMPLETE_UNTIL_TS,
+                SysMetrics.JOURNAL_RESENT, SysMetrics.LOCALBUS_DROPPED}) TYPES.put(k, DataType.UInt64);
+        TYPES.put(SysMetrics.ACK_RTT_P95_MS, DataType.UInt32);
+        TYPES.put(SysMetrics.BUFFER_FULL_WARN, DataType.Boolean);
     }
 
     private SysTypes() {}

@@ -9,7 +9,8 @@
 #   IIOT_EDGE_ID               엣지 ID (예: WELD-EDGE-012)
 #   IIOT_ENROLL_TOKEN          1회용 등록 토큰 (또는 IIOT_ENROLL_TOKEN_FILE)
 #   IIOT_AUTO_ENROLL           true 면 시작할 때 enroll 을 실행 (기본 false: 사람이 docker exec 로 실행)
-#   IIOT_SYNC_INTERVAL, IIOT_HEALTH_INTERVAL, IIOT_CERT_CHECK_INTERVAL, IIOT_HEALTH_GATE   agent.yaml 값 (enroll 때 기록)
+#   IIOT_SYNC_INTERVAL, IIOT_HEALTH_INTERVAL, IIOT_CERT_CHECK_INTERVAL, IIOT_HEALTH_GATE   agent.yaml 값 (enroll 때 기록. 게이트는 240 또는 240s)
+#   IIOT_CMD_SWITCH            로컬 명령 스위치 처음 값 (기본 disabled)
 #   IIOT_TRUST_SRC             신뢰 앵커 원본 디렉터리 (기본 /trust-src ← shared/dev-pki/out/trust 마운트)
 #   IIOT_INSECURE_REGISTRIES   추가 insecure-registry (공백 구분)
 set -eu
@@ -19,7 +20,8 @@ PLAIN=${IIOT_REGISTRY_PLAIN_HTTP:-true}
 export IIOT_REGISTRY_PLAIN_HTTP=$PLAIN
 
 mkdir -p /etc/iiot/trust /etc/iiot/certs /etc/iiot/local /opt/iiot /var/lib/iiot/agent /var/lib/iiot/buffer /run/iiot /var/log
-[ -f /etc/iiot/local/cmd-switch ] || echo enabled > /etc/iiot/local/cmd-switch
+# 로컬 명령 스위치 기본값은 꺼짐 (B14 (1), B15). 켜려면 IIOT_CMD_SWITCH=enabled 또는 `iiot-agent local cmd-switch on`
+[ -f /etc/iiot/local/cmd-switch ] || echo "${IIOT_CMD_SWITCH:-disabled}" > /etc/iiot/local/cmd-switch
 if [ -d "$TRUST_SRC" ]; then
   # 골든 이미지의 신뢰 앵커 자리. cmd-sign-*.pub 는 번들이 관리하지만 첫 기동 편의를 위해 같이 놓는다
   cp -f "$TRUST_SRC"/* /etc/iiot/trust/ 2>/dev/null || true

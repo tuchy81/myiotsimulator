@@ -1,60 +1,96 @@
 # 스펙 03. 엣지 런타임 (C01–C05, 업링크 저널)
 
 기준 문서: `docs/specs-v1.0/iiot-spec-03-edge-runtime-v1.0.md`, `iiot-spec-00-interface-contract-v1.0.md` (IF-1, IF-2, IF-3, IF-6, IF-7), `build-support/CONVENTIONS.md`.
+v2.2 추가: `docs/specs-v2.2/iiot-implementation-spec.md` B05(드라이버 팩)·B14 (8)(상태 파일), `docs/specs-v2.2/INTERFACES-v2.2.md` §1·§2, 계약 `1.1`.
 
-설비 값을 읽어 Sparkplug B로 사이트 브로커에 올리고, 검증된 명령만 설비에 쓴다. 산출물은 컨테이너 이미지 5종과 공통 배포 번들이다.
+설비 값을 읽어 Sparkplug B로 사이트 브로커에 올리고, 검증된 명령만 설비에 쓴다. 산출물은 컨테이너 이미지 5종(`iiot/collector-host` 포함), 공식 드라이버 팩 3종(`opcua`·`modbus`·`lora`), 드라이버 SDK, 공통 배포 번들 2.0.0이다.
 
 ## 1. 구성
 
 ```
 spec03-edge-runtime/
   settings.gradle.kts, build.gradle.kts   Gradle 빌드 (계약 라이브러리는 includeBuild)
-  edge-common/     서비스 공용: LocalBus(로컬 버스 클라이언트), ConnectorFiles(커넥터 설정 읽기), ModbusCodec, InternalApi
+  edge-common/     서비스 공용: LocalBus(로컬 버스 클라이언트), ConnectorFiles(커넥터 설정 읽기), ModbusCodec, InternalApi, CollectorApi,
+                   driver/(DriverLoader 격리 로더, DeviceContext 장치 설정 → SPI, WriteRoute 명령 경로 규칙)
   localbus/        C02 로컬 버스 이미지 (Mosquitto 설정, ACL, 계정 생성 entrypoint)
-  collector/       C01 수집 커넥터 (드라이버 opcua · modbus · lora, 이미지 하나)
+  collector-host/  C01 수집 호스트 (이미지 iiot/collector-host 2.0.0). 프로토콜 코드 없음: 드라이버 팩 하나를 격리 클래스 로더로 올린다 (B05)
+  drivers/         공식 드라이버 팩: cmdarea(명령 영역 핸드셰이크 공용 jar), opcua, modbus, lora → 각각 build/driver/driver.tar.gz
+  driver-sdk/      드라이버 SDK: example-driver(예제 "demo"), driver-tck(적합성 시험), driver-pack.gradle.kts(포장), pack.sh(Gradle 없이 포장)
   uplink/          C03 업링크 에이전트 + 업링크 저널 (journal/, UplinkEngine 상태 기계)
   cmd-agent/       C04 명령 에이전트 (G4Verifier, plc/Handshake, OPC UA·Modbus PlcLink, History)
   health-agent/    C05 헬스·섀도 에이전트 (SysBuilder, ShadowPolicy)
   testkit/         시험 키트: 사이트 스텁, 명령 시험 서명기, 저널 검사기, 번들 정책 검사, 가짜 PLC
     site-broker/   사이트 스텁 브로커(Mosquitto mTLS) 설정과 ACL
-  docker/          edge-java.Dockerfile(서비스 이미지), entrypoint.sh(쓰기 디렉터리 소유권 → uid 1001)
-  bundle/          공통 배포 번들 원본: bundle.yaml, compose.yaml, config/, trust/, ci/build-bundle.sh
+  docker/          edge-java.Dockerfile(서비스 이미지, test·driver-packs 단계), entrypoint.sh(쓰기 디렉터리 소유권 → uid 1001)
+  bundle/          공통 배포 번들 원본: bundle.yaml(2.0.0), compose.yaml(정적 4개), config/(driver-service.tmpl.yaml, driver-denylist.yaml), trust/, ci/build-bundle.sh
   dev/             개발 모드: compose.dev.yaml, .env.example(가짜 PLC)·.env.sim.example(시뮬레이터), 커넥터 설정 예, up.sh, smoke.sh
 ```
 
 | 서비스 | 이미지 | 프로파일 | 모듈 | 하는 일 |
 |---|---|---|---|---|
-| `localbus` | `iiot/mosquitto:dev` | `core` | `localbus/` | 1883, 서비스별 계정(c01·c03·c04·c05), 스펙 00 §4 표대로 ACL, 영속, 큐 10,000 |
-| `uplink` | `iiot/uplink-agent:dev` | `core` | `uplink` | 인증서 SAN에서 ID → 로컬 버스 구독 → 저널 → Sparkplug 전송 (LIVE·HOLD·REPLAY) |
-| `health` | `iiot/health-agent:dev` | `core` | `health-agent` | 60초마다 `local/v1/sys`, 섀도 desired 적용·reported 발행 |
-| `cmd` | `iiot/cmd-agent:dev` | `cmd` | `cmd-agent` | G4 검증 1–7, PLC 핸드셰이크, HB_EDGE, 재읽기, 이력 24시간 |
-| `collector-opcua` · `-modbus` · `-lora` | `iiot/collector:dev` | `conn-*` | `collector` | 드라이버별 수집, birth → conn → raw(변경분) |
+| `localbus` | `iiot/mosquitto:dev` | `core` | `localbus/` | 1883, 서비스별 계정(c01·c03·c04·c05) + 드라이버 계정(`c01-{name}`, C15 렌더링), 스펙 00 §4 표대로 ACL, 영속, 큐 10,000 |
+| `uplink` | `iiot/uplink-agent:dev` | `core` | `uplink` | 인증서 SAN에서 ID → 로컬 버스 구독(PUBACK은 커밋 뒤) → 저널(jid·행 상태) → Sparkplug 전송 (LIVE·HOLD·REPLAY·CONGESTED, B02 data/ack) |
+| `health` | `iiot/health-agent:dev` | `core` | `health-agent` | 60초마다 `local/v1/sys`, 섀도 desired 적용·reported 발행, 5초마다 상태 파일 `edge-status.json` |
+| `cmd` | `iiot/cmd-agent:dev` | `cmd` | `cmd-agent` | G4 검증 1–7, PLC 핸드셰이크(내장 경로) 또는 쓰기 대행(jar 드라이버), HB_EDGE, 재읽기, 이력 24시간, `cmd/alive` 1초 |
+| `collector-{name}` | `iiot/collector-host:dev` + 드라이버 팩 | (번들 밖) | `collector-host`, `drivers/{name}` | 드라이버 팩마다 하나. 운영은 C15가 `config/driver-service.tmpl.yaml`로 만든다. birth → conn → raw(변경분), 쓰기 대행 |
 | (시험 키트) | `iiot/edge-testkit:dev` | — | `testkit` | 개발 환경 전용 |
 
 모든 Java 서비스는 컨테이너 안 8080에서 `/actuator/health`(준비 전 503)와 `/actuator/prometheus`를 제공한다.
 
 ### 동작 요약
 
-- **C01**: 커넥터 설정 디렉터리에서 자기 드라이버(`COLLECTOR_DRIVER`)의 장치만 골라 장치마다 전용 스레드로 수집한다. 기동·재연결 때 `birth` → `conn(true)`, 주기마다 변경된 태그만 `raw` 1건, 끊기면 `conn(false, reason)` 뒤 1초–30초 지수 백오프. `ts`는 엣지 수신 시각이다. OPC UA는 구독(samplingInterval = scanIntervalMs), Modbus는 폴링(연속 주소 묶음), LoRa는 LNS 브로커 구독(devEUI 대문자 = device_id, 등록된 devEUI만, `ts` = LNS 수신 시각, `rssi`·`snr`·`battery` 태그, 기대 주기 × 3 무수신이면 `conn(false)`).
-- **C03**: 로컬 버스에서 받은 raw·birth·conn·sys를 모두 저널에 쓴 뒤 상태에 따라 보낸다. 명령·ACK·섀도는 저널을 거치지 않는다.
-  - 저널: `/var/lib/iiot/buffer/seg-YYYYMMDDHH.db`(UTC 1시간에 1개) + `cursor.db`. WAL, synchronous NORMAL, 1초 또는 500건마다 커밋, `retainHours` 보존, 파티션 95%(또는 개발용 `UPLINK_JOURNAL_MAX_BYTES`)를 넘으면 오래된 세그먼트부터 삭제하고 `buffer_dropped_total` 증가.
-  - LIVE: 쓰고 바로 전송. HOLD(연결 끊김·STATE offline): 쓰기만, 커서 정지. REPLAY(복귀): NBIRTH·DBIRTH → 커서를 끊긴 시각 − `rewindSeconds`로 되감음 → 새 기록은 바로, 밀린 기록은 `is_historical=true`로 (실시간 유입률 × `replayFactor`) 이하 속도로 전송. 커서는 1초마다 저장.
+- **C01 (v2.2, B05)**: 수집 호스트가 `COLLECTOR_DRIVER_DIR`(`/opt/iiot/driver`)의 `driver.yaml`을 검사(이름, spiVersion 1, minHostVer ≤ 2.0.0, native, 자원 상한 — 실패하면 기동하지 않는다)하고 `lib/*.jar`를 전용 `URLClassLoader`(부모 = SPI + JDK만 보이는 필터 로더)로 올려 `ServiceLoader<CollectorDriverFactory>`로 이름이 같은 팩토리 하나를 찾는다. 호스트는 로컬 버스 토픽·계약 JSON, 주기·백오프, 변경분 판정, 값 타입 변환을 맡고 드라이버는 프로토콜만 다룬다(`poll()` 또는 `subscribe(sink)`). 드라이버 예외(LinkageError 포함)는 그 장치의 재연결로만 처리한다. 아래 동작은 공식 팩 3종이 그대로 옮겨 온 것이다.
+- **C01 (공통)**: 커넥터 설정 디렉터리에서 자기 드라이버(`COLLECTOR_DRIVER`)의 장치만 골라 장치마다 전용 스레드로 수집한다. 기동·재연결 때 `birth` → `conn(true)`, 주기마다 변경된 태그만 `raw` 1건, 끊기면 `conn(false, reason)` 뒤 1초–30초 지수 백오프. `ts`는 엣지 수신 시각이다. OPC UA는 구독(samplingInterval = scanIntervalMs), Modbus는 폴링(연속 주소 묶음), LoRa는 LNS 브로커 구독(devEUI 대문자 = device_id, 등록된 devEUI만, `ts` = LNS 수신 시각, `rssi`·`snr`·`battery` 태그, 기대 주기 × 3 무수신이면 `conn(false)`).
+- **C03**: 로컬 버스에서 받은 raw·birth·conn·sys를 모두 저널에 쓴 뒤 상태에 따라 보낸다. 명령·ACK·섀도는 저널을 거치지 않는다. 업링크 신뢰성(B02, v2.2)은 아래 "C03 업링크 신뢰성 (B02)" 참고.
+  - 저널: `/var/lib/iiot/buffer/seg-YYYYMMDDHH.db`(UTC 1시간에 1개) + `cursor.db`(meta: jid 예약, bdSeq, 장치 정의, 누적 유실 수). WAL, synchronous NORMAL, 1초 또는 500건마다(그리고 로컬 버스 PUBACK 대기 50건 또는 100ms마다) 커밋, `retainHours` 보존, 파티션 95%(또는 개발용 `UPLINK_JOURNAL_MAX_BYTES`)를 넘으면 오래된 세그먼트부터 삭제하고 `buffer_dropped_total` 증가, 90%면 `buffer_full_warn`.
+  - LIVE: 쓰고 바로 전송. HOLD(연결 끊김·STATE offline): 쓰기만. REPLAY(복귀): NBIRTH·DBIRTH → 미송신 행을 `is_historical=true`(tier `backfill`)로 제한 속도 전송, 새 기록은 바로. CONGESTED(ack 방식에서 혼잡 단계 S1 이상 또는 송신 윈도우 포화): 실시간은 1/N 샘플만.
   - Sparkplug: NBIRTH(seq 0, bdSeq, `Node Control/Rebirth`, `_sys/*` 정의) → DBIRTH(alias, engUnit, Quality) → DDATA(alias만, 256KB 초과 시 분할) → DDEATH. NCMD Rebirth면 전부 재발행. client id `edge-{E}`, Will = NDEATH(QoS 1), 재접속 1–60초 + 지터 ±20%.
 - **C04**: `RECEIVED` → G4(1 서명·kid, 2 대상, 3 만료, 4 중복, 5 로컬 스위치, 6 화이트리스트, 7 precondition) → 스펙 00 §3.3 핸드셰이크(ACK·NAK 2초) → `EXECUTED` → 대상 태그 재읽기 → `VERIFIED` 또는 `E_READBACK`. 장치마다 직렬 실행기라 한 번에 한 명령만 실행하고, 기다리다 TTL이 지나면 `EXPIRED`. `HB_EDGE`는 장치마다 1초에 한 번.
+  - **쓰기 대행 (B05 (6), INTERFACES §1.5)**: 장치의 `connector`가 내장 3종이 아니거나(jar 드라이버, `vendor`) `command.options.writeVia: driver`면 PlcLink를 쓰지 않는다. G4 1–6 통과 → 그 드라이버의 허용 여부(수집 호스트 `/internal/stats`의 `allowWrite`·장치별 `writeProxy`, false면 `REJECTED(E_WHITELIST)`이고 `cmd/write` 0건) → 사전조건(로컬 버스 `local/v1/raw/{dev}` 최근값, 그 장치의 raw가 수집 주기 × 2보다 오래되면 `E_PRECONDITION`) → `local/v1/cmd/write/{dev}`(`CmdWrite`, writeId `{commandId}/1`, cmdSeq = `CommandArea.seqOf`, deadlineTs = 지금 + ACK 2초 + DONE 10초 + 2초) → `cmd/result` 대기 → `DONE`이면 `EXECUTED` 후 `result`를 허용오차로 판정해 `VERIFIED`/`E_READBACK`, `NAK` → `E_PLC_REJECT`(+plcReason), `TIMEOUT` → `E_PLC_TIMEOUT`, 회신 없음 → `EXPIRED`(이력 사유 `E_EXPIRED:UNCERTAIN`). `local/v1/cmd/alive`를 1초마다 QoS 0으로 낸다.
+  - 수집 호스트는 `COLLECTOR_ALLOW_WRITE=true`이고 팩이 `write`를 선언했으며 장치가 쓰기 대행 경로일 때만 그 장치의 `cmd/write`를 구독해 `driver.write()`(공식 opcua·modbus는 명령 영역 핸드셰이크 1회)로 넘기고 `cmd/result`를 낸다. 같은 writeId는 PLC에 다시 쓰지 않고 직전 결과를 다시 보낸다(장치당 최근 64건). `cmd/alive`를 3초 넘게 못 받으면 `heartbeat()`(HB_EDGE) 호출을 멈춘다.
 - **C05**: `/run/iiot/host-metrics.json`(C15) + C03 저널 지표 + `local/v1/conn` + C01 오류 수·수집 시각 + C04 스위치 상태를 모아 `local/v1/sys`로 낸다. 섀도는 `scanIntervalMs`와 `logLevel`만 적용하고 나머지 키는 `NOT_ALLOWED`로 보고한다.
+  - v2.2: 수집기는 커넥터 파일들의 `connector` 값마다 `http://collector-{connector}:8080`. `_sys/connector_ver`는 `{name}@{version}` 쉼표 목록(이름순), `_sys/last_local_op`는 `host-metrics.json`의 `lastLocalOp`(문자열이 아니면 JSON 문자열).
+  - 상태 파일 (B14 (8), INTERFACES §2): 5초마다 `/run/iiot/status/edge-status.json`(계약 `EdgeStatus`)을 임시 파일 → rename으로 쓴다. 업링크는 `/internal/stats` + `/api/uplink/status`(edgeNodeId, connected, hostOnline)를 JSON으로 읽어 B02 필드(`uplinkMode`, `journalUnacked`, `journalCompleteUntilTs`, `sentPerSec`, `lastSentTs`, `backlogRows`/`journalUnsent`)가 있으면 채우고 없으면 기본값. 명령은 C04 `/internal/stats`의 `last`.
+
+### C03 업링크 신뢰성 (B02, 계약 1.1)
+
+아키텍처 §9.4의 "권고"를 결정으로 채택했다: 시간 세그먼트는 유지하고 행 id를 `jid`로 쓴다, 세그먼트 삭제는 "보존 시간 경과 **또는** 전 행 확인", 커밋은 NORMAL·1초를 유지하되 로컬 버스 PUBACK을 커밋 뒤로 미룬다, 90% 경보를 더하고 삭제는 95%(또는 한도), 헬스 이름은 기존 4종을 두고 신규만 더한다.
+
+| 항목 | 구현 (`uplink/`) |
+|---|---|
+| `jid` | 세그먼트를 넘어 단조 증가하는 64비트 = 행 id. `cursor.db` meta `jid_reserved`에 10,000 단위로 먼저 예약(이 쓰기만 `synchronous=FULL`)하고 메모리에서 부여. 재기동하면 남은 번호를 버리고 다음 블록부터 (재사용 금지). 이전 형식 세그먼트(세그먼트마다 id 1부터 + 커서)는 처음 열 때 `state` 열을 더하고 id를 전역 번호로 다시 매긴다 |
+| 행 상태 `state` | 0 미송신, 1 송신·미확인, 2 확인(ack), 3 송신 완료·확인 불필요(커서 방식, sys, birth·conn). 부분 색인 `msg_open (id) WHERE state < 2`. 재기동하면 1 → 0 |
+| 로컬 버스 PUBACK | `AckingLocalBus`(HiveMQ manual acknowledgement, Receive Maximum 1,000 ≥ 커밋 묶음 500). 받은 메시지의 PUBACK을 `LocalAckGate`에 맡기고 저널 커밋 후크에서 보낸다. 커밋 대기 행이 없으면(명령 ACK 등) 바로. Mosquitto `max_inflight_messages`(지금 100)에서 흐름이 서지 않게 대기 50건 또는 100ms마다 커밋한다 |
+| MQTT 5 User Property | DDATA에 `jid`(범위 문자열, `JidRanges.format`, 행 1개 = DDATA 1건이라 보통 한 번호)와 `tier`(`live`·`backfill`). 256KB 분할 조각마다 같은 값. NBIRTH·DBIRTH·NDATA(_sys)에는 싣지 않는다. 샘플링으로 행의 일부만 실시간으로 보낼 때는 `jid` 없이 `tier=live`만 (행은 미송신으로 남아 백필된다) |
+| `data/ack` | `iiot/v1/{G}/{E}/data/ack` 구독(토픽마다 따로 SUBSCRIBE, N-1 사이트 ACL에서도 나머지는 붙는다). 범위 안의 행을 2로, 왕복 시간 표본(최근 60초) 기록, `backfill` 허가 저장. 다른 엣지 이름이면 무시. `uplink.subscribeCmd=false`면 `cmd/req`만 구독하지 않는다 |
+| ack 방식 / 커서 방식(N-1) | `data/ack`를 한 번이라도 받으면 ack 방식(meta `ack_capable`에 저장, 재기동 뒤에도 유지). 받은 적이 없으면 커서 방식: 보낸 행은 바로 3, 재접속 때 끊긴 시각 − `rewindSeconds` 이후의 data·sys를 0으로 되돌려 다시 보낸다 (지금까지와 같은 동작). ack 방식에서 확인 대상 송신 뒤 10분간 ack가 없으면 커서 방식으로 되돌린다 (브리지 하향) |
+| 재전송 | `ackTimeout = min(300초, max(30초, p95 × 3))`가 지난 미확인 행을 0으로 (`journal_resent` 증가). ack 방식 재접속 때는 미확인 행 전부를 바로 0으로 |
+| 송신 윈도우 | 미확인 2,000건 또는 8MB. 백필은 80%까지만(실시간 20% 예약). 가득 차면 실시간 행 전체는 보내지 않고 즉시 예외 메트릭만 `jid` 없이 보낸다 |
+| 샘플러 | (장치, 태그 그룹)별 1/N. 즉시: Boolean·String 값 변화, `quality` 변화, `alwaysLive` 그룹, DBIRTH 직후 첫 행(전체). `deferred` 그룹은 N > 1이면 실시간으로 보내지 않는다 |
+| 단계 | S0 1/1 → S1 1/5(미확인 1,000 또는 p95 2초) → S2 1/10(1,500 또는 5초) → S3 1/60(윈도우 포화 10초 지속). 상향 즉시, 하향은 30초 유지 뒤 한 단계씩. 커서 방식은 늘 S0 |
+| 백필 속도 | ack 방식이고 `backfill`이 있으면 `maxKBps` 바이트 속도(`allowed=false`면 멈춤). 없으면(또는 N-1) 실시간 유입률 × `replayFactor`(하한 1건/초) |
+| `is_historical` | 백필은 늘 true. 실시간은 송신 시점에 `현재 − 메트릭 시각 > 5초`면 true |
+| 세그먼트 삭제 | 보존 시간 경과, ack 방식이면 모든 행이 2·3인 세그먼트(쓰는 중인 것 제외), 용량 초과 시 오래된 것부터. 지운 세그먼트의 0·1 행은 `buffer_dropped_total` |
+| 지표 | `_sys/*`: 기존 `buffer_*`·`journal_state`(값에 `CONGESTED` 추가) + `uplink_mode`, `sampling_divisor`, `journal_unacked`, `journal_unsent`, `journal_complete_until_ts`, `journal_resent`, `ack_rtt_p95_ms`, `localbus_dropped`, `buffer_full_warn`. C03이 `local/v1/sys`를 NDATA로 바꿀 때 직접 채운다(C05가 아직 몰라도 나간다). `GET /internal/stats`에 같은 값(`uplinkMode`, `samplingDivisor`, `journalUnacked`, `journalUnsent`, `journalCompleteUntilTs`, `journalResent`, `ackRttP95Ms`, `localbusDropped`, `bufferFullWarn`, `ackMode`). Prometheus `iiot_uplink_*` 같은 이름 |
+| 태그 그룹 설정 | `UPLINK_SETTINGS_FILE`(기본 `/opt/iiot/current/render/uplink.yaml`): 엣지 설정의 `uplink` 블록만 담은 YAML 또는 `edge-config.yaml` 전체. 없으면 기본(명령 구독, 모든 태그 realtime). 기동 때 한 번 읽는다 |
+
+`journal_complete_until_ts`는 미송신·미확인 행 가운데 가장 오래된 수집 시각 − 1ms(없으면 현재)다. 커서 방식에서는 "확인"이 아니라 "송신" 기준이다. `localbus_dropped`는 로컬 버스에서 받았지만 저널에 쓰지 못하고 PUBACK한 메시지 수(형식 오류, BIRTH 없는 장치, 저널 쓰기 실패)다. 브로커 큐 초과(10,000건)로 Mosquitto가 버린 것은 C03이 볼 수 없다.
 
 ## 2. 빌드와 단위 시험
 
 호스트에 Gradle이 없다. 규약대로 컨테이너에서, 잠금을 잡고 한다 (컨텍스트는 저장소 루트).
 
 ```bash
-# 단위 시험 (모듈: edge-common 제외 5개)
-for m in uplink collector cmd-agent health-agent testkit; do
+# 단위 시험 (공용 Dockerfile, 모듈 하나씩)
+for m in uplink collector-host cmd-agent health-agent testkit; do
   flock /tmp/iiot-docker.lock docker build -f build-support/docker/java.Dockerfile --target test \
     --build-arg SPEC_DIR=l2-edge/containers/spec03-edge-runtime --build-arg MODULE=$m .
 done
+# 파트 Dockerfile의 test 단계: 쉼표로 여러 모듈을 한 번의 Gradle 실행으로. 드라이버 모듈의 test는 driver-tck도 돌린다
+flock /tmp/iiot-docker.lock docker build -f l2-edge/containers/spec03-edge-runtime/docker/edge-java.Dockerfile --target test \
+  --build-arg MODULE=collector-host,drivers:cmdarea,drivers:opcua,drivers:modbus,drivers:lora,driver-sdk:driver-tck,driver-sdk:example-driver .
 
-# 이미지 5종 + 시험 키트
+# 이미지 5종 + 시험 키트 + 드라이버 팩 (out/drivers/{opcua,modbus,lora,demo}/{driver.tar.gz,pack/,tck-report.txt})
 l2-edge/containers/spec03-edge-runtime/bundle/ci/build-bundle.sh build
 ```
 
@@ -62,12 +98,24 @@ l2-edge/containers/spec03-edge-runtime/bundle/ci/build-bundle.sh build
 
 | 단위 시험 | 내용 |
 |---|---|
-| `uplink` `JournalTest` | 시간별 세그먼트, 경계 넘어 읽기, 500건 커밋, 커서·메타 재기동 유지, 되감기, 보존 삭제, 용량 삭제와 `dropped` 누적 |
-| `uplink` `UplinkEngineTest` | STATE online 전 발행 없음, BIRTH 순서·alias·seq(순환·Rebirth 0), HOLD → REPLAY(`is_historical`, 유실·중복 0), 재접속 10초 재전송, 재전송 속도 한도, DDEATH·DBIRTH, 태그 구성 변경, NDATA, 명령·ACK 저널 우회, 재기동 복원, 256KB 분할 |
-| `collector` `CollectorTest` | 변경 감지, StatusCode → 품질, Modbus 묶음·big-endian, 커넥터 파일 읽기, birth → conn → raw 순서, LoRa 등록 devEUI·LNS 시각·무수신 감시 |
+| `uplink` `JournalTest` | 세그먼트를 넘는 jid, **재기동 뒤 jid 블록 건너뜀·재사용 없음**(세그먼트를 다 지워도), 커밋 전 행은 다른 연결에 안 보임·500건 커밋, 행 상태(송신·확인·되돌리기), 재기동 시 1 → 0, **전 행 확인 세그먼트 삭제**(ack 방식만, 쓰는 중 제외), 커서 방식 되감기(수집 시각 기준), 보존 삭제, 용량 삭제(미송신+미확인 `dropped`)·90% 경보, 이전 형식 변환 |
+| `uplink` `UplinkEngineTest` | (ack 없음 = N-1 커서 방식) STATE online 전 발행 없음, BIRTH 순서·alias·seq(순환·Rebirth 0), HOLD → REPLAY(`is_historical`, 유실·중복 0), 재접속 10초 재전송, 재전송 속도 한도, DDEATH·DBIRTH, 태그 구성 변경, NDATA, 명령·ACK 저널 우회, 재기동 복원, 256KB 분할 |
+| `uplink` `AckFlowTest` | DDATA에만 `jid`·`tier`, `_sys/*` B02 지표, `data/ack` 구독·`subscribeCmd`, **N-1: ack 없으면 커서 방식**(재전송·확인 삭제 없음), ack → 확인·왕복 시간·세그먼트 삭제, 다른 엣지 ack 무시, ack 방식 재기동 유지, **ack 시간 초과 재전송**(30초, 같은 jid, `backfill`), ackTimeout = p95×3(상한 300초), 재접속 시 미확인 즉시 재전송, 10분 무응답 → 커서 방식, **윈도우 포화 → CONGESTED·S2·S3, 즉시 예외만 jid 없이, 백필 80%, 30초마다 한 단계씩 하향**, S1 1/5 샘플·나머지 백필, 브리지 허가 속도(`allowed=false` 멈춤, KB/s), 커서 방식 ×5, 5초 넘은 실시간 행 `is_historical`, **PUBACK은 커밋 뒤(F14)**: 커밋 시점에 다른 연결에서 행이 보임, 대기 50건 즉시 커밋, 커밋 전 kill → 재전달로 유실 0 |
+| `uplink` `FlowTest` | 단계 상·하향(즉시 / 30초·한 단계씩, 대기 재시작), S3는 포화 10초 연속, 샘플러 1/N·장치별, 즉시 예외(Boolean·quality·alwaysLive·DBIRTH 직후), deferred, 태그 그룹 매칭, p95(최근 60초) |
+| `collector-host` `DriverIsolationTest` | **격리 클래스 로더**: 그 자리에서 컴파일한 드라이버 jar로 SPI는 호스트와 같은 클래스, 호스트 라이브러리(Jackson, Spring, 호스트 클래스)는 안 보임, JDK는 보임, 이름이 같은 클래스는 드라이버 사본, 호스트 클래스를 쓰는 드라이버는 `NoClassDefFoundError`, 이름이 같은 팩토리 둘·없는 이름은 거부 |
+| `collector-host` `WriteProxyTest` | **쓰기 대행**: cmd/write → driver.write → cmd/result, **같은 writeId 재실행 0·직전 결과 회신(S3-29)**, **cmd/alive 3초 감시로 heartbeat 정지·재개(S3-27)**, 기한 지난 지시·연결 없음·드라이버 예외·장치 불일치 |
+| `collector-host` `DeviceWorkerTest` | 폴링형 birth → conn → 변경분 raw(선언 타입으로 변환, 선언 안 한 태그 버림), 구독형 주기 묶음·드라이버 시각·끊김 → 재연결, 장치별 tags·tagsGood·ratePerSec, 드라이버 버그(LinkageError)도 그 장치만 |
+| `drivers:cmdarea` `CommandAreaDriverTest` | 명령 영역 핸드셰이크 5종(수락·쓰기 순서, 거부 NAK 4, 무응답 TIMEOUT, 재읽기 불일치는 결과만 넘김, SEQ 재전송 재실행 0), HB_EDGE 16비트·재연결 |
+| `drivers:opcua` `OpcUaDriverTest` + driver-tck | StatusCode → 품질, Milo 부호 없는 정수 → JDK 타입 |
+| `drivers:modbus` `ModbusDriverTest` + driver-tck | 연속 주소 묶음, 워드 규칙 벡터(edge-common ModbusCodec과 같은 값), `modbusBase` 우선, 연결 실패 DriverException |
+| `drivers:lora` `LoraDriverTest` + driver-tck | 등록 devEUI만·LNS 시각·RSSI·SNR·배터리·v3 표기, 무수신 3배 한 번만 알림, 브로커 접속 공유, 재연결 때 다음 uplink 대기, LNS 불통 DriverException |
+| `driver-sdk:driver-tck` `BytecodeScannerTest` | 금지 API(프로세스, 네이티브, 서버 소켓, exit, setAccessible) 탐지, 깨끗한 클래스 0건. `example-driver`는 driver-tck만 |
 | `cmd-agent` `CommandAgentTest` | 수락 흐름과 핸드셰이크 쓰기 순서, 사유 코드 10종, G4 검사 순서, 동시 실행 제한·EXPIRED, 가짜 PLC 인터록(NAK 4·5·9, 같은 SEQ), 신뢰 키·스위치·이력 24시간 |
-| `health-agent` `HealthAgentTest` | 지표 조립(시각 오차 반영), 없는 출처는 생략, 섀도 허용 항목 |
-| `testkit` `TestkitTest` | **번들 정책 검사(S3-16)**: `bundle/compose.yaml` 위반 0건, 규칙별 위반 감지, `compose.dev.yaml` 비포함. 명령 서명기, 저널 검사기 |
+| `cmd-agent` `DriverWritePathTest` | **쓰기 대행 단계 전이(S3-25)** RECEIVED → EXECUTED → VERIFIED와 CmdWrite 필드, **allowWrite=false → E_WHITELIST·cmd/write 0건(S3-26)**, NAK·TIMEOUT·재읽기 불일치·회신 없음 EXPIRED(UNCERTAIN), 사전조건 최근값·2×주기 신선도, `writeVia: driver`, 장치별 한 번에 하나, 로컬 버스 writeId 매칭·수집 호스트 허용 조회 캐시 |
+| `health-agent` `HealthAgentTest` | 지표 조립(시각 오차 반영), 없는 출처는 생략, 섀도 허용 항목, `connector_ver` = `{name}@{version}` 목록, `last_local_op` |
+| `health-agent` `EdgeStatusTest` | **상태 파일**: 계약 `EdgeStatus` 형식, B02 필드 유무 모두, 서비스 없음, 임시 파일 → rename(남는 파일 없음) |
+| `testkit` `TestkitTest` (B05) | bundle.yaml 2.0.0(collectorHost 다이제스트 자리 표시·`--final`), **정적 collector 없음(S3-31)**, **드라이버 서비스 템플릿이 R1–R12·INTERFACES §1.2 규칙 통과, 마운트·네트워크·권한·템플릿 액션 변조 감지** |
+| `testkit` `TestkitTest` | **번들 정책 검사(S3-16)**: `bundle/compose.yaml` 위반 0건, 규칙별 위반 감지, `compose.dev.yaml` 비포함. 명령 서명기, 저널 검사기(이전 형식 + B02 행 상태·jid 블록 건너뜀·jid 목록) |
 
 ## 3. 개발 모드 (C15 없이 실행)
 
@@ -92,11 +140,16 @@ dev/up.sh down -v
 | 커넥터 설정 | `DEV_RENDER_DIR`(`dev/render` 또는 `dev/render-fakeplc`)의 `connectors/` | `/opt/iiot/current/render/connectors` |
 | 저널 | 이름 있는 볼륨 `uplink-journal` | `/var/lib/iiot/buffer` (호스트. 진입점이 소유권을 uid 1001로 맞춘다) |
 | 호스트 지표 | `dev/run-iiot/host-metrics.json` (예시) | `/run/iiot/host-metrics.json` (C15) |
+| 상태 파일 | 볼륨 `health-status` (`dev/up.sh exec health cat /run/iiot/status/edge-status.json`) | `/run/iiot/status/edge-status.json` (C15가 읽음) |
+| 드라이버 팩 | `out/drivers/{name}/pack` (CI 빌드 결과) | `/opt/iiot/drivers/{name}/{digest}` (C15가 서명 검증 후 풂) |
 | 포트 | 8181 uplink, 8182 health, 8183 cmd, 8184 collector-opcua, 8185 사이트 스텁, 18883 스텁 브로커 | 게시 금지 |
 | 메모리 한도 | 64–320MB (개발 PC 8GB) | 스펙 03 §2 표 |
 | 설비 | `dev-fakeplc`(시험 키트 가짜 PLC, Modbus) 또는 `dev-sim`(스펙 01 시뮬레이터, OPC UA) | 실제 설비 |
 
-`dev/.env.example`의 `COMPOSE_PROFILES`로 구성을 고른다.
+`dev/.env.example`의 `COMPOSE_PROFILES`로 구성을 고른다. 수집 서비스(`collector-opcua`·`-modbus`·`-lora`·`-demo`)는 번들에 없으므로 `dev/compose.dev.yaml`이 정의한다: 이미지 `iiot/collector-host:dev`에 풀린 팩 `out/drivers/{name}/pack`(`DEV_DRIVERS_DIR`)을 `/opt/iiot/driver`로 붙이고, 계정은 기본 `c01`, 네트워크는 `edge-internal` + `edge-ot`. 팩이 없으면 `dev/up.sh up`이 멈추고 `build-bundle.sh build`를 안내한다.
+
+- 쓰기 대행(S3-25): `DEV_RENDER_DIR=../dev/render-fakeplc-proxy DEV_ALLOW_WRITE=true dev/up.sh up -d` (가짜 PLC 명령 영역을 modbus 팩이 쓴다). 연기 시험은 `SMOKE_WRITE_VIA=driver dev/smoke.sh`
+- SDK 예제: `COMPOSE_PROFILES=core,conn-demo` (장비 없이 `dev/render-demo`의 DEMO-01)
 
 - 엣지 단독(기본, `dev/.env.example`): `core,cmd,conn-modbus,dev-stub,dev-fakeplc` + `DEV_RENDER_DIR=../dev/render-fakeplc`
 - 스펙 01 시뮬레이터(`dev/.env.sim.example`, `iiot/equipment-simulator:dev`, DNS `plc-sim`): `core,cmd,conn-opcua,dev-stub,dev-sim` + `DEV_RENDER_DIR=../dev/render`. `DEV_ENV_FILE=dev/.env.sim.example dev/up.sh up -d`
@@ -121,6 +174,7 @@ Mosquitto 1개(mTLS 8883, `shared/dev-pki/out/broker`, 별칭 `mqtt.p03.local`)�
 | `GET /stats` | 엣지별 메시지 수, seq 누락 수, `is_historical` 메트릭 수, BIRTH 전 DATA 수, STATE offline 중 발행 수, 마지막 `_sys/*` |
 | `GET /messages`, `GET /acks`, `GET /shadow` | 최근 메시지, 받은 `cmd/ack`, 받은 `shadow/reported` |
 | `GET /received` | 받은 값 목록 `장치\|메트릭\|ts\|횟수\|재전송 횟수` (저널 검사기 입력) |
+| `POST /data-ack?on=false[&backfillKbps=N]` | B02: DDATA의 `jid`를 모아 1초(또는 1,000건)마다 `data/ack`(QoS 1)를 보내는 동작을 켜고 끈다 (끄면 ack 차단 F16·N-1 브리지 흉내). `backfillKbps`: 음수 = `backfill` 항목 없음, 0 = `allowed=false`. 기본 `STUB_DATA_ACK=true`, `STUB_BACKFILL_KBPS=256`. BIRTH를 받은 장치의 DDATA만 확인한다 |
 | `POST /reset` | 통계 초기화 |
 
 ### 명령 시험 서명기 (CLI)
@@ -141,7 +195,7 @@ docker run --rm -v iiot-edge_uplink-journal:/var/lib/iiot/buffer -v /tmp/receive
   iiot/edge-testkit:dev journal-inspect --dir /var/lib/iiot/buffer --received /received.txt
 ```
 
-세그먼트 안의 id 빈틈(유실), 같은 기록 반복(중복), 장치별 수집 시각 역전(순서), 커서 위치와 미전송 건수를 본다. `--received`를 주면 커서 이전의 data 기록 가운데 스텁이 받지 못한 값(유실)과 두 번 이상 받은 값(재전송 중복, 허용)을 센다. 유실이나 순서 위반이 있으면 종료 코드 1.
+세그먼트 안의 id 빈틈(유실), 같은 기록 반복(중복), 장치별 수집 시각 역전(순서), 미전송 건수(B02 형식은 `state`, 이전 형식은 커서)와 미확인·확인 건수를 본다. B02 형식에서 재기동 때의 jid 블록 건너뜀(다음 번호가 `jid % 10000 == 1`)은 유실로 세지 않는다. `--export-jids PATH`(또는 `-`)는 data 행의 jid 목록을 CSV `jid,segment,ts_ms,device,state`로 내보내고 범위 요약을 표준 오류로 낸다 (Kafka `jid` 헤더 대조용). `--received`를 주면 커서 이전의 data 기록 가운데 스텁이 받지 못한 값(유실)과 두 번 이상 받은 값(재전송 중복, 허용)을 센다. 유실이나 순서 위반이 있으면 종료 코드 1.
 
 기록 내용을 풀어서 보려면 `--dump N`을 준다. 이때는 판정을 하지 않고 기록만 보여 준다.
 
@@ -179,19 +233,35 @@ seg-2026120115#855  2026-12-01T15:13:59.769Z  kind=1(data)  device=PLC-03  103B
 ## 5. 공통 배포 번들과 CI
 
 ```bash
-REGISTRY=localhost:5000 bundle/ci/build-bundle.sh                 # build → push → assemble → check → publish
+REGISTRY=localhost:5000 bundle/ci/build-bundle.sh                 # build → push → drivers → assemble → check → publish
 REGISTRY=localhost:5000 bundle/ci/build-bundle.sh push assemble check   # 단계만 골라서
 ```
 
 | 단계 | 내용 |
 |---|---|
-| `build` | 이미지 5종과 시험 키트를 빌드 (`flock`) |
-| `push` | `$REGISTRY/iiot/<name>:<version>`으로 올리고 레지스트리가 정한 다이제스트를 `out/digests.env`에 기록 |
-| `assemble` | `out/bundle/`에 `bundle.yaml`, 다이제스트를 넣은 `compose.yaml`, `config/`, `trust/cmd-sign-*.pub`(최대 2개) |
-| `check` | `policy-check --final`, (있으면) `bundlectl policy`. 위반이면 중단 |
+| `build` | 이미지 5종(`collector-host` 포함)과 시험 키트를 빌드, 드라이버 팩 4종(공식 3 + demo)을 `--target driver-packs`로 `out/drivers/{name}/`에 꺼내고 driver-tck 결과가 PASS인지 본다 (`flock`) |
+| `push` | `$REGISTRY/iiot/<name>:<version>`(collector-host는 `collectorHost.version` 2.0.0)으로 올리고 레지스트리가 정한 다이제스트를 `out/digests.env`에 기록 |
+| `drivers` | 공식 팩 `opcua`·`modbus`·`lora`를 **드라이버 서명 키**(`driver-sign-2027.key`, 번들 키 아님)로 `bundlectl push-driver --file … --registry … --key … --ring $RING`, `bundlectl verify-driver`. `bundlectl`에 `push-driver`가 없으면(P2 B05 이전) 종료 3 |
+| `assemble` | `out/bundle/`에 `bundle.yaml`(collectorHost 다이제스트 고정), 다이제스트를 넣은 `compose.yaml`, `config/`(드라이버 템플릿·거부 목록 포함), `trust/cmd-sign-*.pub`·`trust/driver-sign-*.pub`(각각 최대 2개) |
+| `check` | `policy-check --compose … --bundle … --template config/driver-service.tmpl.yaml --final`, (있으면) `bundlectl policy`. 위반이면 중단 |
 | `publish` | `bundlectl push-bundle`로 `iiot/edge-bundle:v<version>`과 `:ring-5`에 서명해 올리고 `bundlectl verify`. 서명 키 `shared/dev-pki/out/cosign/cosign.key` |
 
-환경변수: `REGISTRY`(기본 `localhost:5000`), `RING`(기본 `ring-5`), `COSIGN_KEY`, `TRUST_DIR`, `BUNDLECTL`, `PLAIN_HTTP`(기본 1), `OUT`. `bundlectl`은 스펙 02 시험 키트의 `iiot/bundlectl:dev`를 쓴다.
+환경변수: `REGISTRY`(기본 `localhost:5000`), `RING`(기본 `ring-5`), `COSIGN_KEY`, `DRIVER_KEY`(기본 `shared/dev-pki/out/driver-sign/driver-sign-2027.key`), `TRUST_DIR`, `BUNDLECTL`, `PLAIN_HTTP`(기본 1), `OUT`. `bundlectl`은 스펙 02 시험 키트의 `iiot/bundlectl:dev`를 쓴다.
+
+### 드라이버 팩과 SDK (B05, INTERFACES §1.1)
+
+```
+driver.tar.gz  ── driver.yaml (DriverManifest), lib/*.jar (드라이버 jar + 의존 jar, SPI 제외), schema/connector.schema.json(선택), sbom.cdx.json
+```
+
+| 도구 | 사용 |
+|---|---|
+| 포장 (Gradle) | 드라이버 모듈 `build.gradle.kts`에 `apply(from = rootProject.file("driver-sdk/driver-pack.gradle.kts"))`. 입력 `src/driver/driver.yaml`, `src/driver/schema/`, `src/tck/device.yaml`. 작업 `driverPack`(→ `build/driver/driver.tar.gz`, 풀린 `build/driver/pack/`, 간단한 CycloneDX SBOM), `driverTck`(test에 묶임) |
+| 포장 (Gradle 없이) | `driver-sdk/pack.sh --manifest driver.yaml --lib <jar 디렉터리> [--schema f] [--sbom f] [--out driver.tar.gz]` |
+| 예제 | `driver-sdk/example-driver` (폴링형 `demo`: addr = sine·counter·toggle). 새 드라이버는 이것을 복사해 시작한다. SPI는 `compileOnly("com.myiot:iiot-collector-spi:1.0.0")` |
+| 적합성 시험 | `com.myiot.edge.tck.DriverTck --driver-dir <풀린 팩> [--device device.yaml] [--report f] [--host-ver 2.0.0]`. T1 driver.yaml(DriverManifestValidator), T2 lib·SPI 미포함·SBOM, T3 팩토리 1개·name·spiVersion, T4 격리(호스트 라이브러리 안 보임), T5 describe·mode, T6 connect는 성공 또는 30초 안 DriverException(성공하면 poll/subscribe 계약), T7 write 선언 ↔ write() 구현, T8 close 두 번·남은 non-daemon 스레드 없음, T9 금지 API 바이트코드 검사(드라이버 jar는 실패, 의존 jar는 경고). FAIL이 있으면 종료 1 |
+
+공식 팩: `opcua`(구독형, write, 1g), `modbus`(폴링형, write, 512m), `lora`(구독형, read, 512m), 버전 1.0.0, `minHostVer` 2.0.0. opcua·modbus의 write는 C04 내장 경로와 같은 명령 영역 핸드셰이크(`drivers/cmdarea`)이고 수집 연결과 따로 명령 영역 연결을 둔다. 세 팩의 driver-tck 결과는 7장.
 
 번들이 풀리는 곳(`/opt/iiot/current/`)을 기준으로 `compose.yaml`은 `./config/localbus/credentials/…`를 상대 경로로 마운트한다.
 
@@ -201,11 +271,11 @@ REGISTRY=localhost:5000 bundle/ci/build-bundle.sh push assemble check   # 단계
 
 | 서비스 | 환경변수 (기본값) | 마운트 |
 |---|---|---|
-| `localbus` | `LOCAL_BUS_CREDENTIALS_DIR`(`/etc/iiot-localbus`) | `/etc/iiot-localbus/{c01,c03,c04,c05}`(ro, 파일 내용 = 비밀번호), `/mosquitto/data` |
-| `uplink` | `IIOT_BROKER_URL`(필수, `mqtts://`), `IIOT_JOURNAL_RETAIN_HOURS`(72), `IIOT_JOURNAL_REPLAY_FACTOR`(5), `IIOT_JOURNAL_REWIND_SECONDS`(10), `IIOT_CONTRACT_VER`(1.0), `IIOT_LOCAL_BUS_URL`(`tcp://localbus:1883`), `UPLINK_CERT`·`UPLINK_KEY`·`UPLINK_CA`(`/etc/iiot/certs/edge.crt`·`edge.key`·`ca.crt`), `UPLINK_JOURNAL_DIR`(`/var/lib/iiot/buffer`), 시험용 `UPLINK_JOURNAL_MAX_BYTES`(0), `UPLINK_REPLAY_MIN_RATE`(1), `UPLINK_TEST_SEQ_SKIP_EVERY`(0) | `/etc/iiot/certs`(ro), `/var/lib/iiot/buffer`(rw), `/etc/iiot-localbus/c03`(ro) |
-| `health` | `IIOT_CONTRACT_VER`, `HEALTH_INTERVAL_SEC`(60), `HEALTH_HOST_METRICS`(`/run/iiot/host-metrics.json`), `HEALTH_UPLINK_URL`(`http://uplink:8080`), `HEALTH_CMD_URL`(`http://cmd:8080`), `HEALTH_COLLECTOR_URLS`(`http://collector-{opcua,modbus,lora}:8080`) | `/run/iiot`(ro), `/etc/iiot-localbus/c05`(ro) |
-| `cmd` | `CMD_EDGE_CERT`(`/etc/iiot/certs/edge.crt`), `CMD_TRUST_DIR`(`/etc/iiot/trust`), `CMD_SWITCH_FILE`(`/etc/iiot/local/cmd-switch`), `CMD_CONFIG_DIR`(`/opt/iiot/current/render/connectors`), `CMD_DATA_DIR`(`/var/lib/iiot/cmd`), `CMD_ACK_TIMEOUT_MS`(2000), `CMD_DONE_TIMEOUT_MS`(10000), `CMD_READBACK_TIMEOUT_MS`(2000) | `/etc/iiot/trust`(ro), `/etc/iiot/local`(ro, 디렉터리), `/etc/iiot/certs/edge.crt`(ro), 커넥터 설정(ro), 볼륨 `cmd-data`, `/etc/iiot-localbus/c04`(ro) |
-| `collector-*` | `COLLECTOR_DRIVER`(필수: `opcua`·`modbus`·`lora`), `COLLECTOR_CONFIG_DIR`(`/opt/iiot/current/render/connectors`), `LORA_MISS_FACTOR`(3) | 커넥터 설정(ro), `/etc/iiot-localbus/c01`(ro) |
+| `localbus` | `LOCAL_BUS_CREDENTIALS_DIR`(`/etc/iiot-localbus`), `LOCAL_BUS_RENDER_DIR`(`/etc/iiot-localbus-render`) | `/etc/iiot-localbus/{c01,c03,c04,c05}`(ro, 파일 내용 = 비밀번호), `/opt/iiot/current/render/localbus` → `/etc/iiot-localbus-render`(ro: `credentials/c01-{name}` 파일마다 계정, `acl.drivers`를 기본 ACL 뒤에 붙임 — 허용 줄만), `/mosquitto/data`, tmpfs `/mosquitto/run` |
+| `uplink` | `UPLINK_SETTINGS_FILE`(`/opt/iiot/current/render/uplink.yaml`, 없으면 기본값), `IIOT_BROKER_URL`(필수, `mqtts://`), `IIOT_JOURNAL_RETAIN_HOURS`(72), `IIOT_JOURNAL_REPLAY_FACTOR`(5), `IIOT_JOURNAL_REWIND_SECONDS`(10), `IIOT_CONTRACT_VER`(1.0), `IIOT_LOCAL_BUS_URL`(`tcp://localbus:1883`), `UPLINK_CERT`·`UPLINK_KEY`·`UPLINK_CA`(`/etc/iiot/certs/edge.crt`·`edge.key`·`ca.crt`), `UPLINK_JOURNAL_DIR`(`/var/lib/iiot/buffer`), 시험용 `UPLINK_JOURNAL_MAX_BYTES`(0), `UPLINK_REPLAY_MIN_RATE`(1), `UPLINK_TEST_SEQ_SKIP_EVERY`(0) | `/etc/iiot/certs`(ro), `/var/lib/iiot/buffer`(rw), `/etc/iiot-localbus/c03`(ro) |
+| `health` | `IIOT_CONTRACT_VER`, `HEALTH_INTERVAL_SEC`(60), `HEALTH_HOST_METRICS`(`/run/iiot/host-metrics.json`), `HEALTH_UPLINK_URL`(`http://uplink:8080`), `HEALTH_CMD_URL`(`http://cmd:8080`), `HEALTH_CONFIG_DIR`(`/opt/iiot/current/render/connectors`), `HEALTH_COLLECTOR_URL_TEMPLATE`(`http://collector-%s:8080`), `HEALTH_COLLECTOR_URLS`(더할 주소, 기본 없음), `HEALTH_STATUS_FILE`(`/run/iiot/status/edge-status.json`), `HEALTH_STATUS_INTERVAL_SEC`(5) | `/run/iiot`(ro), `/run/iiot/status`(rw), 커넥터 설정(ro), `/etc/iiot-localbus/c05`(ro), tmpfs `/tmp` |
+| `cmd` | `CMD_EDGE_CERT`(`/etc/iiot/certs/edge.crt`), `CMD_TRUST_DIR`(`/etc/iiot/trust`), `CMD_SWITCH_FILE`(`/etc/iiot/local/cmd-switch`), `CMD_CONFIG_DIR`(`/opt/iiot/current/render/connectors`), `CMD_DATA_DIR`(`/var/lib/iiot/cmd`), `CMD_ACK_TIMEOUT_MS`(2000), `CMD_DONE_TIMEOUT_MS`(10000), `CMD_READBACK_TIMEOUT_MS`(2000), `CMD_COLLECTOR_URL_TEMPLATE`(`http://collector-%s:8080`, 쓰기 대행 허용 조회) | `/etc/iiot/trust`(ro), `/etc/iiot/local`(ro, 디렉터리), `/etc/iiot/certs/edge.crt`(ro), 커넥터 설정(ro), 볼륨 `cmd-data`, `/etc/iiot-localbus/c04`(ro), tmpfs `/tmp` |
+| `collector-{name}` (템플릿) | `COLLECTOR_DRIVER`(필수, 팩 이름), `COLLECTOR_DRIVER_DIR`(`/opt/iiot/driver`), `COLLECTOR_CONFIG_DIR`(`/opt/iiot/current/render/connectors`), `LOCAL_BUS_USER`(`c01`, 템플릿은 `c01-{name}`), `COLLECTOR_ALLOW_WRITE`(false), `COLLECTOR_WORK_DIR`(`/tmp/iiot-driver`). LoRa 무수신 배수는 장치 `params.missFactor`(3) | `/opt/iiot/drivers/{name}/{digest}` → `/opt/iiot/driver`(ro), 커넥터 설정(ro), `render/localbus/credentials/c01-{name}` → `/etc/iiot-localbus/c01`(ro), tmpfs `/tmp`, `read_only`, `user 1001:1001` |
 | 사이트 스텁 | `TESTKIT_MODE=site-stub`, `STUB_BROKER_URL`, `STUB_SITE`, `STUB_STATE_INITIAL`(online), `STUB_AUTO_REBIRTH`(false), `STUB_CERT`·`STUB_KEY`·`STUB_CA`(`/pki/bridge/client.*`, `/pki/ca.crt`), `STUB_CMD_KEY`(`/pki/cmd-sign/cmd-sign-2026q4.key`) | `shared/dev-pki/out` → `/pki`(ro) |
 
 파일 형식
@@ -221,10 +291,15 @@ REGISTRY=localhost:5000 bundle/ci/build-bundle.sh push assemble check   # 단계
 네트워크: `edge-internal`(internal), `edge-ot`, `edge-uplink`. Compose 프로젝트 `iiot-edge`의 네트워크이므로 다른 스택에서는 `iiot-edge_edge-ot`, `iiot-edge_edge-uplink`를 external로 붙인다. 시뮬레이터는 `edge-ot`에 `plc-sim`, 사이트 브로커는 `edge-uplink`에 `mqtt.p03.local`로 보여야 한다 (서버 인증서 SAN 검증).
 
 edge-internal 안의 서비스 간 HTTP (`InternalApi`): `GET /internal/stats`(C05가 C03·C01·C04에서 지표 수집), `POST /internal/settings`(C05가 수집 주기·로그 수준 적용). 호스트로 게시하지 않는다.
+수집 호스트의 `/internal/stats`는 INTERFACES §1.4 형식(`CollectorApi.Stats`: service, driver, driverVer, devices[deviceId, connected, reason, lastCollectTs, tags, tagsGood, ratePerSec, errCnt]) + hostVer·allowWrite·errCount·장치별 scanIntervalMs·writeProxy. C04의 `/internal/stats`는 `CmdStatus`(기존 필드 + `last`, `proxyDevices`).
+
+- **명령 경로 선택** (`edge-common` `WriteRoute`): `command`가 있는 장치 중 connector가 내장 3종이고 `command.options.writeVia`가 `driver`가 아니면 C04 내장 경로, 그 밖은 쓰기 대행. C04와 수집 호스트가 같은 규칙을 써서 HB_EDGE를 한 곳에서만 올린다.
 
 ## 7. 수용 기준
 
 확인 방법: **단위** = 모듈 단위 시험(Docker 안 Gradle), **연기** = `dev/smoke.sh`(개발 모드 compose. 가짜 PLC(Modbus)와 스펙 01 시뮬레이터(OPC UA) 두 구성 모두 전 항목 PASS, 2026-11-30).
+
+> 아래 S3 표의 **연기** 결과는 B02 변경(2026-12-31) 전 코드에서 얻은 것이다. B02 뒤에는 단위 시험(`uplink` 47건, `testkit` 9건 통과)만 다시 돌렸고 `dev/smoke.sh`는 다시 돌리지 않았다.
 
 | # | 시험 | 구현 | 확인 |
 |---|---|---|---|
@@ -236,8 +311,8 @@ edge-internal 안의 서비스 간 HTTP (`InternalApi`): `GET /internal/stats`(C
 | S3-06 | 연결 강제 끊김 뒤 직전 10초분 재전송, 유실 0 | 예 | **확인** (연기 4b: 스텁 브로커 재시작 → `is_historical` 증가, 저널 검사기 유실 0). 단위 `reconnectResendsLastTenSecondsAsHistorical` |
 | S3-07 | seq 누락 주입 뒤 NCMD → BIRTH 재발행 | NCMD Rebirth 처리, 주입 장치 `UPLINK_TEST_SEQ_SKIP_EVERY`, 스텁 seq 누락 감지·자동 Rebirth | NCMD → NBIRTH·DBIRTH 재발행은 **확인** (연기 9, 단위). seq 누락 주입 → 자동 Rebirth의 연결 동작은 **미확인** (기능은 있으나 돌려 보지 않았다) |
 | S3-08 | `uplink` 재기동, 로컬 버스 큐로 유실 0 | 영속 세션(3,600초), 장치 정의·커서·bdSeq 복원 | **확인** (연기 4c: 재기동 뒤 LIVE, 1초 주기 태그의 수집 시각 최대 간격 1.5–2.0초, 저널 검사기 유실 0). 단위 `restartKeepsDefinitionsCursorAndBdSeq` |
-| S3-09 | 저널 기록 중 전원 차단 | WAL, 1초 커밋, 커밋 뒤 커서 저장 | **미확인** (실행하지 않음) |
-| S3-10 | 저널 파티션 가득 참 | 오래된 세그먼트 삭제, `buffer_dropped_total` | 단위로만 **확인** (`capacityDropsOldestAndCountsUnsent`, `maxBytesLimitDropsOldest`). 실제 파티션으로는 미확인 |
+| S3-09 | 저널 기록 중 전원 차단 | WAL, 1초 커밋, 로컬 버스 PUBACK은 커밋 뒤(B02), jid 예약은 FULL 동기화 | **미확인** (실행하지 않음) |
+| S3-10 | 저널 파티션 가득 참 | 오래된 세그먼트 삭제, `buffer_dropped_total` | 단위로만 **확인** (`capacityDropsOldestCountsUnsentAndUnackedAndWarnsAt90`, `maxBytesLimitDropsOldest`). 실제 파티션으로는 미확인 |
 | S3-11 | PLC 끊김 → DDEATH, 복귀 → DBIRTH | 예 | **확인** (연기 7b: 가짜 PLC 정지·시뮬레이터 `disconnect` 장애 14초. 10분이 아니다). 단위 `connLossSendsDdeathAndReturnSendsDbirth` |
 | S3-12 | 명령 수락 RECEIVED → EXECUTED → VERIFIED | 예 | **확인** (연기 6: Modbus 가짜 PLC와 OPC UA 시뮬레이터 양쪽, readback 245.0). 단위 `acceptedCommandGoesReceivedExecutedVerified` |
 | S3-13 | 명령 거부 10종, G4 실패분은 PLC에 쓰지 않음 | 예 | **확인** (연기 7: `E_SIG`×2, `E_TARGET`×2, `E_EXPIRED`, `E_DUP`, `E_WHITELIST`×2, `E_PRECONDITION`, `E_LOCAL_DISABLED`, `E_PLC_REJECT`, `E_PLC_TIMEOUT`, `E_READBACK`). "PLC에 쓰지 않음"은 단위 시험에서 가짜 PLC의 쓰기 기록으로 확인 |
@@ -249,17 +324,56 @@ edge-internal 안의 서비스 간 HTTP (`InternalApi`): `GET /internal/stats`(C
 
 그 밖에 연기 시험에서 본 것: STATE online 전 발행 0건, BIRTH 전 DATA 0건, seq 누락 0건, `_sys/*` NDATA(저널 상태·스위치·`plc_conn`), 섀도(`scanIntervalMs` 적용·`trustKeys` 거부·커넥터 주기 500ms 반영), Prometheus `iiot_uplink_*`.
 
+### B02 업링크 신뢰성 (F12–F20)
+
+확인 방법은 위와 같다. B02 항목은 **단위 시험만** 돌렸다 (2026-12-31). 개발 모드 연기(`dev/smoke.sh`)와 통합 환경에서는 아직 돌리지 않았다.
+
+| # | 시나리오 | 구현 | 확인 |
+|---|---|---|---|
+| F12 | 상위 1Mbps·300ms·손실 5% 1시간 (`tc netem`) | jid·data/ack, 윈도우, 단계 S0–S3, 샘플러, 재전송, 확정 시각 | **미확인** (netem 시험 안 함). 구성 요소는 단위(`fullWindowCongests…`, `samplingAtS1…`, `unackedRowsAreResent…`, `FlowTest`) |
+| F13 | 브리지 처리 60초 정지 | ack 시간 초과(30–300초) 재전송, 미확인은 지우지 않음 | **미확인** (브리지 P4와 연결 시험 안 함). 엣지 쪽 동작만 단위 `unackedRowsAreResentAfterAckTimeout` |
+| F14 | 커밋 전 C03 `kill -9` → 로컬 버스 재전달, 유실 0 | manual PUBACK, 커밋 후크에서 PUBACK, 영속 세션 | 단위로만 **확인** (`localPubackIsSentOnlyAfterJournalCommit`, `killBeforeCommitLosesNothingBecauseLocalBusRedelivers`: 커밋 안 한 연결을 버린 뒤 재전달). 실제 Mosquitto + `kill -9`는 **미확인** |
+| F16 | `data/ack` 5분 차단 → 시간 초과 후 재전송, 중복만 | 위와 같음. 10분 무응답이면 커서 방식으로 되돌리므로 5분 차단은 ack 방식 그대로 | 단위로만 **확인** (재전송·같은 jid). 스텁 `POST /data-ack?on=false`로 하는 연결 시험은 **미확인** |
+| F18 | 50대 동시 72시간분 백필, 동시 백필 10대 이하 | 엣지는 허가(`backfill.allowed`·`maxKBps`)를 따른다 | 엣지 쪽만 단위 **확인** (`backfillRateObeysBridgeGrant`). 사이트 단위 조정은 P4 브리지 몫, 규모 시험 **미확인** |
+| F20 | 저널 100% → 오래된 것부터 삭제, `buffer_dropped_total` 증가·경보 | 95%(또는 한도) 삭제, 미송신+미확인을 유실로 셈, 90% `buffer_full_warn` | 단위로만 **확인** (`capacityDropsOldestCountsUnsentAndUnackedAndWarnsAt90`, `maxBytesLimitDropsOldest`). 실제 파티션 **미확인** |
+| 적합성 | User Property·`data/ack` 추가 상태로 Sparkplug TCK | DDATA는 QoS 0 유지, BIRTH·NDATA에는 User Property 없음 | **미확인** (TCK 실행 안 함) |
+
+### B05 드라이버 팩 (S3-19–S3-31)
+
+확인 방법: **단위** = 모듈 단위 시험, **TCK** = 드라이버 모듈 test에 묶인 driver-tck, **연기** = `dev/smoke.sh`. C15 쪽(P2)이 아직 없으므로 C15가 하는 단계(서명 검증·풀기·렌더링·롤백)는 이 파트만으로 확인할 수 없다.
+
+| # | 시나리오 | 이 파트의 구현 | 확인 |
+|---|---|---|---|
+| S3-19 | 새 팩 게시·엣지 설정에 추가 → 번들 다이제스트 불변, `collector-{name}` 1개만 | 번들 compose에 수집 서비스 없음, 템플릿 한 문서 = 서비스 1 + 네트워크 1, 수집 호스트는 팩 하나만 | 템플릿·번들 형식은 단위 **확인** (`bundleHasNoStaticCollectorsAndDriverTemplatePassesR12`). 생성·재시작 0은 C15 몫 **미확인** |
+| S3-20 | 무서명 팩, 번들 키로 서명한 팩 → 종료 20 | CI가 드라이버 서명 키(`driver-sign-2027`)로만 서명, 번들 `trust/driver-sign-*.pub` | 검증은 C15 몫 **미확인**. `bundlectl push-driver`가 아직 없어 CI `drivers` 단계는 종료 3 |
+| S3-21 | spiVersion 불일치, minHostVer 미달 → 적용 전 거부 | 수집 호스트도 기동 때 `DriverManifestValidator`(minHostVer ≤ 2.0.0, spiVersion 1)와 팩토리 spiVersion을 보고 다르면 기동하지 않음 (2차 방어) | 호스트 쪽은 코드만, 단위 시험 없음. C15 거부는 **미확인** |
+| S3-22 | 갱신본 헬스 게이트 미통과 → 그 드라이버만 직전 버전 | 템플릿 헬스체크(기존 collector와 같음), 드라이버 예외는 그 장치만 재연결 | C15 몫 **미확인** |
+| S3-23 | 다른 장치 토픽 발행 → ACL 거부 | localbus가 `acl.drivers`의 허용 줄만 붙인다(자기 장치 raw·birth·conn·cmd/result, 와일드카드·pattern 버림), 계정 `c01-{name}` | 렌더링은 C15 몫. 병합 스크립트는 **미확인** (localbus 이미지 실행 시험 안 함) |
+| S3-24 | 자원 상한 초과, `native: true` → 거부 | 수집 호스트 기동 검사(같은 검사기), driver-tck T1 | TCK·검사기 경로만. C15 거부는 **미확인** |
+| S3-25 | 쓰기 대행 정상 흐름 RECEIVED → EXECUTED → VERIFIED, PLC 반영 | C04 대행 경로, 수집 호스트 WriteProxy, opcua·modbus `write()` = 명령 영역 핸드셰이크 | 단위 **확인** (`acceptedWriteGoesReceivedExecutedVerified`, `writeGoesToDriverAndResultIsPublished`, `acceptWritesInSpecOrderAndReturnsPlcResult`). 연기는 **미실행** (같은 PC의 다른 체크아웃 스택이 쓰는 `iiot/*:dev` 이미지를 덮어쓰지 않으려고 이미지 5종을 다시 빌드하지 않았다). `SMOKE_WRITE_VIA=driver dev/smoke.sh`로 확인할 것 |
+| S3-26 | `allowWrite: false` → C04 거부, cmd/write 0 | 수집 호스트 `allowWrite=false` → `E_WHITELIST`, 발행 없음 | 단위 **확인** (`allowWriteFalseRejectsWithoutPublishing`) |
+| S3-27 | C04 강제 종료 → 3초 안에 HB_EDGE 정지 | 수집 호스트가 `cmd/alive` 3초 감시 후 `heartbeat()` 중지 | 단위 **확인** (`heartbeatRunsOnlyWhileAliveIsFresh`). 연기 **미실행** (smoke 9c 단계) |
+| S3-28 | 다른 컨테이너의 cmd/write 발행 → ACL 거부 | 기본 ACL에서 `cmd/write` 쓰기는 c04만, 드라이버 ACL은 cmd/write 읽기만 받는다 | ACL 파일 내용만. 실행 시험 **미확인** |
+| S3-29 | 같은 writeId 재전달 → PLC 재실행 0, 직전 결과 | WriteProxy writeId 캐시(장치당 64) | 단위 **확인** (`sameWriteIdIsNotWrittenTwice`) |
+| S3-30 | 거부 목록 다이제스트 → 적용 안 함·복귀 | `config/driver-denylist.yaml`(`digests: []`) 제공 | C15 몫 **미확인** |
+| S3-31 | 기존 3종을 팩으로 옮긴 뒤 기존 기준 재통과, IF-1 | 공식 팩 opcua·modbus·lora, 번들에서 정적 collector 제거 | 단위 **확인**: 드라이버 모듈 시험(cmdarea 3, opcua 1, modbus 3, lora 3)과 driver-tck 4팩 모두 `TCK RESULT: PASS`(opcua·lora 경고 2, modbus 경고 1 — 의존 jar의 금지 API 참조와 RxJava 공용 데몬 스레드, demo 경고 0). 2026-12-31. 연기는 **미실행** (같은 PC의 다른 체크아웃 스택이 쓰는 `iiot/*:dev` 이미지를 덮어쓰지 않으려고 이미지 5종을 다시 빌드하지 않았다). 단독 실행으로 `iiot/collector-host:dev` + demo 팩을 `read_only`·uid 1001로 띄워 birth → conn → raw와 `/internal/stats`(INTERFACES §1.4 형식)를 확인했다 |
+
 ## 8. 하지 않은 것, 스펙과 다른 점
 
 ### 하지 않은 것
 
 - **TPM·PKCS#11**: 개인키는 PEM 파일(`/etc/iiot/certs/edge.key`)만 지원한다 (규약 §6). `key.ref`를 읽어 PKCS#11로 TLS를 맺는 코드는 없고, 그래서 `bundle/compose.yaml`의 `devices: /dev/tpmrm0`도 주석으로 막아 두었다 (TPM 없는 개발 호스트·dind에서는 그 매핑 때문에 컨테이너가 만들어지지 않는다). 키 파일이 없으면 C03는 기동하지 않는다.
 - **OPC UA 보안**: 보안 정책 None만 쓴다. Basic256Sha256 + 사용자 인증은 구현하지 않았다 (`security`가 `none`이 아니면 연결을 거부한다).
-- **상용 SW 연결** (스펙 03 §5.3): `vendor-*` 프로파일과 `local/vendor/#` → 계약 JSON 어댑터는 없다. C04의 대행 쓰기는 `connector: vendor` 장치에 `local/v1/cmd/write/{deviceId}`를 내고 `EXECUTED`로 끝내는 데까지만 있고, C01이 이를 받아 쓰는 쪽과 `VERIFIED` 판정은 없다.
+- **상용 SW 연결** (스펙 03 §5.3): `vendor-*` 프로파일과 `local/vendor/#` → 계약 JSON 어댑터는 없다. `connector: vendor` 장치의 명령은 v2.2부터 쓰기 대행 경로(cmd/write → cmd/result → VERIFIED)로 가지만, 받는 쪽은 jar 드라이버(수집 호스트)뿐이다.
+- **B05 C15 쪽** (P2 몫): 팩 받기·서명 검증·풀기, `render/compose.drivers.yaml`·`render/localbus/` 렌더링, 드라이버 단위 롤백, 거부 목록 적용, DOCKER-USER egress 제한. 이 파트는 템플릿·거부 목록 파일·수집 호스트·localbus 병합만 만든다. 그래서 S3-19–24·28·30은 이 파트만으로 끝까지 확인할 수 없다 (7장).
+- **B05 드라이버 jar의 slf4j 로그**: 팩 안 라이브러리(Milo, j2mod, HiveMQ)의 slf4j는 호스트 로거에 닿지 않는다(격리). 드라이버 자신의 로그는 `DriverLogger`로 호스트에 간다.
+- **driver-tck의 금지 API 검사**는 드라이버 자신의 jar만 실패로 본다. 의존 jar(Netty 등)는 setAccessible·네이티브 로드 참조가 있어 경고로만 내고 SBOM 검수에 맡긴다. 리플렉션 문자열 우회는 찾지 못한다.
+- **P1 시뮬레이터의 새 프로토콜 명령 영역 서버** (B05 (6) 마지막 줄): 새 프로토콜 드라이버가 없으므로 만들지 않았다. 공식 opcua·modbus 팩의 쓰기는 기존 명령 영역(시뮬레이터·가짜 PLC)으로 시험한다 (`writeVia: driver`).
 - **Sparkplug TCK(S3-01), 성능·장시간 시험(S3-02, S3-03, S3-05의 지연 p95)**: 실행하지 않았다 (규약 §6).
-- **전원 차단 시험(S3-09)**: 실행하지 않았다. WAL + 1초 커밋 + "세그먼트 커밋 뒤 커서 저장" 순서로 설계만 맞췄다.
+- **전원 차단 시험(S3-09)**: 실행하지 않았다. WAL + 1초 커밋 + "커밋 뒤 로컬 버스 PUBACK"(B02) 순서로 설계만 맞췄다. 커밋 전 행은 PUBACK을 받지 못했으므로 Mosquitto가 다시 보낸다 (Mosquitto 자체의 영속 저장 주기 `autosave_interval 30`은 별개).
 - **링 승격·자동 롤백**: CI는 `ring-5` 태그를 옮기는 데까지다.
 - **스키마 검사**: `bundle.yaml`은 필드 검사만 한다. JSON Schema 파일은 쓰지 않는다.
+- **B02 남은 것**: 섀도 `config.uplink`(L2 승인 대상) 적용 경로 없음 — 태그 그룹은 기동 때 파일에서만 읽는다. C15가 `render/uplink.yaml`을 렌더링하고 `bundle/compose.yaml`의 `uplink`에 마운트하는 것은 P2·번들 쪽과 맞춘 뒤 넣는다 (지금 compose는 바꾸지 않았다). 행 여러 개를 DDATA 1건에 묶는 백필 묶음 전송은 하지 않았다 (행 1개 = DDATA 1건). DDATA를 256KB로 나누면 조각마다 같은 jid가 실리므로 브리지가 첫 조각만 보고 ack하면 나머지 조각은 확인 없이 지나간다 (브리지 쪽 합의 필요, 드묾).
 - **Eclipse Tahu 라이브러리**: 쓰지 않는다. 계약 라이브러리가 Tahu의 `sparkplug_b.proto`로 만든 클래스(`org.eclipse.tahu.protobuf`)와 `SparkplugCodec`으로 인코딩한다.
 
 ### 스펙과 다르거나 스펙이 정하지 않아 정한 것
@@ -274,7 +388,11 @@ edge-internal 안의 서비스 간 HTTP (`InternalApi`): `GET /internal/stats`(C
 | 되감기 기준 | "끊기기 직전 10초"는 HOLD에 들어간 시각 − `rewindSeconds` 이후의 기록이다. 재기동 뒤에는 마지막으로 보낸 기록의 시각을 끊긴 시각으로 본다 |
 | REPLAY 중 다시 HOLD | 커서는 밀린 분량의 위치에 남는다. 그 사이 실시간으로 보낸 기록은 다음 복귀 때 `is_historical`로 한 번 더 간다 (중복 허용 원칙) |
 | 재전송 대상 | data와 sys만 다시 보낸다. 저널의 birth 정의·conn 기록은 현재 상태를 BIRTH·DEATH로 알리므로 재전송하지 않는다. 재전송 때문에 DBIRTH를 낸 장치가 지금 끊겨 있으면 재전송이 끝난 뒤 DDEATH를 낸다 |
-| `buffer_bytes` | 저널 파일 크기가 아니라 아직 보내지 않은 페이로드 바이트다 (LIVE면 0). 파일 크기는 Prometheus `iiot_uplink_journal_bytes` |
+| `buffer_bytes` | 저널 파일 크기가 아니라 미송신 + 미확인 페이로드 바이트다 (다 보냈고 다 확인됐으면 0). 파일 크기는 Prometheus `iiot_uplink_journal_bytes` |
+| B02 "상태 값" | 샘플러의 즉시 조건 "상태 값 변화"를 Boolean·String 타입 메트릭으로 정했다. Int 상태 코드(`run/state` 등)를 즉시로 보내려면 `alwaysLive` 그룹에 넣는다 |
+| B02 CONGESTED 조건 | ack 방식에서 단계가 S1 이상이거나 송신 윈도우가 가득 찼을 때. 미송신 행만 있으면 REPLAY |
+| B02 ack 방식 판정 | `data/ack`를 한 번이라도 받으면 켜고 재기동 뒤에도 유지한다. 확인 대상으로 보낸 뒤 10분 동안 ack가 없으면 꺼진다 (브리지를 1.0으로 내린 경우). 꺼진 동안 보낸 행은 확인 없이 완료(3)다 |
+| B02 왕복 p95 | 최근 512개 표본 가운데 60초 안에 들어온 것만 본다. 혼잡이 풀린 뒤 오래된 큰 값이 단계를 붙잡지 않게 |
 | 사이트 브로커 세션 | Sparkplug 3.0대로 clean start다. 엣지가 끊긴 동안의 `cmd/req`(QoS 1)는 브로커에 쌓이지 않는다 (명령은 TTL이 짧다) |
 | `quality` property | 계약 `SparkplugCodec`대로 키 `Quality`, Int32 코드(192·64·0)로 싣는다. DATA에도 항상 싣는다 |
 | NDATA의 새 메트릭 | NBIRTH에 없는 `_sys/*` 이름(새 장치의 `plc_conn/{id}` 등)이 나오면 BIRTH를 다시 낸 뒤 NDATA를 보낸다 |
@@ -287,10 +405,20 @@ edge-internal 안의 서비스 간 HTTP (`InternalApi`): `GET /internal/stats`(C
 | 이미지 Dockerfile | 공용 `java.Dockerfile` 대신 파트 안 `docker/edge-java.Dockerfile`. 진입점(`docker/entrypoint.sh`)이 root로 시작해 `/var/lib/iiot/buffer`·`/var/lib/iiot/cmd`의 소유권을 맞춘 뒤 uid 1001로 내려간다 (C15가 root로 만든 호스트 디렉터리에도 저널을 쓸 수 있게). 인자를 jar에 넘긴다 |
 | 재읽기 | 다시 읽은 대상 태그뿐 아니라 PLC가 돌려준 `CMD_RESULT`(적용 후 값)도 목표값 ± 허용오차 안이어야 `VERIFIED`다 (스펙 01의 `readbackDrift` 장애는 `CMD_RESULT`만 바꾼다) |
 | LoRa | LNS 접속은 MQTT 3.1.1, 인증 없음 또는 `mqtts` 기본 TLS. 배터리는 `object.battery`·`batteryLevel`·`bat`에서 찾는다. 수집 주기 섀도는 적용하지 않는다 |
+| B05 LoRa 동작 변화 | 팩으로 옮기면서 (1) 변경분 판정을 호스트가 하므로 같은 값의 uplink는 raw로 다시 나가지 않는다(rssi·snr처럼 바뀐 것만), (2) 무수신으로 끊긴 센서는 다음 uplink까지 `connect()`가 최대 20초 기다리고 호스트 백오프(최대 30초) 사이에는 LNS 접속을 45초 남겨 둔다, (3) LNS 브로커에 5초 안에 붙지 못하면 그 센서들은 `conn(false, "LNS broker unreachable")`다 (예전에는 기동 때 무조건 conn(true)). 무수신 배수는 환경변수 대신 장치 `params.missFactor` |
+| B05 구독형 처리 | 구독형 드라이버(opcua, lora)가 sink로 넘긴 값을 호스트가 수집 주기마다 모아 raw 1건으로 낸다. OPC UA 세션 확인(5초)은 드라이버 안의 데몬 스레드가 하고 실패하면 `sink.disconnected()` |
+| B05 명령 경로 선택 | INTERFACES §1.5의 "내장 3종이면 내장 경로"에 `command.options.writeVia: driver`를 더했다. 공식 opcua·modbus 팩의 write 구현을 시뮬레이터로 시험(S3-25)하려면 내장 connector라도 대행 경로로 보내야 하기 때문이다. 수집 호스트와 C04가 같은 규칙(`WriteRoute`)을 쓴다 |
+| B05 allowWrite 출처 | 커넥터 파일에는 `drivers[].allowWrite`가 없다. C04는 그 드라이버 수집 호스트의 `/internal/stats`(`allowWrite` = 템플릿의 `COLLECTOR_ALLOW_WRITE` ∧ 팩 write 선언, 장치별 `writeProxy`)를 5초 캐시로 본다. false → `E_WHITELIST`(cmd/write 0건), 닿지 않음 → `E_PLC_TIMEOUT`(cmd/write 0건). 실제 PLC 쓰기의 최종 차단은 로컬 버스 ACL(allowWrite일 때만 드라이버 계정에 cmd/write 읽기)이다 |
+| B05 사전조건 신선도 | raw는 변경분만 오므로 태그 단위가 아니라 장치 단위로 본다: 그 장치의 raw가 수집 주기 × 2 안에 하나라도 왔으면 각 태그의 마지막 값을 현재값으로 쓴다. 값이 하나도 바뀌지 않는 장치는 사전조건 있는 명령이 `E_PRECONDITION`이 된다 |
+| B05 쓰기 대행 기한 | `deadlineTs` = 발행 + ACK 대기(2초) + DONE 대기(10초) + 2초. 결과는 deadlineTs + 0.5초까지 기다린다. 드라이버는 기한이 지난 지시를 쓰지 않고 `TIMEOUT(DEADLINE_PASSED)`로 회신한다. writeId는 `{commandId}/1`(재시도하지 않는다) |
+| B05 수집 호스트 버전 | 이미지 `iiot/collector-host` 2.0.0(`HostVersion`). 다른 서비스의 `agentVersion`(`EdgeVersion` 1.0.0)은 그대로 두었다 (업링크와 같이 올릴 값이라 B02와 맞춰 정한다) |
+| R9 | localbus·health·cmd·드라이버 서비스는 `read_only: true` + tmpfs(`/mosquitto/run`, `/tmp`). cmd의 SQLite 네이티브 라이브러리는 noexec tmpfs를 피해 이력 볼륨(`org.sqlite.tmpdir`)에 푼다. uplink 블록은 B02 담당 몫이라 손대지 않았다 |
 
 ### 계약 라이브러리에 올릴 후보
 
-- `SysTypes`(uplink): `_sys/*` 메트릭별 Sparkplug datatype 표. 브리지·허브가 같은 표를 쓰면 좋다.
+- `SysTypes`(uplink): `_sys/*` 메트릭별 Sparkplug datatype 표. 브리지·허브가 같은 표를 쓰면 좋다. B02 신규 이름의 타입(`SysMetrics` 주석과 같다)도 넣었다.
+- `InternalApi.JournalStats`(edge-common)의 B02 필드(`uplinkMode`, `samplingDivisor`, `journalUnacked`, `journalUnsent`, `journalCompleteUntilTs`, `journalResent`, `ackRttP95Ms`, `localbusDropped`, nullable — 이전 8개 필드 생성자도 남김): 업링크는 `UplinkStats`로 같은 이름을 낸다. C05 상태 파일은 이 값을 `EdgeStatus.uplink`에 채운다. 계약 `SysMetrics` 옆에 둘 만하다.
+- jid 블록 크기 10,000과 User Property 이름 `jid`·`tier`, tier 값 `live`·`backfill`: 지금은 문자열 상수다 (`KafkaHeaderNames.JID`·`TIER`는 Kafka 헤더용).
 - 섀도 desired·reported JSON 형식 (`ShadowPolicy`의 키 `version`, `scanIntervalMs`, `logLevel`, `applied`, `rejected`).
 - `CmdAck.plcReason` 필드.
 - `CmdField`(cmd-agent): 명령 영역 필드 이름·오프셋 enum (`CommandArea`의 상수를 enum으로).
@@ -298,5 +426,6 @@ edge-internal 안의 서비스 간 HTTP (`InternalApi`): `GET /internal/stats`(C
 - `ConnectorFiles`(edge-common): `connectors/{deviceId}.yaml` 읽기 규칙 (C15가 쓰고 C01·C04가 읽는다).
 - `PolicyCheck`(testkit): 스펙 03 §2 서비스 표, 허용 `.env` 키 변수 검사, `bundle.yaml` 형식 검사. `BundlePolicy` 옆에 둘 만하다.
 - `CommandSigner.Request`(testkit): 명령 시험 서명기 입력 (P4도 쓴다).
-- `LoraUplink`(collector): ChirpStack 계열 uplink JSON 모델 (스펙 01 LNS 흉내와 공유).
+- `LoraUplink`(drivers/lora): ChirpStack 계열 uplink JSON 모델 (스펙 01 LNS 흉내와 공유).
+- B05: `CollectorApi.Stats`(수집 호스트 `/internal/stats`, INTERFACES §1.4 + hostVer·allowWrite·writeProxy), `WriteRoute`(명령 경로 규칙, `writeVia`), 명령 영역 핸드셰이크(`drivers/cmdarea`: 드라이버가 계약에 의존하지 않도록 SPI 옆 의존성 없는 jar로), `HostMetrics.lastLocalOp` 필드, C04 `/internal/stats`의 `last`(`CmdStatus`), `drivers[].allowWrite`를 커넥터 파일(또는 render의 별도 파일)로 내려 주는 형식.
 - MQTT client id 조립(`edge-{E}`)과 사이트 스텁 ACL 패턴: `Topics`에 도우미가 없다.

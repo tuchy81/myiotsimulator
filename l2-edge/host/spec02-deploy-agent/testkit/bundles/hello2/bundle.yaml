@@ -1,0 +1,11 @@
+apiVersion: iiot/v1
+kind: EdgeBundle
+version: 2.0.0
+contractVer: "1.1"
+minAgentVer: 1.1.0
+services: [uplink]
+# 수집은 드라이버 팩으로만 돈다 (B05, INTERFACES §1.2). 시험 키트는 수집 호스트 대신 hello(busybox) 이미지를 쓴다
+collectorHost:
+  image: ${IIOT_REGISTRY}/@@IMAGE@@
+  version: 2.0.0
+driverTemplate: config/driver-service.tmpl.yaml

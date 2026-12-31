@@ -1,0 +1,38 @@
+# 드라이버 서비스 템플릿 (B05 (5), INTERFACES §1.2, R12). Go text/template. C15가 드라이버마다 한 번 실행해
+# 문서 하나(services 1개 + networks 1개)를 만들고 모두 합쳐 render/compose.drivers.yaml로 쓴다. 사람이 고치지 않는다.
+# 변수: .Name .Version .Digest(hex, sha256: 없음) .HostImage .Cpus .Memory .AllowWrite(bool). .Version은 C15 상태·로그용이고 서비스에는 쓰지 않는다.
+# 드라이버가 정할 수 있는 것은 자원 한도(driver.yaml resources)뿐이다. 마운트·네트워크·권한은 여기 적힌 것만 (R12).
+services:
+  collector-{{.Name}}:
+    image: {{.HostImage}}
+    networks: [edge-internal, edge-ot-{{.Name}}]
+    restart: unless-stopped
+    cpus: {{.Cpus}}
+    mem_limit: {{.Memory}}
+    oom_score_adj: 0
+    read_only: true
+    tmpfs: [/tmp]
+    user: "1001:1001"
+    depends_on:
+      localbus: { condition: service_healthy }
+    environment:
+      COLLECTOR_DRIVER: "{{.Name}}"
+      COLLECTOR_DRIVER_DIR: /opt/iiot/driver
+      COLLECTOR_CONFIG_DIR: /opt/iiot/current/render/connectors
+      LOCAL_BUS_USER: "c01-{{.Name}}"
+      COLLECTOR_ALLOW_WRITE: "{{.AllowWrite}}"
+    volumes:
+      - /opt/iiot/drivers/{{.Name}}/{{.Digest}}:/opt/iiot/driver:ro
+      - /opt/iiot/current/render/connectors:/opt/iiot/current/render/connectors:ro
+      - /opt/iiot/current/render/localbus/credentials/c01-{{.Name}}:/etc/iiot-localbus/c01:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:8080/actuator/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 60s
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+networks:
+  edge-ot-{{.Name}}: {}

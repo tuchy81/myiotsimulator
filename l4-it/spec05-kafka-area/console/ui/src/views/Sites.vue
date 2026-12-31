@@ -85,7 +85,7 @@ async function submitAdd() {
   try {
     const r = await api.post('/sites', { site: add.site })
     add.steps = r.steps
-    ElMessage.success(`${add.site} 의 토픽 7개와 bridge-${add.site} 계정·ACL 을 만들었습니다`)
+    ElMessage.success(`${add.site} 의 토픽 8개와 bridge-${add.site} 계정·ACL 을 만들었습니다`)
     await load()
   } catch (e) {
     showError(e)
@@ -161,7 +161,7 @@ onUnmounted(() => window.clearInterval(timer))
 <template>
   <h2 class="page-title">사이트 온보딩 <span class="code">K4</span></h2>
   <div class="toolbar">
-    <span class="hint">사이트를 추가하면 사이트별 토픽 7개와 bridge-{site} 계정·ACL 을 만들고, 접속 패키지를 내보낼 수 있습니다. 첫 레코드가 iiot.raw.{site} 에 오면 "수신 중"이 됩니다.</span>
+    <span class="hint">사이트를 추가하면 사이트별 토픽 8개와 bridge-{site} 계정·ACL 을 만들고, 접속 패키지를 내보낼 수 있습니다. 첫 레코드가 iiot.raw.{site} 에 오면 "수신 중"이 됩니다.</span>
     <span class="spacer" />
     <el-button :loading="loading" @click="load">새로 고침</el-button>
     <el-button type="primary" @click="openAdd">사이트 추가</el-button>
@@ -195,7 +195,7 @@ onUnmounted(() => window.clearInterval(timer))
         </template>
       </el-table-column>
     </el-table>
-    <div class="hint" style="margin-top: 6px">사이트 폐기(admin): 중지하고 iiot.raw 유입이 0 인 사이트만. 가장 긴 보존 기간(30일)이 지나기 전이면 사유와 승인자가 필요합니다. 토픽 7개와 bridge 계정·ACL 을 지우고 사이트 목록에서 뺍니다.</div>
+    <div class="hint" style="margin-top: 6px">사이트 폐기(admin): 중지하고 iiot.raw 유입이 0 인 사이트만. 가장 긴 보존 기간(30일)이 지나기 전이면 사유와 승인자가 필요합니다. 토픽 8개와 bridge 계정·ACL 을 지우고 사이트 목록에서 뺍니다.</div>
   </div>
 
   <div v-if="followUps.length" class="section">

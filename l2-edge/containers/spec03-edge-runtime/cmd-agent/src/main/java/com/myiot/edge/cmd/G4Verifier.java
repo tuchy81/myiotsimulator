@@ -92,15 +92,25 @@ public final class G4Verifier {
         return new Verdict(c, null, null, dev, wl, tag);
     }
 
-    /** 검사 7: precondition의 태그 현재값이 equals ± tolerance 안인가. 통과하면 null, 아니면 사유 설명. */
+    /** 태그 현재값 읽기 (내장 경로는 PlcLink, 쓰기 대행 경로는 로컬 버스의 최근 수집값). */
+    @FunctionalInterface
+    public interface TagReader {
+        double read(EdgeConfig.Tag tag) throws Exception;
+    }
+
     public static String precondition(Verdict v, PlcLink plc) {
+        return precondition(v, (TagReader) plc::readTag);
+    }
+
+    /** 검사 7: precondition의 태그 현재값이 equals ± tolerance 안인가. 통과하면 null, 아니면 사유 설명. */
+    public static String precondition(Verdict v, TagReader plc) {
         CommandClaims.Precondition p = v.claims().precondition();
         if (p == null || p.tag() == null) return null;
         EdgeConfig.Tag tag = tag(v.device(), p.tag());
         if (tag == null) return "precondition tag " + p.tag() + " is not a device tag";
         if (p.equals() == null) return "precondition.equals missing";
         try {
-            double cur = plc.readTag(tag);
+            double cur = plc.read(tag);
             double tol = p.tolerance() == null ? 0 : Math.abs(p.tolerance());
             return Math.abs(cur - p.equals()) <= tol + 1e-9 ? null : p.tag() + " is " + cur + ", expected " + p.equals() + " ± " + tol;
         } catch (Exception e) {

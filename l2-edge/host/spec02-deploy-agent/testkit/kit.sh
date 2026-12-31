@@ -4,6 +4,9 @@
 #   kit.sh up                   레지스트리 + 모의 EST + 엣지 호스트 기동, hello 이미지와 번들·설정 게시
 #   kit.sh push <이름> [ring]   번들 게시: hello | hello-v2 | hello-v3 | … | bad-unsigned | bad-ports | bad-health | bad-foreign
 #   kit.sh push-config <파일>   엣지 설정 게시 (configs/ 아래 파일 이름 또는 경로). 서명 없이: NO_SIGN=1
+#   kit.sh push hello2 [ring]   번들 2.0 (드라이버 템플릿, 정적 collector 없음, B05)
+#   kit.sh push-driver <이름> <버전> [signed|unsigned|bundlekey|broken|native]   드라이버 팩 게시 (ring-25 태그도 옮긴다)
+#   kit.sh est-admin <경로?질의>  모의 EST 관리 API (예: ratelimit?reset=WELD-EDGE-012)
 #   kit.sh token <토큰> [엣지] [ttl초] [유효일수]   모의 EST 에 1회용 토큰 추가
 #   kit.sh edge <명령…>         엣지 호스트 안에서 실행 (예: kit.sh edge iiot-agent status)
 #   kit.sh bundlectl <인자…>    iiot/bundlectl:dev 를 키트 네트워크에서 실행
@@ -23,7 +26,8 @@ EDGE_CT=iiot-agent-kit-edge-host-1
 edge() { docker exec -i "$EDGE_CT" "$@"; }
 
 bundlectl() {
-  docker run --rm --network "$NET" -v "$WORK:/work" -v "$HERE/configs:/configs:ro" -v "$PKI/cosign:/keys:ro" iiot/bundlectl:dev "$@"
+  docker run --rm --network "$NET" -v "$WORK:/work" -v "$HERE/configs:/configs:ro" -v "$PKI/cosign:/keys:ro" \
+    -v "$PKI/driver-sign:/dkeys:ro" iiot/bundlectl:dev "$@"
 }
 
 est_admin() { curl -fsS --cacert "$PKI/ca.crt" -X POST "https://localhost:8444/admin/$1" >/dev/null; }
@@ -59,15 +63,20 @@ stage() {
   image=$(cat "$WORK/hello-image")
   dir=$WORK/$name
   rm -rf "$dir" && mkdir -p "$dir/trust"
-  cp -r "$HERE/bundles/hello/config" "$HERE/bundles/hello/bundle.yaml" "$dir/"
+  local src=$HERE/bundles/hello
+  case $name in hello2*) src=$HERE/bundles/hello2 ;; esac
+  cp -r "$src/config" "$dir/"
+  sed -e "s#@@IMAGE@@#$image#g" "$src/bundle.yaml" > "$dir/bundle.yaml"
   cp "$PKI"/trust/cmd-sign-*.pub "$dir/trust/"
+  # 번들 2.0: 드라이버 서명 공개키 (C15 는 드라이버 팩을 이 키로만 검증한다)
+  case $name in hello2*) cp "$PKI"/driver-sign/driver-sign-*.pub "$dir/trust/" ;; esac
   case $name in
     bad-ports) extra='    ports: ["18080:8080"]' ;;                 # R2 위반
     bad-health) health="exit 1" ;;                                 # 헬스 게이트 미통과
     bad-foreign) : ;;                                              # 아래에서 레지스트리를 바꾼다 (R1 위반)
   esac
   sed -e "s#@@IMAGE@@#$image#g" -e "s#@@VERSION@@#$version#g" -e "s#@@COLLECTOR_HEALTH@@#$health#g" \
-      -e "s#@@EXTRA@@#$extra#g" "$HERE/bundles/hello/compose.yaml.tmpl" > "$dir/compose.yaml"
+      -e "s#@@EXTRA@@#$extra#g" "$src/compose.yaml.tmpl" > "$dir/compose.yaml"
   if [ "$name" = bad-foreign ]; then
     sed -i "0,/\${IIOT_REGISTRY}\/iiot\/hello/s##docker.io/library/busybox#" "$dir/compose.yaml"
   fi
@@ -81,6 +90,37 @@ push() {
     bad-*) flags+=(--no-policy) ;;
   esac
   bundlectl push-bundle --dir "/work/$name" --ref "$REG/iiot/edge-bundle:$ring" --key /keys/cosign.key "${flags[@]}"
+}
+
+# push_driver <이름> <버전> [signed|unsigned|bundlekey|broken|native] : 드라이버 팩을 만들어 게시한다 (INTERFACES §1.1)
+push_driver() {
+  local name=$1 ver=$2 mode=${3:-signed} dir flags=(--plain-http --ring ring-25 --key /dkeys/driver-sign-2027.key) native=false
+  dir=$WORK/drv-$name-$ver
+  rm -rf "$dir" && mkdir -p "$dir/lib"
+  [ "$mode" = native ] && native=true
+  cat > "$dir/driver.yaml" <<YAML
+apiVersion: iiot/v1
+kind: EdgeDriver
+name: $name
+version: $ver
+spiVersion: "1"
+minHostVer: 2.0.0
+maker: 시험 키트
+mode: poll
+capabilities: [read]
+egress: [{proto: tcp, port: 2004}]
+resources: {cpus: "0.25", memory: 64m}
+native: $native
+review: {id: KIT-$name-$ver, level: read}
+YAML
+  echo "kit driver $name $ver" > "$dir/lib/$name-driver-$ver.jar"
+  case $mode in
+    unsigned) flags+=(--no-sign) ;;
+    bundlekey) flags=(--plain-http --ring ring-25 --key /keys/cosign.key) ;;   # 번들 키로 서명 (S3-20: 거부돼야 한다)
+    broken) echo broken > "$dir/broken" ;;                                     # 헬스 게이트 미통과 (S3-22)
+    native) flags+=(--no-validate) ;;
+  esac
+  bundlectl push-driver --dir "/work/drv-$name-$ver" --registry "$REG" "${flags[@]}"
 }
 
 push_config() {
@@ -105,11 +145,12 @@ case ${1:-} in
     ;;
   push) shift; push "$@" ;;
   push-config) shift; push_config "$@" ;;
+  push-driver) shift; push_driver "$@" ;;
   push-image) push_image ;;
   token) est_admin "tokens?token=$2&edge=${3:-$EDGE_ID}&ttl=${4:-3600}&validDays=${5:-365}" ;;
   est-admin) est_admin "$2" ;;
   edge) shift; edge "$@" ;;
   bundlectl) shift; bundlectl "$@" ;;
   down) "${DC[@]}" down -v --remove-orphans ;;
-  *) sed -n '2,12p' "$0"; exit 2 ;;
+  *) sed -n '2,15p' "$0"; exit 2 ;;
 esac

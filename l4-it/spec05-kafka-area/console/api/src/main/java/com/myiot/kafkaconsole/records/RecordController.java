@@ -51,9 +51,9 @@ public class RecordController {
     }
 
     static String csv(List<Map<String, Object>> records) {
-        StringBuilder sb = new StringBuilder("﻿topic,partition,offset,timestamp,key,msgType,seq,brokerRecvTs,collectDelayMs,size,format,headers,value\n");
+        StringBuilder sb = new StringBuilder("﻿topic,partition,offset,timestamp,key,msgType,seq,jid,tier,brokerRecvTs,collectDelayMs,size,format,headers,value\n");
         for (Map<String, Object> m : records) {
-            for (String k : List.of("topic", "partition", "offset", "timestamp", "key", "msgType", "seq", "brokerRecvTs", "collectDelayMs", "size", "format")) {
+            for (String k : List.of("topic", "partition", "offset", "timestamp", "key", "msgType", "seq", "jid", "tier", "brokerRecvTs", "collectDelayMs", "size", "format")) {
                 sb.append(cell(m.get(k))).append(',');
             }
             sb.append(cell(Json.writeString(m.get("headers")))).append(',').append(cell(Json.writeString(m.get("value")))).append('\n');

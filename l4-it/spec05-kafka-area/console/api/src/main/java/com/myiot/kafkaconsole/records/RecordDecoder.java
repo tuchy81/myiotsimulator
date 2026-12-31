@@ -62,6 +62,17 @@ public final class RecordDecoder {
             return out;
         }
         if (KafkaTopics.STD_PATTERN.matcher(topic).matches()) {
+            // v2.2 (INTERFACES §6): 허브 C09 는 Protobuf StdRecord 를 쓰고 헤더 contentType 으로 알린다. 없으면 1차 stub 의 JSON
+            String ct = headers.get(STD_CONTENT_TYPE_HEADER);
+            if (ct != null && ct.startsWith("application/x-protobuf")) {
+                try {
+                    out.put("value", stdProtoToMap(com.myiot.contracts.std.StdRecord.parseFrom(v)));
+                    out.put("format", "std-protobuf");
+                    return out;
+                } catch (Exception e) {
+                    // 아래로
+                }
+            }
             try {
                 out.put("value", Json.read(v, StdRecord.class));
                 out.put("format", "std");
@@ -82,6 +93,33 @@ public final class RecordDecoder {
         out.put("format", printable ? "text" : "base64");
         out.put("value", printable ? s : Base64.getEncoder().encodeToString(v));
         return out;
+    }
+
+    /** iiot.std 값 형식 헤더 (INTERFACES-v2.2 §6). 계약 KafkaHeaderNames 에는 아직 없다 (계약에 올릴 후보). */
+    public static final String STD_CONTENT_TYPE_HEADER = "contentType";
+
+    /** Protobuf StdRecord → JSON StdRecord 와 같은 필드 이름의 표. */
+    static Map<String, Object> stdProtoToMap(com.myiot.contracts.std.StdRecord r) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("asset_id", r.getAssetId());
+        m.put("metric_id", r.getMetricId());
+        m.put("ts_ms", r.getTsMs());
+        m.put("value", switch (r.getValueCase()) {
+            case D -> r.getD();
+            case I -> r.getI();
+            case B -> r.getB();
+            case S -> r.getS();
+            case VALUE_NOT_SET -> null;
+        });
+        m.put("quality", r.getQuality());
+        m.put("unit", r.getUnit());
+        m.put("is_historical", r.getIsHistorical());
+        m.put("site", r.getSite());
+        m.put("edge_node_id", r.getEdgeNodeId());
+        m.put("device_id", r.getDeviceId());
+        m.put("source_metric", r.getSourceMetric());
+        m.put("contract_ver", r.getContractVer());
+        return m;
     }
 
     private static boolean isSparkplugType(String t) {

@@ -1,0 +1,70 @@
+# P4 v2.2 사이트 쪽 e2e (격리 프로젝트 iiot-p4e2e, 호스트 포트를 기존 스택과 겹치지 않게)
+name: iiot-p4e2e
+services:
+  site-broker:
+    image: emqx/emqx:5.8.3
+    mem_limit: 768m
+    environment: { EMQX_NODE__COOKIE: p4e2e }
+    volumes:
+      - ${S}/render/emqx.conf:/opt/emqx/etc/emqx.conf:ro
+      - ${S}/render/acl.conf:/opt/emqx/etc/acl.conf:ro
+      - ${S}/render/api_keys:/opt/emqx/etc/api_keys:ro
+      - ${S}/pki/broker:/opt/emqx/etc/certs/site:ro
+    ports: ["28083:18083"]
+    networks: { default: { aliases: [mqtt.p03.local] } }
+    healthcheck: { test: ["CMD", "/opt/emqx/bin/emqx", "ctl", "status"], interval: 5s, timeout: 10s, retries: 30 }
+  postgres:
+    image: postgres:16-alpine
+    mem_limit: 256m
+    environment: { POSTGRES_DB: site_console, POSTGRES_USER: site, POSTGRES_PASSWORD: dev-site-db }
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U site -d site_console"], interval: 3s, timeout: 3s, retries: 30 }
+  registry:
+    image: registry:2
+    mem_limit: 128m
+    ports: ["15000:5000"]
+    networks: { default: { aliases: [harbor.p03.local] } }
+  console-api:
+    image: iiot/site-console-api:p4e2e
+    mem_limit: 512m
+    environment:
+      CONSOLE_SITE: HHI-D01-P03
+      CONSOLE_MQTT_URL: mqtts://mqtt.p03.local:8884
+      CONSOLE_EDGE_BROKER_URL: mqtts://mqtt.p03.local:8883
+      EMQX_API_URL: http://site-broker:18083/api/v5
+      EMQX_API_SECRET: dev-emqx-secret
+      EST_URL: https://est.p03.local:8443
+      EST_HEALTH_URL: http://est-proxy:8080/actuator/health
+      EST_RA_MODE: dev
+      REGISTRY_URL: http://harbor.p03.local:5000
+      REGISTRY_REF_HOST: harbor.p03.local:5000
+      CONSOLE_DRIVER_CACHE_MS: "1000"
+      JAVA_OPTS: -Xmx256m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xss512k
+    volumes:
+      - ${S}/pki/site-console:/certs:ro
+      - ${S}/pki/cosign:/signing:ro
+      - ${S}/pki/trust:/trust:ro
+      - ${S}/site.yaml:/etc/iiot-site/site.yaml
+      - ${INSTALL}/templates:/etc/iiot-site/templates:ro
+    ports: ["13081:8080"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      site-broker: { condition: service_healthy }
+    healthcheck: { test: ["CMD", "curl", "-fs", "http://localhost:8080/actuator/health"], interval: 5s, timeout: 3s, retries: 40, start_period: 20s }
+  est-proxy:
+    image: iiot/est-proxy:p4e2e
+    mem_limit: 384m
+    environment:
+      EST_SITE: HHI-D01-P03
+      EST_RA_MODE: dev
+      IIOT_INSTALL_PROFILE: dev
+      EST_DB_URL: jdbc:postgresql://postgres:5432/site_console
+      JAVA_OPTS: -Xmx192m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xss512k
+    volumes:
+      - ${S}/pki/est:/certs/est:ro
+      - ${S}/pki/ca.crt:/certs/ca/ca.crt:ro
+      - ${S}/pki/ca.key:/certs/ca/ca.key:ro
+    ports: ["18443:8443"]
+    networks: { default: { aliases: [est.p03.local] } }
+    depends_on:
+      console-api: { condition: service_healthy }
+    healthcheck: { test: ["CMD", "curl", "-fs", "http://localhost:8080/actuator/health"], interval: 5s, timeout: 3s, retries: 40, start_period: 15s }

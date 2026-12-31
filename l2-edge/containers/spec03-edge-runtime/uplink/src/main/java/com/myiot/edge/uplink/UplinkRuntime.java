@@ -7,6 +7,8 @@ import com.hivemq.client.mqtt.lifecycle.MqttClientDisconnectedContext;
 import com.hivemq.client.mqtt.lifecycle.MqttDisconnectSource;
 import com.hivemq.client.mqtt.mqtt5.Mqtt5AsyncClient;
 import com.hivemq.client.mqtt.mqtt5.lifecycle.Mqtt5ClientDisconnectedContext;
+import com.hivemq.client.mqtt.mqtt5.datatypes.Mqtt5UserProperties;
+import com.hivemq.client.mqtt.mqtt5.datatypes.Mqtt5UserPropertiesBuilder;
 import com.hivemq.client.mqtt.mqtt5.message.connect.Mqtt5Connect;
 import com.hivemq.client.mqtt.mqtt5.message.publish.Mqtt5Publish;
 import com.hivemq.client.mqtt.mqtt5.message.subscribe.Mqtt5Subscribe;
@@ -18,7 +20,6 @@ import com.myiot.contracts.Topics;
 import com.myiot.contracts.tls.CertIdentity;
 import com.myiot.contracts.tls.Pem;
 import com.myiot.contracts.tls.TlsMaterial;
-import com.myiot.edge.common.InternalApi;
 import com.myiot.edge.common.LocalBus;
 import com.myiot.edge.uplink.journal.Journal;
 import io.micrometer.core.instrument.FunctionCounter;
@@ -31,6 +32,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.cert.X509Certificate;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
@@ -72,11 +74,12 @@ public class UplinkRuntime implements HealthIndicator {
     @Value("${uplink.journal.max-bytes}") long maxBytes;
     @Value("${uplink.journal.replay-min-rate}") double replayMinRate;
     @Value("${uplink.test-seq-skip-every}") int seqSkipEvery;
+    @Value("${uplink.settings-file:}") String settingsFile;
 
     private UplinkEngine engine;
     private Journal journal;
     private Mqtt5AsyncClient broker;
-    private LocalBus local;
+    private AckingLocalBus local;
     private volatile long backoffMs = 1000;
     private volatile long currentBdSeq;
     private volatile boolean started;
@@ -98,13 +101,14 @@ public class UplinkRuntime implements HealthIndicator {
         log.info("identity from certificate SAN: group={} edge={}", id.group(), id.id());
 
         journal = new Journal(Path.of(journalDir), System::currentTimeMillis, retainHours, maxBytes, null);
-        engine = new UplinkEngine(id.group(), id.id(), this::publishUplink, (t, p, q, r) -> local.publish(t, p, r),
+        engine = new UplinkEngine(id.group(), id.id(), this::publishUplink, (t, p, q, r, u) -> local.publish(t, p, r),
                 journal, System::currentTimeMillis,
                 new UplinkEngine.Config(rewindSeconds * 1000L, replayFactor, replayMinRate, seqSkipEvery));
+        engine.applySettings(UplinkSettings.load(settingsFile));
         registerMetrics(id.group());
 
-        // 1) 로컬 버스: 영속 세션(만료 3,600초)으로 구독 (스펙 00 §4)
-        local = new LocalBus(localUrl, localUser, localUser, LocalBus.password(localPasswordFile, ""),
+        // 1) 로컬 버스: 영속 세션(만료 3,600초)으로 구독 (스펙 00 §4). PUBACK은 저널 커밋 뒤 (B02, F14)
+        local = new AckingLocalBus(localUrl, localUser, localUser, LocalBus.password(localPasswordFile, ""),
                 List.of(Topics.Local.RAW_ALL, Topics.Local.BIRTH_ALL, Topics.Local.CONN_ALL, Topics.Local.SYS,
                         Topics.Local.CMD_ACK, Topics.Local.SHADOW_REPORTED),
                 3600, this::onLocalMessage);
@@ -124,6 +128,7 @@ public class UplinkRuntime implements HealthIndicator {
         t.start();
 
         engineExec.scheduleWithFixedDelay(() -> safe(engine::replayStep), 100, 100, TimeUnit.MILLISECONDS);
+        engineExec.scheduleWithFixedDelay(() -> safe(engine::flushLocalAcks), 100, 100, TimeUnit.MILLISECONDS);
         engineExec.scheduleWithFixedDelay(() -> safe(engine::tickSecond), 1, 1, TimeUnit.SECONDS);
         engineExec.scheduleWithFixedDelay(() -> safe(engine::maintain), 5, 30, TimeUnit.SECONDS);
     }
@@ -133,13 +138,15 @@ public class UplinkRuntime implements HealthIndicator {
     public Health health() {
         boolean ok = started && local != null && local.isConnected();
         return (ok ? Health.up() : Health.down()).withDetail("journalState", engine == null ? "-" : engine.state().name())
-                .withDetail("brokerConnected", broker != null && broker.getState().isConnected()).build();
+                .withDetail("brokerConnected", broker != null && broker.getState().isConnected())
+                .withDetail("uplinkMode", engine == null || engine.stats() == null ? "-" : engine.stats().uplinkMode())
+                .withDetail("ackMode", engine != null && engine.stats() != null && engine.stats().ackMode()).build();
     }
 
     // ---------------------------------------------------------------- 로컬 버스
 
-    private void onLocalMessage(String topic, byte[] payload) {
-        engineExec.execute(() -> safe(() -> {
+    private void onLocalMessage(String topic, byte[] payload, Runnable ack) {
+        engineExec.execute(() -> safe(() -> engine.localReceived(ack, () -> {
             switch (topic) {
                 case Topics.Local.CMD_ACK -> engine.onLocalCmdAck(payload);
                 case Topics.Local.SYS -> engine.onLocalSys(payload);
@@ -158,7 +165,7 @@ public class UplinkRuntime implements HealthIndicator {
                     }
                 }
             }
-        }));
+        })));
     }
 
     // ---------------------------------------------------------------- 사이트 브로커 (IF-3)
@@ -204,11 +211,13 @@ public class UplinkRuntime implements HealthIndicator {
         backoffMs = 1000;
         log.info("site broker connected {} (bdSeq={})", brokerUrl, bdSeq);
         engineExec.execute(() -> safe(() -> engine.onConnected(bdSeq)));
-        List<Mqtt5Subscription> subs = engine.uplinkSubscriptions().stream()
-                .map(f -> Mqtt5Subscription.builder().topicFilter(f).qos(MqttQos.AT_LEAST_ONCE).build()).toList();
-        broker.subscribe(Mqtt5Subscribe.builder().addSubscriptions(subs).build()).whenComplete((a, e) -> {
-            if (e != null) log.error("uplink subscribe failed: {}", e.toString());
-        });
+        // 토픽마다 따로 구독한다: ACL이 data/ack를 아직 허용하지 않는 사이트(N-1)에서도 나머지는 붙는다
+        for (String f : engine.uplinkSubscriptions()) {
+            broker.subscribe(Mqtt5Subscribe.builder().addSubscription(Mqtt5Subscription.builder().topicFilter(f)
+                    .qos(MqttQos.AT_LEAST_ONCE).build()).build()).whenComplete((a, e) -> {
+                if (e != null) log.warn("uplink subscribe {} failed: {}", f, e.toString());
+            });
+        }
     }
 
     /** 재접속: 지수 백오프 1초–60초, 지터 ±20% (스펙 00 §5.1). */
@@ -244,14 +253,22 @@ public class UplinkRuntime implements HealthIndicator {
                 if (!engine.edge().equals(t.edgeNodeId())) return;
                 if (t.type() == MsgType.CMD_REQ) engine.onCmdReq(payload);
                 else if (t.type() == MsgType.SHADOW_DESIRED) engine.onShadowDesired(payload);
+                else if (t.type() == MsgType.DATA_ACK) engine.onDataAck(payload);
             });
         }));
     }
 
-    private CompletableFuture<?> publishUplink(String topic, byte[] payload, int qos, boolean retain) {
+    /** MQTT 5 발행. userProperties는 DDATA의 jid·tier (B02, INTERFACES §3). */
+    private CompletableFuture<?> publishUplink(String topic, byte[] payload, int qos, boolean retain, Map<String, String> userProperties) {
         if (broker == null) return CompletableFuture.completedFuture(null);
-        return broker.publishWith().topic(topic).qos(qos == 0 ? MqttQos.AT_MOST_ONCE : MqttQos.AT_LEAST_ONCE)
-                .retain(retain).payload(payload).send();
+        var b = broker.publishWith().topic(topic).qos(qos == 0 ? MqttQos.AT_MOST_ONCE : MqttQos.AT_LEAST_ONCE)
+                .retain(retain).payload(payload);
+        if (userProperties != null && !userProperties.isEmpty()) {
+            Mqtt5UserPropertiesBuilder ub = Mqtt5UserProperties.builder();
+            userProperties.forEach(ub::add);
+            b.userProperties(ub.build());
+        }
+        return b.send();
     }
 
     // ---------------------------------------------------------------- 공통
@@ -260,7 +277,7 @@ public class UplinkRuntime implements HealthIndicator {
         return onEngine(engine::status);
     }
 
-    public InternalApi.JournalStats stats() {
+    public UplinkStats stats() {
         return engine.stats();
     }
 
@@ -279,7 +296,17 @@ public class UplinkRuntime implements HealthIndicator {
     /** 운영 지표 (스펙 00 §10): iiot_uplink_*, 라벨 site·component·instance. */
     private void registerMetrics(String site) {
         meters.config().commonTags("site", site);
-        Gauge.builder("iiot_uplink_journal_state", engine, e -> e.state().ordinal()).description("0=LIVE 1=HOLD 2=REPLAY").register(meters);
+        Gauge.builder("iiot_uplink_journal_state", engine, e -> e.state().ordinal()).description("0=LIVE 1=HOLD 2=REPLAY 3=CONGESTED").register(meters);
+        Gauge.builder("iiot_uplink_sampling_divisor", engine, e -> e.stats().samplingDivisor()).register(meters);
+        Gauge.builder("iiot_uplink_journal_unacked", engine, e -> e.stats().journalUnacked()).register(meters);
+        Gauge.builder("iiot_uplink_journal_unsent", engine, e -> e.stats().journalUnsent()).register(meters);
+        Gauge.builder("iiot_uplink_journal_complete_until_ts", engine, e -> e.stats().journalCompleteUntilTs()).register(meters);
+        Gauge.builder("iiot_uplink_ack_rtt_p95_ms", engine, e -> e.stats().ackRttP95Ms()).register(meters);
+        Gauge.builder("iiot_uplink_buffer_full_warn", engine, e -> e.stats().bufferFullWarn() ? 1 : 0).register(meters);
+        Gauge.builder("iiot_uplink_ack_mode", engine, e -> e.stats().ackMode() ? 1 : 0).register(meters);
+        FunctionCounter.builder("iiot_uplink_journal_resent_total", engine.resent, AtomicLong::get).register(meters);
+        FunctionCounter.builder("iiot_uplink_localbus_dropped_total", engine.localbusDropped, AtomicLong::get).register(meters);
+        FunctionCounter.builder("iiot_uplink_data_ack_total", engine.dataAcks, AtomicLong::get).register(meters);
         Gauge.builder("iiot_uplink_" + SysMetrics.BUFFER_BYTES, engine, e -> e.stats().bufferBytes()).register(meters);
         Gauge.builder("iiot_uplink_buffer_remain_hours", engine, e -> e.stats().bufferRemainH()).register(meters);
         Gauge.builder("iiot_uplink_buffer_oldest_age_seconds", engine, e -> e.stats().bufferOldestAgeS()).register(meters);
@@ -299,6 +326,12 @@ public class UplinkRuntime implements HealthIndicator {
     @PreDestroy
     void stop() {
         stopping.set(true);
+        try {
+            // 저널을 먼저 커밋해 PUBACK을 내보낸다 (로컬 버스를 닫기 전에)
+            engineExec.submit(() -> safe(engine::tickSecond)).get(3, TimeUnit.SECONDS);
+        } catch (Exception ignored) {
+            // 종료 중
+        }
         try {
             // 정상 종료(DISCONNECT)에는 Will이 나가지 않으므로 NDEATH를 직접 보낸다
             if (engine != null && broker != null && broker.getState().isConnected()) {

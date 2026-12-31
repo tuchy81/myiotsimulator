@@ -1,4 +1,4 @@
-# C02 로컬 버스 (스펙 03 §4). 빌드 컨텍스트는 저장소 루트다.
+# C02 로컬 버스 (스펙 03 §4, B05 드라이버 계정). 빌드 컨텍스트는 저장소 루트다.
 #   docker build -f l2-edge/containers/spec03-edge-runtime/localbus/Dockerfile -t iiot/mosquitto:dev .
 FROM eclipse-mosquitto:2.0.20
 COPY l2-edge/containers/spec03-edge-runtime/localbus/mosquitto.conf /mosquitto/config/mosquitto.conf

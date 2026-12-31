@@ -5,7 +5,11 @@ import com.myiot.contracts.MsgType;
 import com.myiot.contracts.Topics;
 import com.myiot.contracts.payload.Health;
 import com.myiot.contracts.sparkplug.SparkplugCodec;
+import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
+import com.hivemq.client.mqtt.mqtt5.datatypes.Mqtt5UserProperty;
+import com.myiot.contracts.SysMetrics;
+import com.myiot.contracts.payload.JidRanges;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -54,13 +58,22 @@ public class UplinkRouter {
     private final Map<String, RateCounter> routeCounters = new LinkedHashMap<>();
     private final Map<String, RateCounter> routeFailures = new LinkedHashMap<>();
     private final RateCounter received = new RateCounter();
+    private final DataAckAggregator acks;
+    private final BridgeEvents events;
+    private final BackfillGovernor backfill;
+    private final Counter ddataWithoutBirth;
 
-    public UplinkRouter(BridgeProperties props, KafkaUplink kafka, EdgeSessions sessions, MeterRegistry meters, MessageTrace trace) {
+    public UplinkRouter(BridgeProperties props, KafkaUplink kafka, EdgeSessions sessions, MeterRegistry meters, MessageTrace trace,
+                        DataAckAggregator acks, BackfillGovernor backfill, BridgeEvents events) {
+        this.events = events;
         this.props = props;
         this.kafka = kafka;
         this.sessions = sessions;
         this.meters = meters;
         this.trace = trace;
+        this.acks = acks;
+        this.backfill = backfill;
+        this.ddataWithoutBirth = Counter.builder("iiot.bridge.ddata.without.birth").register(meters);
         this.routing = new Routing(props.site(), props.hostId());
         ROUTES.forEach(r -> {
             routeCounters.put(r.key(), new RateCounter());
@@ -133,11 +146,66 @@ public class UplinkRouter {
                 Map<String, Object> merged = new LinkedHashMap<>(s.health);
                 merged.putAll(h.metrics());
                 s.setHealth(h.ts(), merged);
+                if (h.metrics().get(SysMetrics.JOURNAL_UNSENT) instanceof Number n) backfill.onHealth(t.edgeNodeId(), n.longValue());
             }
         }
         MessageTrace.Entry te = trace.isActive(t.edgeNodeId())
                 ? trace.record(t.edgeNodeId(), t.type().name(), t.deviceId(), seq, payload.length, historical(decoded)) : null;
-        enqueue(p, t.type().name(), s, routing.sparkplug(t, payload, decoded, recv, s.nodeAliases), recv, te);
+        if (t.type() != MsgType.DDATA) {
+            enqueue(p, t.type().name(), s, routing.sparkplug(t, payload, decoded, recv, s.nodeAliases), recv, te);
+            return;
+        }
+        // ---- DDATA (B02): User Property jid·tier, BIRTH 확인, ack ----
+        String jidProp = userProperty(p, "jid");
+        String tier = userProperty(p, "tier");
+        List<long[]> jids = null;
+        if (jidProp != null) {
+            try {
+                jids = JidRanges.parse(jidProp);
+                if (jids.isEmpty()) jids = null;
+            } catch (RuntimeException e) {
+                // 형식이 틀린 jid는 없는 것으로 본다(ack하지 않음). 엣지는 시간 초과 뒤 다시 보낸다
+                events("BAD_JID", t.edgeNodeId(), "invalid jid user property '" + jidProp + "': " + e.getMessage());
+                jidProp = null;
+            }
+        }
+        if (!sessions.hasBirth(t.edgeNodeId(), t.deviceId())) {
+            ddataWithoutBirth.increment();
+            s.ddataWithoutBirth++;
+            if (jids != null) {
+                // BIRTH 없는 DDATA는 발행도 ack도 하지 않는다 (alias를 풀 수 없다). Rebirth는 EdgeSessions가 재정렬 대기 뒤 요청한다.
+                // 같은 jid의 다른 조각이 이미 Kafka에 갔더라도 그 jid는 ack하지 않는다 (poison)
+                acks.poison(t.edgeNodeId(), jidProp);
+                fail("DDATA");
+                if (te != null) te.kafka(MessageTrace.DROPPED, null);
+                p.acknowledge();
+                return;
+            }
+            // N-1 엣지(jid 없음): 지금처럼 그대로 보낸다 (저널이 없어 버리면 유실)
+        }
+        if (tier != null) backfill.onDdata(t.edgeNodeId(), tier, payload.length);
+        final boolean live = !"backfill".equals(tier);
+        final String edge = t.edgeNodeId();
+        final String jidKey = jids != null ? jidProp : null;
+        // 한 저널 행이 여러 DDATA 조각으로 나뉘면 조각마다 같은 jid가 붙는다: 송신 전에 "진행 중"으로 세고,
+        // 그 jid를 단 모든 조각의 Kafka 콜백이 성공하고 병합 창(1초) 동안 같은 jid가 더 오지 않아야 ack한다
+        if (jidKey != null) acks.begin(edge, jidKey, jids);
+        boolean queued = enqueue(p, "DDATA", s, routing.sparkplug(t, payload, decoded, recv, s.nodeAliases, jidProp, tier), recv, te, () -> {
+            if (live) backfill.recordRealtimeLatency(Math.max(0, System.currentTimeMillis() - recv));
+            if (jidKey != null) acks.complete(edge, jidKey);
+        });
+        if (!queued && jidKey != null) acks.poison(edge, jidKey);
+    }
+
+    static String userProperty(Mqtt5Publish p, String name) {
+        for (Mqtt5UserProperty up : p.getUserProperties().asList()) {
+            if (up.getName().toString().equals(name)) return up.getValue().toString();
+        }
+        return null;
+    }
+
+    private void events(String type, String edge, String msg) {
+        events.emit(type, edge, msg);
     }
 
     /** 재전송분인가: 메트릭 가운데 is_historical이 하나라도 있으면 true. 디코드하지 못했으면 null. 값은 읽지 않는다. */
@@ -148,11 +216,18 @@ public class UplinkRouter {
     }
 
     private void enqueue(Mqtt5Publish p, String route, EdgeSession s, List<ProducerRecord<String, byte[]>> recs, long recv, MessageTrace.Entry te) {
+        enqueue(p, route, s, recs, recv, te, null);
+    }
+
+    /** afterKafka: Kafka 송신 콜백이 모두 성공한 뒤(PUBACK 직전) 실행한다. ack 집합·지연 기록용. */
+    /** @return false면 내부 큐가 가득 차 버려졌다. */
+    private boolean enqueue(Mqtt5Publish p, String route, EdgeSession s, List<ProducerRecord<String, byte[]>> recs, long recv,
+                            MessageTrace.Entry te, Runnable afterKafka) {
         count(route);
         if (recs.isEmpty()) {
             if (te != null) te.kafka(MessageTrace.NONE, null);
             p.acknowledge();
-            return;
+            return false;
         }
         Runnable done = () -> {
             if (s != null) {
@@ -160,13 +235,16 @@ public class UplinkRouter {
                 s.lastKafkaAckTs = System.currentTimeMillis();
             }
             if (te != null) te.kafka(MessageTrace.OK, Math.max(0, System.currentTimeMillis() - recv));
+            if (afterKafka != null) afterKafka.run();
             p.acknowledge();
         };
         if (!kafka.offer(new KafkaUplink.Pending(recs, recv, done))) {
             routeFailures.get(route).inc();
             if (te != null) te.kafka(MessageTrace.DROPPED, null);
             p.acknowledge();
+            return false;
         }
+        return true;
     }
 
     void count(String route) {

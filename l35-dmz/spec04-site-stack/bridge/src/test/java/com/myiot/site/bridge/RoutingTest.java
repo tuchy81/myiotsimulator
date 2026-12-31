@@ -60,7 +60,7 @@ class RoutingTest {
         assertEquals("1", header(r, "seq"));
         assertEquals("2000", header(r, "brokerRecvTs"));
         assertEquals("bridge-HHI-D01-P03", header(r, "bridgeId"));
-        assertEquals("1.0", header(r, "contractVer"));
+        assertEquals(com.myiot.contracts.ContractVersion.CURRENT, header(r, "contractVer")); // 계약 1.1부터 "1.1"
     }
 
     @Test

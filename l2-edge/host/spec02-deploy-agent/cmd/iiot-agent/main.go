@@ -1,4 +1,4 @@
-// iiot-agent 는 엣지 배포 모듈 C15 다 (스펙 02).
+// iiot-agent 는 엣지 배포 모듈 C15 다 (스펙 02, 구현 사양서 §4·B05·B14).
 package main
 
 import (
@@ -9,13 +9,17 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"golang.org/x/term"
+
 	"github.com/myiot/iiot-agent/internal/agent"
 	"github.com/myiot/iiot-agent/internal/config"
 	"github.com/myiot/iiot-agent/internal/paths"
+	"github.com/myiot/iiot-agent/internal/tui"
 	"github.com/myiot/iiot-agent/internal/version"
 )
 
@@ -23,13 +27,30 @@ const usage = `iiot-agent — IIoT 엣지 배포 모듈 (C15)
 
 사용법: iiot-agent [--root DIR] [--dev] <명령> [옵션]
 
-  enroll --edge <id> --registry <host> --ra <url> [--token <t>]   최초 등록 (토큰은 표준 입력으로도 받는다)
-  status [--json]                                                  상태 (0 정상, 1 저하)
-  sync                                                             즉시 동기화 (0, 20, 21)
-  rollback                                                         직전 릴리스로 복귀 (0, 22)
-  renew                                                            인증서 즉시 갱신 (0, 12)
-  diag --out <file>                                                진단 묶음
-  run                                                              데몬 (systemd 가 실행)
+등록
+  preflight [--pack -|FILE] [--registry H --ra URL] [--json]   사전 점검 (30 = 실패 항목 있음)
+  enroll --pack -|FILE [--plain-http] [간격 옵션]                  꾸러미로 등록 (10, 11, 12, 20, 30)
+  enroll --edge ID --registry H --ra URL [--token T]              예전 방식 (토큰은 표준 입력으로도 받는다)
+  reenroll --pack -|FILE                                          같은 ID 로 인증서 재발급 (10, 11, 12)
+  unenroll [--purge] [--yes]                                      등록 해제 (33 = 확인 문구 불일치)
+조회
+  status [--json] [--watch]                                       상태 (0 정상, 1 저하)
+  ui [--once]                                                     대시보드 (터미널이 아니거나 --once 면 글자로 한 번)
+  cert show [--json]                                              인증서
+  config show [--rendered]                                        적용 중인 엣지 설정, .env, 렌더링 결과
+  logs [서비스] [-f] [--tail N]                                    에이전트(서비스 생략) 또는 컨테이너 로그
+  driver ls [--json] | driver show NAME                           드라이버 팩
+  diag --out FILE                                                 진단 묶음 (꾸러미·토큰·키는 넣지 않는다)
+변경 (감사 기록 /var/log/iiot-agent-audit.log)
+  sync [--check] [--retry-failed]                                 지금 동기화 (0, 20, 21, 23 / --check: 0 변경 없음, 1 변경 있음, 20)
+  rollback                                                        직전 릴리스로 (0, 22, 23)
+  renew [--if-due] [--rekey]                                      인증서 지금 갱신 (0, 12, 23, 24)
+  endpoint set [--registry H] [--ra URL]                          사이트 주소 변경 (31 = 검증 실패)
+  local cmd-switch on|off|show                                    로컬 명령 스위치 (32 = 원격 세션)
+  driver rollback NAME                                            그 드라이버만 직전 버전으로 (22)
+  driver install --file PACK.tgz --dev                            무서명 로컬 설치 (개발 빌드 전용)
+데몬
+  run                                                             systemd 가 실행
   version
 
 공통 옵션
@@ -57,7 +78,47 @@ func die(code int, format string, a ...interface{}) {
 	os.Exit(code)
 }
 
+// gateFlag 는 헬스 게이트 초를 받는다. "240" 과 "240s"·"4m" 을 모두 받는다.
+type gateFlag struct{ v *int }
+
+func (g gateFlag) String() string {
+	if g.v == nil {
+		return "0"
+	}
+	return strconv.Itoa(*g.v)
+}
+
+func (g gateFlag) Set(s string) error {
+	if n, err := strconv.Atoi(strings.TrimSpace(s)); err == nil {
+		*g.v = n
+		return nil
+	}
+	d, err := time.ParseDuration(strings.TrimSpace(s))
+	if err != nil {
+		return fmt.Errorf("초 또는 기간(240s) 이어야 한다")
+	}
+	*g.v = int(d.Seconds())
+	return nil
+}
+
+// parseAll 은 플래그와 위치 인자가 섞여도 읽는다 (logs uplink -f).
+func parseAll(fs *flag.FlagSet, args []string) []string {
+	var pos []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			os.Exit(2)
+		}
+		args = fs.Args()
+		if len(args) == 0 {
+			return pos
+		}
+		pos = append(pos, args[0])
+		args = args[1:]
+	}
+}
+
 func main() {
+	agent.SetDevBuild(devAllowed)
 	c := common{root: os.Getenv("IIOT_ROOT"), dev: envBool("IIOT_DEV")}
 	global := flag.NewFlagSet("iiot-agent", flag.ContinueOnError)
 	global.Usage = func() { fmt.Fprint(os.Stderr, usage) }
@@ -75,38 +136,66 @@ func main() {
 	c.bind(fs)
 
 	var (
-		edge      = ""
-		token     = ""
-		registry  = ""
-		ra        = ""
-		plainHTTP = false
-		syncIv    time.Duration
-		healthIv  time.Duration
-		certIv    time.Duration
-		gate      = 0
-		keep      = 0
-		noSync    = false
-		asJSON    = false
-		out       = ""
+		edge, token, registry, ra, pack, out, file                   string
+		plainHTTP, noSync, asJSON, watch, check, retry, ifDue, rekey bool
+		rendered, follow, purge, yes, once                           bool
+		syncIv, healthIv, certIv                                     time.Duration
+		gate, keep, tail                                             int
 	)
-	switch cmd {
-	case "enroll":
-		fs.StringVar(&edge, "edge", "", "엣지 ID")
-		fs.StringVar(&token, "token", "", "1회용 등록 토큰. 비우거나 '-' 이면 표준 입력에서 읽는다")
-		fs.StringVar(&registry, "registry", "", "Harbor 미러 주소 (host[:port])")
-		fs.StringVar(&ra, "ra", "", "등록 프록시 주소 (https://host:8443)")
+	enrollFlags := func() {
 		fs.BoolVar(&plainHTTP, "plain-http", envBool("IIOT_REGISTRY_PLAIN_HTTP"), "레지스트리를 평문 HTTP 로 쓴다 (--dev 전용)")
 		fs.DurationVar(&syncIv, "sync-interval", 0, "agent.yaml intervals.sync (기본 5m)")
 		fs.DurationVar(&healthIv, "health-interval", 0, "agent.yaml intervals.health (기본 20s)")
 		fs.DurationVar(&certIv, "cert-check-interval", 0, "agent.yaml intervals.certCheck (기본 24h)")
-		fs.IntVar(&gate, "health-gate", 0, "agent.yaml healthGateSeconds (기본 120)")
+		fs.Var(gateFlag{&gate}, "health-gate", "agent.yaml healthGateSeconds (기본 120, 240 또는 240s)")
 		fs.IntVar(&keep, "keep-releases", 0, "agent.yaml keepReleases (기본 3)")
 		fs.BoolVar(&noSync, "no-sync", false, "첫 동기화를 건너뛴다")
+	}
+	switch cmd {
+	case "enroll":
+		fs.StringVar(&pack, "pack", "", "등록 꾸러미: '-' 는 표준 입력, 아니면 파일 (성공하면 지운다)")
+		fs.StringVar(&edge, "edge", "", "엣지 ID (꾸러미 없이)")
+		fs.StringVar(&token, "token", "", "1회용 등록 토큰. 비우거나 '-' 이면 표준 입력에서 읽는다")
+		fs.StringVar(&registry, "registry", "", "Harbor 미러 주소 (host[:port])")
+		fs.StringVar(&ra, "ra", "", "등록 프록시 주소 (https://host:8443)")
+		enrollFlags()
+	case "preflight":
+		fs.StringVar(&pack, "pack", "", "등록 꾸러미 ('-' 또는 파일. 지우지 않는다)")
+		fs.StringVar(&registry, "registry", "", "레지스트리 (꾸러미 없이)")
+		fs.StringVar(&ra, "ra", "", "RA (꾸러미 없이)")
+		fs.BoolVar(&plainHTTP, "plain-http", envBool("IIOT_REGISTRY_PLAIN_HTTP"), "평문 HTTP 레지스트리 (--dev)")
+		fs.BoolVar(&asJSON, "json", false, "JSON 출력")
+	case "reenroll":
+		fs.StringVar(&pack, "pack", "-", "등록 꾸러미 ('-' 또는 파일)")
+	case "unenroll":
+		fs.BoolVar(&purge, "purge", false, "저널·릴리스·드라이버까지 지운다")
+		fs.BoolVar(&yes, "yes", false, "확인 문구를 묻지 않는다 (스크립트용)")
 	case "status":
 		fs.BoolVar(&asJSON, "json", false, "JSON 출력")
+		fs.BoolVar(&watch, "watch", false, "2초마다 다시 출력")
+	case "sync":
+		fs.BoolVar(&check, "check", false, "검증만 하고 바뀔 것을 보여 준다 (적용 안 함)")
+		fs.BoolVar(&retry, "retry-failed", false, "실패·거부로 기록된 조합도 다시 시도")
+		fs.BoolVar(&asJSON, "json", false, "변경 요약을 JSON 으로")
+	case "renew":
+		fs.BoolVar(&ifDue, "if-due", false, "잔여 30일 이하일 때만")
+		fs.BoolVar(&rekey, "rekey", false, "새 키로 갱신")
+	case "cert", "driver":
+		fs.BoolVar(&asJSON, "json", false, "JSON 출력")
+		fs.StringVar(&file, "file", "", "driver install: 팩 파일 (driver.tar.gz)")
+	case "config":
+		fs.BoolVar(&rendered, "rendered", false, "렌더링 결과도 보인다")
+	case "logs":
+		fs.BoolVar(&follow, "f", false, "따라가기")
+		fs.IntVar(&tail, "tail", 200, "마지막 줄 수")
+	case "endpoint":
+		fs.StringVar(&registry, "registry", "", "새 레지스트리 host[:port]")
+		fs.StringVar(&ra, "ra", "", "새 RA https://host:port")
+	case "ui":
+		fs.BoolVar(&once, "once", false, "글자로 한 번 출력하고 끝낸다")
 	case "diag":
 		fs.StringVar(&out, "out", "", "출력 파일 (tar.gz)")
-	case "sync", "rollback", "renew", "run":
+	case "local", "rollback", "run":
 	case "version", "--version":
 		fmt.Println(version.Version)
 		return
@@ -116,14 +205,18 @@ func main() {
 	default:
 		die(2, "알 수 없는 명령 %q", cmd)
 	}
-	fs.Parse(rest)
+	pos := parseAll(fs, rest)
 
 	if c.dev && !devAllowed {
 		die(2, "운영 빌드는 --dev 를 받지 않는다")
 	}
 	a := agent.New(paths.New(c.root), c.dev)
+	if cmd != "run" {
+		a.LockWait = agent.CLILockWait // CLI 는 30초까지 기다리고 못 잡으면 23 (B14 (9))
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	auditArgs := os.Args[1:]
 
 	printStatus := func() int {
 		s, err := a.Status(ctx)
@@ -141,30 +234,68 @@ func main() {
 		}
 		return agent.ExitDegraded
 	}
-	finish := func(err error) {
+	// audited 는 변경 명령을 감사 기록에 남기고 오류면 종료한다.
+	audited := func(op string, err error) {
+		a.Audit(op, auditArgs, agent.AuditResult(err))
 		if err != nil {
 			die(agent.CodeOf(err), "%v", err)
+		}
+	}
+	readLine := func(prompt string) string {
+		if term.IsTerminal(int(os.Stdin.Fd())) {
+			fmt.Fprint(os.Stderr, prompt)
+		}
+		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+		return strings.TrimSpace(line)
+	}
+	enrollOpts := func() agent.EnrollOpts {
+		return agent.EnrollOpts{Edge: edge, Registry: registry, RA: ra, PlainHTTP: plainHTTP, SkipSync: noSync,
+			Intervals:         config.Intervals{Sync: config.Duration(syncIv), Health: config.Duration(healthIv), CertCheck: config.Duration(certIv)},
+			HealthGateSeconds: gate, KeepReleases: keep}
+	}
+	progress := func() {
+		n := map[string]int{}
+		for i, s := range agent.SyncSteps {
+			n[s] = i + 1
+		}
+		a.Progress = func(step, status, detail string) {
+			if status == "start" {
+				return
+			}
+			mark := map[string]string{"ok": "완료", "fail": "실패", "skip": "건너뜀"}[status]
+			fmt.Printf("[%d/%d] %-10s %s %s\n", n[step], len(agent.SyncSteps), step, mark, detail)
 		}
 	}
 
 	switch cmd {
 	case "enroll":
-		o := agent.EnrollOpts{Edge: edge, Registry: registry, RA: ra, PlainHTTP: plainHTTP, SkipSync: noSync,
-			Intervals:         config.Intervals{Sync: config.Duration(syncIv), Health: config.Duration(healthIv), CertCheck: config.Duration(certIv)},
-			HealthGateSeconds: gate, KeepReleases: keep}
+		if pack != "" {
+			if term.IsTerminal(int(os.Stdin.Fd())) && pack == "-" {
+				fmt.Fprintln(os.Stderr, "등록 꾸러미(JSON)를 붙여 넣고 Ctrl-D:")
+			}
+			p, err := agent.ReadPack(pack, os.Stdin)
+			if err != nil {
+				audited("enroll", err)
+			}
+			fmt.Fprintf(os.Stderr, "꾸러미: %s\n", p)
+			already, checks, err := a.EnrollWithPack(ctx, p, pack, enrollOpts())
+			if len(checks) > 0 {
+				fmt.Print(agent.PreflightText(checks))
+			}
+			if already && err == nil {
+				fmt.Fprintln(os.Stderr, "이미 등록된 엣지다. 상태만 보여준다.")
+				printStatus()
+				return
+			}
+			audited("enroll", err)
+			printStatus()
+			return
+		}
+		o := enrollOpts()
 		if token != "" && token != "-" {
 			o.Token = token
 		} else {
-			o.TokenSource = func() (string, error) {
-				if fi, _ := os.Stdin.Stat(); fi != nil && fi.Mode()&os.ModeCharDevice != 0 {
-					fmt.Fprint(os.Stderr, "등록 토큰: ")
-				}
-				line, err := bufio.NewReader(os.Stdin).ReadString('\n')
-				if err != nil && line == "" {
-					return "", nil
-				}
-				return strings.TrimSpace(line), nil
-			}
+			o.TokenSource = func() (string, error) { return readLine("등록 토큰: "), nil }
 		}
 		already, err := a.Enroll(ctx, o)
 		if already && err == nil {
@@ -172,27 +303,238 @@ func main() {
 			printStatus()
 			return
 		}
-		finish(err)
+		audited("enroll", err)
 		printStatus()
+	case "preflight":
+		o := agent.PreflightOpts{Registry: registry, RA: ra, PlainHTTP: plainHTTP}
+		if pack != "" {
+			p, err := agent.ReadPack(pack, os.Stdin)
+			if err != nil {
+				die(agent.CodeOf(err), "%v", err)
+			}
+			o.Pack = p
+		}
+		checks, err := a.Preflight(ctx, o)
+		if asJSON {
+			b, _ := json.MarshalIndent(checks, "", "  ")
+			fmt.Println(string(b))
+		} else {
+			fmt.Print(agent.PreflightText(checks))
+		}
+		if err != nil {
+			die(agent.CodeOf(err), "%v", err)
+		}
+	case "reenroll":
+		p, err := agent.ReadPack(pack, os.Stdin)
+		if err == nil {
+			err = a.Reenroll(ctx, p)
+			if err == nil && pack != "-" {
+				os.Remove(pack)
+			}
+		}
+		audited("reenroll", err)
+		fmt.Println("인증서를 다시 발급했다.")
+	case "unenroll":
+		s, _ := a.Status(ctx)
+		id := ""
+		if s != nil {
+			id = s.EdgeNodeID
+		}
+		confirm := id
+		if !yes {
+			what := "인증서·키·상태"
+			if purge {
+				what += "·저널·릴리스·드라이버"
+			}
+			fmt.Fprintf(os.Stderr, "컨테이너를 내리고 %s 를 지운다. 되돌릴 수 없다.\n", what)
+			confirm = readLine(fmt.Sprintf("확인하려면 엣지 ID (%s) 를 입력한다: ", id))
+		}
+		audited("unenroll", a.Unenroll(ctx, purge, confirm))
+		fmt.Println("등록을 해제했다.")
 	case "status":
-		os.Exit(printStatus())
+		if !watch {
+			os.Exit(printStatus())
+		}
+		for {
+			fmt.Print("\x1b[H\x1b[2J" + time.Now().Format("15:04:05") + "\n")
+			printStatus()
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(2 * time.Second):
+			}
+		}
 	case "sync":
-		finish(a.Sync(ctx))
+		if !asJSON {
+			progress()
+		}
+		res, err := a.SyncWith(ctx, agent.SyncOpts{Trigger: "manual", Check: check, RetryFailed: retry})
+		if res != nil {
+			if asJSON {
+				b, _ := json.MarshalIndent(res.Change, "", "  ")
+				fmt.Println(string(b))
+			} else {
+				fmt.Print("변경 요약:\n" + res.Change.Text())
+			}
+		}
+		if check {
+			if err != nil {
+				die(agent.CodeOf(err), "%v", err)
+			}
+			if res.Changed {
+				fmt.Println("적용하지 않았다 (--check).")
+				os.Exit(agent.ExitChanged)
+			}
+			return
+		}
+		audited("sync", err)
 		printStatus()
 	case "rollback":
-		finish(a.Rollback(ctx))
+		audited("rollback", a.Rollback(ctx))
 		printStatus()
 	case "renew":
-		_, err := a.Renew(ctx, true)
-		finish(err)
-		fmt.Println("인증서를 갱신했다.")
+		renewed, err := a.RenewWith(ctx, agent.RenewOpts{IfDue: ifDue, Rekey: rekey, Trigger: "manual"})
+		audited("renew", err)
+		if ci, err := a.CertShow(); err == nil {
+			if renewed {
+				fmt.Printf("인증서를 갱신했다: 일련번호 %s, 만료 %s (잔여 %d일)\n", ci.Serial, ci.NotAfter, ci.DaysLeft)
+			} else {
+				fmt.Printf("잔여 %d일: 갱신하지 않았다 (--if-due)\n", ci.DaysLeft)
+			}
+		}
+	case "cert":
+		if len(pos) == 0 || pos[0] != "show" {
+			die(2, "사용: cert show [--json]")
+		}
+		ci, err := a.CertShow()
+		if err != nil {
+			die(agent.CodeOf(err), "%v", err)
+		}
+		if asJSON {
+			b, _ := json.MarshalIndent(ci, "", "  ")
+			fmt.Println(string(b))
+		} else {
+			fmt.Print(ci.Text())
+		}
+	case "config":
+		if len(pos) == 0 || pos[0] != "show" {
+			die(2, "사용: config show [--rendered]")
+		}
+		s, err := a.ConfigShow(rendered)
+		if err != nil {
+			die(agent.CodeOf(err), "%v", err)
+		}
+		fmt.Print(s)
+	case "logs":
+		svc := ""
+		if len(pos) > 0 {
+			svc = pos[0]
+		}
+		if err := a.Logs(ctx, svc, follow, tail, os.Stdout); err != nil {
+			die(1, "%v", err)
+		}
+	case "endpoint":
+		if len(pos) == 0 || pos[0] != "set" {
+			die(2, "사용: endpoint set [--registry H] [--ra URL]")
+		}
+		audited("endpoint set", a.EndpointSet(ctx, registry, ra))
+		fmt.Println("사이트 주소를 바꿨다. 다음 동기화부터 새 주소를 쓴다.")
+	case "local":
+		if len(pos) < 2 || pos[0] != "cmd-switch" {
+			die(2, "사용: local cmd-switch on|off|show")
+		}
+		switch pos[1] {
+		case "show":
+			fmt.Println(a.CmdSwitch())
+		case "on", "off":
+			audited("local cmd-switch "+pos[1], a.SetCmdSwitch(pos[1] == "on", os.Getenv))
+			fmt.Println(a.CmdSwitch())
+		default:
+			die(2, "사용: local cmd-switch on|off|show")
+		}
+	case "driver":
+		runDriver(ctx, a, pos, asJSON, file, audited)
+	case "ui":
+		os.Exit(tui.Run(ctx, a, tui.Options{Once: once, AuditArgs: auditArgs}))
 	case "diag":
 		if out == "" {
 			die(2, "--out 이 필요하다")
 		}
-		finish(a.Diag(ctx, out))
+		if err := a.Diag(ctx, out); err != nil {
+			die(agent.CodeOf(err), "%v", err)
+		}
 		fmt.Println(out)
 	case "run":
-		finish(a.Run(ctx))
+		if err := a.Run(ctx); err != nil {
+			die(agent.CodeOf(err), "%v", err)
+		}
+	}
+}
+
+func runDriver(ctx context.Context, a *agent.Agent, pos []string, asJSON bool, file string, audited func(string, error)) {
+	sub := ""
+	if len(pos) > 0 {
+		sub = pos[0]
+	}
+	switch sub {
+	case "ls":
+		list, err := a.Drivers(ctx)
+		if err != nil {
+			die(1, "%v", err)
+		}
+		if asJSON {
+			for i := range list {
+				list[i].Manifest = nil
+			}
+			b, _ := json.MarshalIndent(list, "", "  ")
+			fmt.Println(string(b))
+			return
+		}
+		fmt.Printf("%-10s %-9s %-9s %-11s %-14s %s\n", "이름", "버전", "다이제스트", "권한", "검수", "상태")
+		for _, d := range list {
+			perm := strings.Join(d.Caps, ",")
+			if d.AllowWrite {
+				perm += "(쓰기허용)"
+			}
+			dg := strings.TrimPrefix(d.Digest, "sha256:")
+			if len(dg) > 7 {
+				dg = dg[:7]
+			}
+			if d.Dev {
+				dg += "*"
+			}
+			fmt.Printf("%-10s %-9s %-9s %-11s %-14s %s\n", d.Name, d.Version, dg, perm, d.Review, d.Status)
+		}
+		if len(list) == 0 {
+			fmt.Println("(적용된 드라이버 팩 없음)")
+		}
+	case "show":
+		if len(pos) < 2 {
+			die(2, "사용: driver show NAME")
+		}
+		di, raw, sig, err := a.DriverShow(ctx, pos[1])
+		if err != nil {
+			die(agent.CodeOf(err), "%v", err)
+		}
+		fmt.Printf("# %s %s (%s)\n# 서명: %s\n# 장치: %s\n", di.Name, di.Version, di.Digest, sig, strings.Join(di.Devices, ", "))
+		if di.Previous != "" {
+			fmt.Printf("# 직전 다이제스트: %s\n", di.Previous)
+		}
+		fmt.Print(raw)
+	case "rollback":
+		if len(pos) < 2 {
+			die(2, "사용: driver rollback NAME")
+		}
+		audited("driver rollback", a.DriverRollback(ctx, pos[1]))
+		fmt.Printf("드라이버 %s 를 직전 버전으로 되돌렸다.\n", pos[1])
+	case "install":
+		if file == "" {
+			die(2, "사용: driver install --file PACK.tgz --dev")
+		}
+		what, err := a.DriverInstallDev(ctx, file)
+		audited("driver install", err)
+		fmt.Printf("드라이버 %s 를 설치했다 (무서명, 개발 빌드).\n", what)
+	default:
+		die(2, "사용: driver ls|show NAME|rollback NAME|install --file PACK.tgz --dev")
 	}
 }

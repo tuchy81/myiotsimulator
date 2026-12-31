@@ -43,13 +43,36 @@ func (p Paths) EdgeConfigFile(digest string) string {
 	return filepath.Join(p.EdgeConfigsDir(), digest, "edge-config.yaml")
 }
 
-func (p Paths) StateDir() string    { return p.j("var/lib/iiot/agent") }
-func (p Paths) StateFile() string   { return p.j("var/lib/iiot/agent/state.json") }
-func (p Paths) LockFile() string    { return p.j("var/lib/iiot/agent/lock") }
+func (p Paths) StateDir() string  { return p.j("var/lib/iiot/agent") }
+func (p Paths) StateFile() string { return p.j("var/lib/iiot/agent/state.json") }
+
+// LockFile: 데몬 루프와 CLI 가 같이 쓰는 잠금 (INTERFACES §2, B14 (9)).
+func (p Paths) LockFile() string    { return p.j("run/iiot/agent.lock") }
 func (p Paths) BufferDir() string   { return p.j("var/lib/iiot/buffer") }
+func (p Paths) JournalDir() string  { return p.j("var/lib/iiot/buffer") }
 func (p Paths) RunDir() string      { return p.j("run/iiot") }
 func (p Paths) MetricsFile() string { return p.j("run/iiot/host-metrics.json") }
 func (p Paths) TPMDevice() string   { return "/dev/tpmrm0" }
+
+// EdgeStatusFile: C05 가 5초마다 쓰는 수집 상태 파일 (B14 (8), 계약 EdgeStatus.PATH).
+func (p Paths) EdgeStatusFile() string { return p.j("run/iiot/status/edge-status.json") }
+
+// AuditLog: 변경 명령 감사 기록 (JSON 한 줄, B14 (3)).
+func (p Paths) AuditLog() string { return p.j("var/log/iiot-agent-audit.log") }
+
+// CmdSwitch: 로컬 명령 스위치 (enabled | disabled).
+func (p Paths) CmdSwitch() string    { return p.j("etc/iiot/local/cmd-switch") }
+func (p Paths) ImageRelease() string { return p.j("etc/iiot/image-release") }
+func (p Paths) HostsFile() string    { return p.j("etc/hosts") }
+
+// DriversDir: /opt/iiot/drivers/{name}/{digest hex}/ (B05 (5), INTERFACES §1.3).
+func (p Paths) DriversDir() string { return p.j("opt/iiot/drivers") }
+func (p Paths) DriverDir(name, digest string) string {
+	return filepath.Join(p.DriversDir(), name, strings.TrimPrefix(digest, "sha256:"))
+}
+
+// LocalbusSecretsDir: 드라이버별 로컬 버스 비밀번호 보관 (처음 한 번 만들고 계속 같은 값).
+func (p Paths) LocalbusSecretsDir() string { return p.j("var/lib/iiot/agent/localbus") }
 
 // ValidDigest 는 디렉터리 이름으로 쓰기 전에 다이제스트 형식을 확인한다.
 func ValidDigest(d string) bool {

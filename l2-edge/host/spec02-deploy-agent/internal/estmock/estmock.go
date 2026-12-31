@@ -41,12 +41,19 @@ type Server struct {
 	issued    map[string]time.Time // edge → 유효한 인증서의 만료 시각
 	validDays float64
 	pkiDown   bool
+	// ReenrollLimit 은 엣지당 1시간 simplereenroll 허용 횟수다 (C20 과 같게 기본 3, 0 이하면 제한 없음).
+	// 넘으면 429 + Retry-After (INTERFACES §5, B14 (9)).
+	ReenrollLimit int
+	reenrolls     map[string][]time.Time
+	// Now 는 시험에서 바꿔 끼운다.
+	Now func() time.Time
 	// IssueAs 가 있으면 발급할 때 CN 을 이 값으로 바꾼다 (잘못된 인증서를 돌려주는 PKI 흉내, 시험용).
 	IssueAs string
 }
 
 func New(ca *x509.Certificate, caKey crypto.Signer, validDays float64) *Server {
-	return &Server{ca: ca, caKey: caKey, validDays: validDays, edges: map[string]string{}, tokens: map[string]*token{}, issued: map[string]time.Time{}}
+	return &Server{ca: ca, caKey: caKey, validDays: validDays, edges: map[string]string{}, tokens: map[string]*token{}, issued: map[string]time.Time{},
+		ReenrollLimit: 3, reenrolls: map[string][]time.Time{}, Now: time.Now}
 }
 
 func (s *Server) AddEdge(edge, group string) { s.mu.Lock(); s.edges[edge] = group; s.mu.Unlock() }
@@ -63,6 +70,9 @@ func (s *Server) AddToken(tok, edge string, ttl time.Duration, validDays float64
 	}
 	s.tokens[tok] = &token{Edge: edge, Expires: time.Now().Add(ttl), ValidDays: validDays}
 }
+
+// Reset 은 그 엣지의 발급 기록을 지운다 (사이트의 edge reissue = 옛 인증서 폐기 흉내).
+func (s *Server) Reset(edge string) { s.mu.Lock(); delete(s.issued, edge); s.mu.Unlock() }
 
 func (s *Server) SetPKIDown(d bool) { s.mu.Lock(); s.pkiDown = d; s.mu.Unlock() }
 func (s *Server) Counts() (edges, tokens int) {
@@ -88,6 +98,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/admin/reset", s.adminReset)
 	mux.HandleFunc("/admin/pki", s.adminPKI)
 	mux.HandleFunc("/admin/state", s.adminState)
+	mux.HandleFunc("/admin/ratelimit", s.adminRateLimit)
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) { fmt.Fprintln(w, "ok") })
 	return mux
 }
@@ -220,6 +231,25 @@ func (s *Server) reenroll(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "PKI unreachable", http.StatusServiceUnavailable)
 		return
 	}
+	// 엣지당 1시간 ReenrollLimit 회 (C20 과 같다)
+	now := s.Now()
+	var recent []time.Time
+	for _, t := range s.reenrolls[cn] {
+		if now.Sub(t) < time.Hour {
+			recent = append(recent, t)
+		}
+	}
+	if s.ReenrollLimit > 0 && len(recent) >= s.ReenrollLimit {
+		retry := int(time.Hour.Seconds() - now.Sub(recent[0]).Seconds())
+		if retry < 1 {
+			retry = 1
+		}
+		s.reenrolls[cn] = recent
+		w.Header().Set("Retry-After", strconv.Itoa(retry))
+		http.Error(w, "simplereenroll rate limit exceeded", http.StatusTooManyRequests)
+		return
+	}
+	s.reenrolls[cn] = append(recent, now)
 	s.issue(w, csr, cn, group, s.validDays)
 }
 
@@ -275,6 +305,20 @@ func (s *Server) adminPKI(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintln(w, "ok")
 }
 
+// POST /admin/ratelimit?limit=N[&reset=EDGE] : simplereenroll 1시간 허용 횟수를 바꾸거나 엣지의 기록을 지운다
+func (s *Server) adminRateLimit(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	s.mu.Lock()
+	if n, err := strconv.Atoi(q.Get("limit")); err == nil {
+		s.ReenrollLimit = n
+	}
+	if e := q.Get("reset"); e != "" {
+		delete(s.reenrolls, e)
+	}
+	s.mu.Unlock()
+	fmt.Fprintln(w, "ok")
+}
+
 func (s *Server) adminState(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -285,7 +329,8 @@ func (s *Server) adminState(w http.ResponseWriter, r *http.Request) {
 			used++
 		}
 	}
-	json.NewEncoder(w).Encode(map[string]interface{}{"edges": s.edges, "issued": s.issued, "tokens": len(s.tokens), "tokensUsed": used, "pkiDown": s.pkiDown})
+	json.NewEncoder(w).Encode(map[string]interface{}{"edges": s.edges, "issued": s.issued, "tokens": len(s.tokens), "tokensUsed": used, "pkiDown": s.pkiDown,
+		"reenrollLimit": s.ReenrollLimit})
 }
 
 func (s *Server) cn(edge string) string {

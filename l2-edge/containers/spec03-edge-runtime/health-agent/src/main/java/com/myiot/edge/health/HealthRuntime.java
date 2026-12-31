@@ -1,10 +1,15 @@
 package com.myiot.edge.health;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.myiot.contracts.Json;
 import com.myiot.contracts.Topics;
+import com.myiot.contracts.edgeconfig.EdgeConfig;
+import com.myiot.contracts.payload.EdgeStatus;
 import com.myiot.contracts.payload.HostMetrics;
 import com.myiot.contracts.payload.LocalConn;
 import com.myiot.contracts.payload.LocalSys;
+import com.myiot.edge.common.CollectorApi;
+import com.myiot.edge.common.ConnectorFiles;
 import com.myiot.edge.common.EdgeVersion;
 import com.myiot.edge.common.InternalApi;
 import com.myiot.edge.common.LocalBus;
@@ -21,6 +26,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -40,6 +46,8 @@ import org.springframework.stereotype.Component;
 
 /**
  * C05 실행부 (스펙 03 §9). 60초마다 local/v1/sys를 내고, shadow/desired의 허용 항목만 적용해 shadow/reported를 낸다.
+ * 5초마다 상태 파일 /run/iiot/status/edge-status.json(계약 EdgeStatus)을 쓴다 (B14 (8), INTERFACES §2).
+ * 수집기는 커넥터 파일의 connector 값으로 서비스 collector-{connector}를 알아낸다 (드라이버 팩마다 하나, B05).
  */
 @Component("ready")
 public class HealthRuntime implements HealthIndicator {
@@ -52,7 +60,11 @@ public class HealthRuntime implements HealthIndicator {
     @Value("${health.interval-sec}") int intervalSec;
     @Value("${health.uplink-url}") String uplinkUrl;
     @Value("${health.cmd-url}") String cmdUrl;
-    @Value("${health.collector-urls}") List<String> collectorUrls;
+    @Value("${health.collector-urls:}") List<String> collectorUrls;
+    @Value("${health.collector-url-template}") String collectorUrlTemplate;
+    @Value("${health.config-dir}") String configDir;
+    @Value("${health.status-file}") String statusFile;
+    @Value("${health.status-interval-sec}") int statusIntervalSec;
     @Value("${health.contract-ver}") String contractVer;
 
     private final MeterRegistry meters;
@@ -67,6 +79,8 @@ public class HealthRuntime implements HealthIndicator {
     private final AtomicLong published = new AtomicLong();
     private volatile ShadowPolicy.Decision shadow;
     private volatile Map<String, Object> lastSys = Map.of();
+    private volatile Long lastSysTs;
+    private volatile boolean statusWarned;
     private LocalBus bus;
     private volatile boolean started;
 
@@ -87,6 +101,7 @@ public class HealthRuntime implements HealthIndicator {
         t.setDaemon(true);
         t.start();
         sched.scheduleWithFixedDelay(this::cycle, Math.min(10, intervalSec), intervalSec, TimeUnit.SECONDS);
+        sched.scheduleWithFixedDelay(this::statusCycle, 2, Math.max(1, statusIntervalSec), TimeUnit.SECONDS);
     }
 
     private void onMessage(String topic, byte[] payload) {
@@ -110,20 +125,51 @@ public class HealthRuntime implements HealthIndicator {
             if (!started) return;
             InternalApi.JournalStats journal = get(uplinkUrl, InternalApi.JournalStats.class);
             InternalApi.CmdStats cmd = get(cmdUrl, InternalApi.CmdStats.class);
-            List<InternalApi.CollectorStats> collectors = new ArrayList<>();
-            for (String u : collectorUrls) {
-                InternalApi.CollectorStats c = get(u, InternalApi.CollectorStats.class);
-                if (c != null) collectors.add(c);
-            }
+            List<CollectorApi.Stats> collectors = collectors();
             Map<String, Object> m = SysBuilder.build(readHost(), journal, new LinkedHashMap<>(conns), collectors, cmd, contractVer);
             lastSys = m;
-            bus.publish(Topics.Local.SYS, Json.write(new LocalSys(System.currentTimeMillis(), m)), false);
+            long now = System.currentTimeMillis();
+            bus.publish(Topics.Local.SYS, Json.write(new LocalSys(now, m)), false);
+            lastSysTs = now;
             published.incrementAndGet();
             ShadowPolicy.Decision d = shadow;
             if (d != null) apply(d.settings()); // 커넥터가 재기동했을 수 있으므로 주기마다 다시 적용한다 (멱등)
         } catch (RuntimeException e) {
             log.error("health cycle failed", e);
         }
+    }
+
+    /** 상태 파일 1회 (5초마다). 쓸 수 없으면(개발 모드에서 마운트가 없을 때) 한 번만 경고한다. */
+    void statusCycle() {
+        try {
+            if (!started) return;
+            ShadowPolicy.Decision d = shadow;
+            EdgeStatus st = EdgeStatusBuilder.build(System.currentTimeMillis(), get(uplinkUrl, JsonNode.class),
+                    getPath(uplinkUrl, "/api/uplink/status", JsonNode.class), collectors(), get(cmdUrl, JsonNode.class), lastSysTs,
+                    d == null ? null : d.version());
+            EdgeStatusBuilder.writeAtomic(Path.of(statusFile), Json.write(st));
+            statusWarned = false;
+        } catch (Exception e) {
+            if (!statusWarned) log.warn("cannot write status file {}: {}", statusFile, e.toString());
+            statusWarned = true;
+        }
+    }
+
+    /** 수집 호스트 주소: 커넥터 파일의 connector 값마다 collector-{connector} + 명시 목록(HEALTH_COLLECTOR_URLS). */
+    List<String> collectorBases() {
+        LinkedHashSet<String> urls = new LinkedHashSet<>();
+        for (EdgeConfig.Device dev : ConnectorFiles.load(Path.of(configDir))) urls.add(String.format(collectorUrlTemplate, dev.connector()));
+        if (collectorUrls != null) for (String u : collectorUrls) if (u != null && !u.isBlank()) urls.add(u.trim());
+        return new ArrayList<>(urls);
+    }
+
+    private List<CollectorApi.Stats> collectors() {
+        List<CollectorApi.Stats> out = new ArrayList<>();
+        for (String u : collectorBases()) {
+            CollectorApi.Stats c = get(u, CollectorApi.Stats.class);
+            if (c != null) out.add(c);
+        }
+        return out;
     }
 
     /** /run/iiot/host-metrics.json (C15가 30초마다 씀). 없으면 컨테이너에서 보이는 CPU·메모리만 채운다 (개발 모드). */
@@ -140,8 +186,12 @@ public class HealthRuntime implements HealthIndicator {
     }
 
     private <T> T get(String base, Class<T> type) {
+        return getPath(base, InternalApi.STATS, type);
+    }
+
+    private <T> T getPath(String base, String path, Class<T> type) {
         try {
-            HttpResponse<byte[]> r = http.send(HttpRequest.newBuilder(URI.create(base + InternalApi.STATS))
+            HttpResponse<byte[]> r = http.send(HttpRequest.newBuilder(URI.create(base + path))
                     .timeout(Duration.ofSeconds(2)).GET().build(), HttpResponse.BodyHandlers.ofByteArray());
             return r.statusCode() == 200 ? Json.read(r.body(), type) : null;
         } catch (InterruptedException e) {
@@ -168,7 +218,7 @@ public class HealthRuntime implements HealthIndicator {
         if (s.logLevel() != null) logging.setLogLevel("com.myiot", LogLevel.valueOf(s.logLevel()));
         byte[] full = Json.write(s);
         byte[] logOnly = Json.write(new InternalApi.Settings(null, s.logLevel()));
-        for (String u : collectorUrls) post(u, full);
+        for (String u : collectorBases()) post(u, full);
         if (s.logLevel() != null) {
             post(uplinkUrl, logOnly);
             post(cmdUrl, logOnly);

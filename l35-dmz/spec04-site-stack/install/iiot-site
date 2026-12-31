@@ -3,6 +3,7 @@
 #   ./iiot-site install -f site.yaml [--dev] [--stubs] [--no-build]
 #   ./iiot-site render  -f site.yaml [--dev]        설정만 만든다 (.render/)
 #   ./iiot-site status | logs [서비스] | down [-v]
+#   ./iiot-site edge <add|config put|validate|publish|pack|list|show|revoke|reissue|remove> …   콘솔 REST로 엣지 관리 (edge -h)
 #
 #   --dev     개발 설치: ra.mode: dev(내장 개발 CA) 허용, 개발 PKI(shared/dev-pki/out)를 쓴다
 #   --stubs   단독 실행: 단일 노드 평문 Kafka(토픽 미리 생성)와 엣지 스텁을 함께 띄우고, 그 Kafka용 접속 패키지를 놓는다
@@ -23,11 +24,13 @@ COMPOSE=(docker compose -p iiot-site --env-file "$RENDER/.env" -f "$HERE/compose
 if [[ -z "${IIOT_SITE_SUBNET:-}" && -f "$RENDER/.env" ]]; then IIOT_SITE_SUBNET="$(grep '^IIOT_SITE_SUBNET=' "$RENDER/.env" | cut -d= -f2 || true)"; fi
 if [[ -n "${IIOT_SITE_SUBNET:-}" ]]; then export IIOT_SITE_SUBNET; COMPOSE+=(-f "$HERE/compose/compose.subnet.yaml"); fi
 
-usage() { sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 cmd="${1:-}"; [[ -n "$cmd" ]] || usage 1; shift || true
 # compose: 뒤의 인자를 그대로 docker compose에 넘긴다 (예: ./iiot-site compose exec -T kafka …)
 if [[ "$cmd" == compose ]]; then exec "${COMPOSE[@]}" "$@"; fi
+# edge: 엣지 등록·관리 (B14 (4)). 사이트 콘솔 REST를 감싼다 — 설치 파일(.render)은 쓰지 않는다
+if [[ "$cmd" == edge ]]; then exec python3 "$HERE/lib/edge_cli.py" "$@"; fi
 SITE_FILE="$HERE/site.yaml"; DEV=0; STUBS=0; BUILD=1; REST=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -60,6 +63,8 @@ render() {
   chmod a+rw "$SITE_FILE" 2>/dev/null || echo "[iiot-site] 경고: $SITE_FILE 의 권한을 바꾸지 못했습니다. 콘솔이 쓸 수 없으면 한도 변경이 거부됩니다" >&2
   # ext.enabled: true 이면 어댑터 프로파일을 켠다
   if grep -q '^EXT_ENABLED=true' "$RENDER/.env"; then profiles="${profiles:+$profiles,}ext"; fi
+  # bridge.instances: 2 이면 두 번째 브리지(bridge-b)를 켠다 (B03 이중화, Kafka 컨슈머 그룹 리더 선출)
+  if grep -q '^BRIDGE_INSTANCES=2' "$RENDER/.env"; then profiles="${profiles:+$profiles,}bridge-ha"; fi
   echo "COMPOSE_PROFILES=$profiles" >> "$RENDER/.env"
   if [[ -n "${IIOT_SITE_SUBNET:-}" ]]; then echo "IIOT_SITE_SUBNET=$IIOT_SITE_SUBNET" >> "$RENDER/.env"; fi
   # EMQX 관리 API 키 (콘솔 전용, 개발 기본값)
@@ -89,6 +94,6 @@ case "$cmd" in
     ;;
   status) "${COMPOSE[@]}" ps ;;
   logs) "${COMPOSE[@]}" logs --tail=200 "${REST[@]}" ;;
-  down) "${COMPOSE[@]}" --profile stubs --profile ext down "${REST[@]}" ;;
+  down) "${COMPOSE[@]}" --profile stubs --profile ext --profile bridge-ha down "${REST[@]}" ;;
   *) usage 1 ;;
 esac

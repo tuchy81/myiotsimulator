@@ -18,6 +18,10 @@ public final class Topics {
         public static final String CMD_REQ = "local/v1/cmd/req";
         public static final String CMD_ACK = "local/v1/cmd/ack";
         public static final String CMD_WRITE_ALL = "local/v1/cmd/write/+";
+        /** 쓰기 대행 결과 (B05 (6), 드라이버 → C04). */
+        public static final String CMD_RESULT_ALL = "local/v1/cmd/result/+";
+        /** C04 생존 신호 (B05 (6), 1초 주기, QoS 0). */
+        public static final String CMD_ALIVE = "local/v1/cmd/alive";
         public static final String SYS = "local/v1/sys";
         public static final String SHADOW_DESIRED = "local/v1/shadow/desired";
         public static final String SHADOW_REPORTED = "local/v1/shadow/reported";
@@ -28,6 +32,7 @@ public final class Topics {
         public static String birth(String deviceId) { return "local/v1/birth/" + IdRules.requireNodeId(deviceId, "deviceId"); }
         public static String conn(String deviceId) { return "local/v1/conn/" + IdRules.requireNodeId(deviceId, "deviceId"); }
         public static String cmdWrite(String deviceId) { return "local/v1/cmd/write/" + IdRules.requireNodeId(deviceId, "deviceId"); }
+        public static String cmdResult(String deviceId) { return "local/v1/cmd/result/" + IdRules.requireNodeId(deviceId, "deviceId"); }
 
         /** local/v1/{kind}/{deviceId} 형태에서 kind와 deviceId를 꺼낸다. */
         public static Optional<LocalTopic> parse(String topic) {
@@ -36,8 +41,8 @@ public final class Topics {
             if (p.length == 2 && (p[0].equals("raw") || p[0].equals("birth") || p[0].equals("conn"))) {
                 return IdRules.isNodeId(p[1]) ? Optional.of(new LocalTopic(p[0], p[1])) : Optional.empty();
             }
-            if (p.length == 3 && p[0].equals("cmd") && p[1].equals("write")) {
-                return IdRules.isNodeId(p[2]) ? Optional.of(new LocalTopic("cmd/write", p[2])) : Optional.empty();
+            if (p.length == 3 && p[0].equals("cmd") && (p[1].equals("write") || p[1].equals("result"))) {
+                return IdRules.isNodeId(p[2]) ? Optional.of(new LocalTopic("cmd/" + p[1], p[2])) : Optional.empty();
             }
             return Optional.of(new LocalTopic(String.join("/", p), null));
         }
@@ -115,6 +120,8 @@ public final class Topics {
         public static String cmdAck(String group, String edge) { return base(group, edge) + "/cmd/ack"; }
         public static String shadowDesired(String group, String edge) { return base(group, edge) + "/shadow/desired"; }
         public static String shadowReported(String group, String edge) { return base(group, edge) + "/shadow/reported"; }
+        /** 데이터 ack (B02, 브리지 → 엣지, QoS 1, retain 안 함). 계약 1.1. */
+        public static String dataAck(String group, String edge) { return base(group, edge) + "/data/ack"; }
 
         public static String cmdAckFilter(String group) { return PREFIX + IdRules.requireNodeId(group, "group") + "/+/cmd/ack"; }
         public static String shadowReportedFilter(String group) { return PREFIX + IdRules.requireNodeId(group, "group") + "/+/shadow/reported"; }
@@ -128,6 +135,7 @@ public final class Topics {
                 case "cmd/ack" -> MsgType.CMD_ACK;
                 case "shadow/desired" -> MsgType.SHADOW_DESIRED;
                 case "shadow/reported" -> MsgType.SHADOW_REPORTED;
+                case "data/ack" -> MsgType.DATA_ACK;
                 default -> null;
             };
             return t == null ? Optional.empty() : Optional.of(new IiotTopic(p[0], p[1], t));

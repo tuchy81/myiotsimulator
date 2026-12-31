@@ -44,13 +44,31 @@ public class IngestStub {
     private volatile boolean running = true;
     private Thread thread;
 
+    private final boolean enabled;
+
     public IngestStub(KafkaClients clients, Bindings bindings) {
+        this(clients, bindings, true);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public IngestStub(KafkaClients clients, Bindings bindings, StubProperties props) {
+        this(clients, bindings, !props.hubServices());
+    }
+
+    IngestStub(KafkaClients clients, Bindings bindings, boolean enabled) {
         this.clients = clients;
         this.bindings = bindings;
+        this.enabled = enabled;
     }
+
+    public boolean enabled() { return enabled; }
 
     @PostConstruct
     void start() {
+        if (!enabled) {
+            log.info("hub-services 모드: stub 의 C09 는 돌리지 않습니다 (l4-it/hub-services c09-ingest 가 맡음)");
+            return;
+        }
         thread = new Thread(this::loop, "c09-ingest-stub");
         thread.setDaemon(true);
         thread.start();

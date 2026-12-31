@@ -62,8 +62,21 @@ public class JdbcRegistry implements Registry {
     }
 
     @Override
-    public void recordEvent(long ts, String edge, String action, String result, int status, String reason, String serial, Long notAfter, String remote) {
-        jdbc.update("insert into cert_event(ts, edge_node_id, action, result, http_status, reason, serial, not_after, remote_addr) values (?,?,?,?,?,?,?,?,?)",
-                ts, edge, action, result, status, reason, serial, notAfter, remote);
+    public void recordEvent(Event e) {
+        jdbc.update("insert into cert_event(ts, edge_node_id, action, result, http_status, reason, serial, not_after, remote_addr, token_id, key_fp, replaced_serial) "
+                        + "values (?,?,?,?,?,?,?,?,?,?,?,?)",
+                e.ts(), e.edgeNodeId(), e.action(), e.result(), e.httpStatus(), e.reason(), e.serial(), e.notAfter(), e.remoteAddr(),
+                e.tokenId(), e.keyFp(), e.replacedSerial());
+    }
+
+    @Override
+    public void markReplaced(String oldSerial, String newSerial, long ts) {
+        jdbc.update("update cert set replaced_by = ?, replaced_at = ? where serial = ? and replaced_by is null", newSerial, ts, oldSerial);
+    }
+
+    @Override
+    public List<Long> successTimes(String edge, String action, long since) {
+        return jdbc.queryForList("select ts from cert_event where edge_node_id = ? and action = ? and result = 'OK' and ts > ? order by ts",
+                Long.class, edge, action, since);
     }
 }

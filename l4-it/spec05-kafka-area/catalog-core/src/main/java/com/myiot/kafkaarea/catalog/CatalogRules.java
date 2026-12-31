@@ -1,5 +1,6 @@
 package com.myiot.kafkaarea.catalog;
 
+import com.myiot.contracts.KafkaTopics;
 import com.myiot.contracts.payload.ConnectionPackage;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -83,16 +84,26 @@ public final class CatalogRules {
         return new ArrayList<>(v);
     }
 
+    /** B03 리더 선출 컨슈머 그룹 이름 (INTERFACES-v2.2 §4). */
+    public static String leaderGroup(String site) {
+        return SiteCode.bridgePrincipal(site) + "-leader";
+    }
+
     /** acls.yaml 의 bridge-{site} 항목이 계약(스펙 00 §6.5)의 접속 패키지 토픽과 같은지. 다르면 설명, 같으면 null. */
     public static String bridgeMismatch(AclCatalog catalog) {
         AclCatalog.Principal tpl = catalog.find("bridge-" + AclCatalog.SITE_VAR);
         if (tpl == null) return "acls.yaml 에 bridge-{site} 주체가 없습니다";
         AclCatalog.Principal p = catalog.sitePrincipals(SAMPLE_SITE).stream()
                 .filter(x -> x.name().equals("bridge-" + SAMPLE_SITE)).findFirst().orElseThrow();
-        ConnectionPackage.TopicSet c = ConnectionPackage.bridgeTopics(SAMPLE_SITE);
+        ConnectionPackage.TopicSet c = ConnectionPackages.bridgeTopics(SAMPLE_SITE);
         if (!new TreeSet<>(p.write()).equals(new TreeSet<>(c.write()))) return "bridge-{site} write 목록이 계약과 다릅니다: " + p.write();
         if (!new TreeSet<>(p.read()).equals(new TreeSet<>(c.read()))) return "bridge-{site} read 목록이 계약과 다릅니다: " + p.read();
         if (!("bridge-" + SAMPLE_SITE).equals(p.group())) return "bridge-{site} group 이 계약(bridge-{site})과 다릅니다: " + p.group();
+        // B03 (INTERFACES-v2.2 §4): 리더 선출 토픽 Describe, 그룹 bridge-{site}-leader
+        String leader = KafkaTopics.bridgeLeader(SAMPLE_SITE);
+        if (!p.describe().contains(leader)) return "bridge-{site} describe 에 " + leader + " 가 없습니다";
+        if (!p.describe().contains(KafkaTopics.birth(SAMPLE_SITE))) return "bridge-{site} describe 에 iiot.device.birth.{site} 가 없습니다 (B03 스탠바이)";
+        if (!p.groups().contains(leaderGroup(SAMPLE_SITE))) return "bridge-{site} groups 에 bridge-{site}-leader 가 없습니다: " + p.groups();
         return null;
     }
 }

@@ -17,8 +17,10 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 공통 배포 번들 검사 (스펙 03 §10 "검사", S3-16). 계약의 R1–R11({@link BundlePolicy})에 더해
- * 스펙 03 §2 표(이미지·프로파일·네트워크·한도·oom_score_adj), 네트워크 규칙, 허용된 .env 키, bundle.yaml 형식을 본다.
+ * 공통 배포 번들 검사 (스펙 03 §10 "검사", S3-16). 계약의 R1–R12({@link BundlePolicy})에 더해
+ * 스펙 03 §2 표(이미지·프로파일·네트워크·한도·oom_score_adj), 네트워크 규칙, 허용된 .env 키, bundle.yaml 형식(2.0.0, INTERFACES §1.2),
+ * 드라이버 서비스 템플릿(config/driver-service.tmpl.yaml을 예시 값으로 채워 R1–R12와 템플릿 규칙)을 본다.
+ * 번들 2.0.0부터 compose.yaml에는 정적 서비스 4개만 있고 collector-*는 C15가 템플릿으로 만든다 (S3-31).
  */
 public final class PolicyCheck {
     /** 서비스별 기대값 (스펙 03 §2). */
@@ -31,10 +33,12 @@ public final class PolicyCheck {
         TABLE.put("uplink", new Expect("iiot/uplink-agent", "core", Set.of("edge-internal", "edge-uplink"), 1.0, "2g", -300));
         TABLE.put("health", new Expect("iiot/health-agent", "core", Set.of("edge-internal"), 0.5, "512m", 0));
         TABLE.put("cmd", new Expect("iiot/cmd-agent", "cmd", Set.of("edge-internal", "edge-ot"), 1.0, "1g", -500));
-        TABLE.put("collector-opcua", new Expect("iiot/collector", "conn-opcua", Set.of("edge-internal", "edge-ot"), 1.0, "1g", 0));
-        TABLE.put("collector-modbus", new Expect("iiot/collector", "conn-modbus", Set.of("edge-internal", "edge-ot"), 0.5, "512m", 0));
-        TABLE.put("collector-lora", new Expect("iiot/collector", "conn-lora", Set.of("edge-internal", "edge-ot"), 0.5, "512m", 0));
     }
+
+    /** bundle.yaml driverTemplate 값 (INTERFACES §1.2). */
+    public static final String DRIVER_TEMPLATE = "config/driver-service.tmpl.yaml";
+    /** 템플릿 변수 (INTERFACES §1.2 표). */
+    public static final List<String> TEMPLATE_VARS = List.of("Name", "Version", "Digest", "HostImage", "Cpus", "Memory", "AllowWrite");
 
     private static final Pattern VAR = Pattern.compile("\\$\\{([A-Za-z_][A-Za-z0-9_]*)[^}]*}|\\$([A-Za-z_][A-Za-z0-9_]*)");
     public static final String ZERO_DIGEST = "0".repeat(64);
@@ -88,6 +92,11 @@ public final class PolicyCheck {
     }
 
     public static List<String> checkBundleYaml(String yaml) {
+        return checkBundleYaml(yaml, false);
+    }
+
+    /** requireRealDigests면 collectorHost 다이제스트 자리 표시(0…0)도 위반이다. */
+    public static List<String> checkBundleYaml(String yaml, boolean requireRealDigests) {
         List<String> v = new ArrayList<>();
         JsonNode b;
         try {
@@ -101,6 +110,68 @@ public final class PolicyCheck {
         if (!ContractVersion.CURRENT.equals(b.path("contractVer").asText())) v.add("B3 contractVer must be " + ContractVersion.CURRENT);
         if (!b.path("minAgentVer").asText("").matches("\\d+\\.\\d+\\.\\d+")) v.add("B4 minAgentVer must be x.y.z");
         if (!new TreeSet<>(texts(b.path("services"))).equals(new TreeSet<>(TABLE.keySet()))) v.add("B5 services must be " + TABLE.keySet());
+        String host = b.path("collectorHost").path("image").asText("");
+        if (!host.matches(Pattern.quote(BundlePolicy.REGISTRY_VAR + "/" + BundleSpec.COLLECTOR_HOST_REPO) + "@sha256:[0-9a-f]{64}"))
+            v.add("B6 collectorHost.image must be " + BundlePolicy.REGISTRY_VAR + "/" + BundleSpec.COLLECTOR_HOST_REPO + "@sha256:<digest> (" + host + ")");
+        if (requireRealDigests && host.endsWith(ZERO_DIGEST)) v.add("B6 collectorHost digest placeholder not replaced");
+        if (!b.path("collectorHost").path("version").asText("").matches("\\d+\\.\\d+\\.\\d+")) v.add("B6 collectorHost.version must be x.y.z");
+        if (!DRIVER_TEMPLATE.equals(b.path("driverTemplate").asText())) v.add("B7 driverTemplate must be " + DRIVER_TEMPLATE);
+        return v;
+    }
+
+    /** 템플릿을 예시 값으로 채운다 (Go text/template의 {{.Var}} 치환만 쓴다. 그 밖의 액션이 있으면 남겨 위반으로 잡는다). */
+    public static String renderTemplate(String tmpl, Map<String, String> vars) {
+        String out = tmpl;
+        for (Map.Entry<String, String> e : vars.entrySet()) out = out.replace("{{." + e.getKey() + "}}", e.getValue());
+        return out;
+    }
+
+    /** 드라이버 서비스 템플릿 검사: 채운 결과가 R1–R12를 통과하고 INTERFACES §1.2의 환경·마운트·네트워크·사용자를 갖는가. */
+    public static List<String> checkDriverTemplate(String tmpl) {
+        List<String> v = new ArrayList<>();
+        Matcher vm = Pattern.compile("\\{\\{\\s*\\.?([A-Za-z]*)[^}]*}}").matcher(tmpl.replaceAll("(?m)^\\s*#.*$", ""));
+        while (vm.find()) if (!TEMPLATE_VARS.contains(vm.group(1))) v.add("T0 template action not allowed: " + vm.group());
+        String digest = "ab".repeat(32);
+        Map<String, String> vars = new LinkedHashMap<>();
+        vars.put("Name", "xgt");
+        vars.put("Version", "1.0.0");
+        vars.put("Digest", digest);
+        vars.put("HostImage", BundlePolicy.REGISTRY_VAR + "/" + BundleSpec.COLLECTOR_HOST_REPO + "@sha256:" + "cd".repeat(32));
+        vars.put("Cpus", "0.5");
+        vars.put("Memory", "512m");
+        vars.put("AllowWrite", "true");
+        String doc = renderTemplate(tmpl, vars);
+        JsonNode root;
+        try {
+            root = Yaml.MAPPER.readTree(doc);
+        } catch (Exception e) {
+            return List.of("T0 rendered template is not valid YAML: " + e.getMessage());
+        }
+        JsonNode services = root.path("services");
+        if (services.size() != 1 || !services.has("collector-xgt")) v.add("T1 template must define exactly one service collector-{{.Name}}");
+        if (root.path("networks").size() != 1 || !root.path("networks").has("edge-ot-xgt")) v.add("T1 template must define exactly one network edge-ot-{{.Name}}");
+        v.addAll(BundlePolicy.check(doc).stream().map(x -> "T2 " + x).toList());
+        JsonNode s = services.path("collector-xgt");
+        JsonNode env = s.path("environment");
+        Map<String, String> wantEnv = Map.of("COLLECTOR_DRIVER", "xgt", "COLLECTOR_DRIVER_DIR", "/opt/iiot/driver",
+                "COLLECTOR_CONFIG_DIR", "/opt/iiot/current/render/connectors", "LOCAL_BUS_USER", "c01-xgt", "COLLECTOR_ALLOW_WRITE", "true");
+        wantEnv.forEach((k, val) -> {
+            if (!val.equals(env.path(k).asText(null))) v.add("T3 environment " + k + " must be " + val);
+        });
+        List<String> vols = texts(s.path("volumes"));
+        List<String> wantVols = List.of("/opt/iiot/drivers/xgt/" + digest + ":/opt/iiot/driver:ro",
+                "/opt/iiot/current/render/connectors:/opt/iiot/current/render/connectors:ro",
+                "/opt/iiot/current/render/localbus/credentials/c01-xgt:/etc/iiot-localbus/c01:ro");
+        if (!vols.equals(wantVols)) v.add("T4 volumes must be exactly " + wantVols + " " + vols);
+        if (!new TreeSet<>(texts(s.path("networks"))).equals(new TreeSet<>(List.of("edge-internal", "edge-ot-xgt"))))
+            v.add("T5 networks must be [edge-internal, edge-ot-{{.Name}}]");
+        if (!"1001:1001".equals(s.path("user").asText())) v.add("T6 user must be 1001:1001");
+        if (!texts(s.path("tmpfs")).equals(List.of("/tmp"))) v.add("T6 tmpfs must be [/tmp]");
+        if (s.path("oom_score_adj").asInt(1) != 0) v.add("T6 oom_score_adj must be 0");
+        if (!"service_healthy".equals(s.path("depends_on").path("localbus").path("condition").asText())) v.add("T6 depends_on localbus service_healthy");
+        if (!"0.5".equals(s.path("cpus").asText()) || !"512m".equals(s.path("mem_limit").asText())) v.add("T7 cpus/mem_limit must come from {{.Cpus}}/{{.Memory}}");
+        for (String k : List.of("ports", "privileged", "cap_add", "devices", "security_opt", "network_mode", "pid", "ipc", "profiles"))
+            if (s.has(k)) v.add("T8 " + k + " not allowed in driver service");
         return v;
     }
 
@@ -119,12 +190,15 @@ public final class PolicyCheck {
     static int main(String[] a) throws Exception {
         String compose = TestkitApplication.arg(a, "compose", null);
         String bundle = TestkitApplication.arg(a, "bundle", null);
+        String template = TestkitApplication.arg(a, "template", null);
         if (compose == null) {
-            System.err.println("usage: policy-check --compose compose.yaml [--bundle bundle.yaml] [--final]");
+            System.err.println("usage: policy-check --compose compose.yaml [--bundle bundle.yaml] [--template config/driver-service.tmpl.yaml] [--final]");
             return 2;
         }
-        List<String> v = new ArrayList<>(checkCompose(Files.readString(Path.of(compose)), TestkitApplication.flag(a, "final")));
-        if (bundle != null) v.addAll(checkBundleYaml(Files.readString(Path.of(bundle))));
+        boolean fin = TestkitApplication.flag(a, "final");
+        List<String> v = new ArrayList<>(checkCompose(Files.readString(Path.of(compose)), fin));
+        if (bundle != null) v.addAll(checkBundleYaml(Files.readString(Path.of(bundle)), fin));
+        if (template != null) v.addAll(checkDriverTemplate(Files.readString(Path.of(template))));
         v.forEach(System.out::println);
         System.out.println(v.isEmpty() ? "policy check passed: 0 violations" : "policy check FAILED: " + v.size() + " violations");
         return v.isEmpty() ? 0 : 1;

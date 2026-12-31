@@ -13,5 +13,7 @@ pattern write spBv1.0/+/DDEATH/%u/+
 pattern read spBv1.0/+/NCMD/%u
 pattern read iiot/v1/+/%u/cmd/req
 pattern read iiot/v1/+/%u/shadow/desired
+# B02 (계약 1.1): 데이터 ack 구독
+pattern read iiot/v1/+/%u/data/ack
 pattern write iiot/v1/+/%u/cmd/ack
 pattern write iiot/v1/+/%u/shadow/reported

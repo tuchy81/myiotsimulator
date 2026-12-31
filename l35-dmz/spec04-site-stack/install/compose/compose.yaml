@@ -81,20 +81,25 @@ services:
       timeout: 3s
       retries: 10
 
-  # C07 사이트 브리지 (Compose는 단일 인스턴스)
-  bridge:
+  # C07 사이트 브리지. bridge.instances: 2 이면 bridge-b(프로파일 bridge-ha)와 액티브·스탠바이 (B03).
+  # 두 인스턴스는 같은 인증서·같은 MQTT Client ID(bridge-{site})를 쓰고, Kafka 컨슈머 그룹 bridge-{site}-leader 에서 배정받은 쪽만
+  # MQTT를 구독하고 STATE를 발행한다. 스탠바이는 iiot.device.birth.{site}로 BIRTH 캐시를 채운다.
+  bridge: &bridge
     <<: *java
     image: iiot/bridge:dev
     build:
       <<: *java-build
       args: { SPEC_DIR: l35-dmz/spec04-site-stack, MODULE: bridge }
-    environment:
+    environment: &bridge-env
       BRIDGE_SITE: ${SITE}
       BRIDGE_MQTT_URL: mqtts://${DNS_BROKER}:8884
       BRIDGE_KAFKA_PACKAGE_FILE: /etc/iiot-site/conn/bridge-conn.json
       BRIDGE_KAFKA_OFFLINE_AFTER_MS: ${KAFKA_OFFLINE_AFTER_MS}
       BRIDGE_ADMIN_TOKEN: ${BRIDGE_ADMIN_TOKEN:-dev-bridge-token}
       BRIDGE_TRACE_TTL_MS: ${BRIDGE_TRACE_TTL_MS:-1800000}     # 메시지 흐름 추적 자동 중지 (스펙 04 §8.2.2: 30분)
+      BRIDGE_HA_MODE: ${BRIDGE_HA_MODE:-single}                # single | kafka (site.yaml bridge.instances)
+      BRIDGE_INSTANCE_ID: bridge
+      BRIDGE_FAILOVER_HOLD_MS: ${BRIDGE_FAILOVER_HOLD_MS:-15000}
       JAVA_OPTS: -Xmx256m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xss512k
     volumes:
       - ${IIOT_PKI_DIR}/bridge:/certs:ro
@@ -107,6 +112,14 @@ services:
       timeout: 3s
       retries: 12
       start_period: 30s
+
+  # C07 두 번째 인스턴스 (B03). 같은 이미지·같은 설정, 인스턴스 이름만 다르다
+  bridge-b:
+    <<: *bridge
+    profiles: ["bridge-ha"]
+    environment:
+      <<: *bridge-env
+      BRIDGE_INSTANCE_ID: bridge-b
 
   # C20 인증서 등록 프록시
   est-proxy:
@@ -175,6 +188,8 @@ services:
     volumes:
       - ${IIOT_PKI_DIR}/site-console:/certs:ro
       - ${IIOT_PKI_DIR}/cosign:/signing:ro          # 사이트 전용 번들 서명 키 (아키텍처 O29)
+      # 드라이버 서명 공개키 trust/driver-sign-*.pub (D11 드라이버 카탈로그의 서명 검증, B05). 등록 꾸러미의 raCaSha256은 /certs/ca.crt(C20 서버 인증서를 발급한 개발 CA)
+      - ${IIOT_PKI_DIR}/trust:/trust:ro
       # 브로커 설정의 원본 (스펙 04 §4.4). 설치에 준 site.yaml 그 파일이다. 콘솔이 한도 변경 때 먼저 이 파일을 고치므로 쓰기 가능으로 붙인다
       - ${IIOT_SITE_FILE:-/dev/null}:/etc/iiot-site/site.yaml
       - ${IIOT_SITE_DIR}/templates:/etc/iiot-site/templates:ro
@@ -282,6 +297,9 @@ services:
                  iiot.device.shadow.reported iiot.cmd.request.${SITE} iiot.device.shadow.desired.${SITE}; do
           /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic $$t --partitions 3 --replication-factor 1
         done
+        # B03 리더 선출 토픽: 파티션 1, 보존 1시간 (INTERFACES §4)
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic iiot.bridge.leader.${SITE} \
+          --partitions 1 --replication-factor 1 --config retention.ms=3600000 --config cleanup.policy=delete
 
   # 엣지 대신: 엣지 스텁 (Sparkplug 엣지 N대, 부하 생성 겸용). 개발 CA로 엣지 인증서를 직접 만든다
   edge-stub:
@@ -303,6 +321,7 @@ services:
       STUB_TAGS: ${STUB_TAGS:-20}
       STUB_PERIOD_MS: ${STUB_PERIOD_MS:-1000}
       STUB_HEALTH_PERIOD_MS: ${STUB_HEALTH_PERIOD_MS:-15000}
+      STUB_JID: ${STUB_JID:-true}           # B02: DDATA User Property jid·tier + data/ack 구독. false = N-1 엣지
       JAVA_OPTS: -Xmx256m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xss512k
     volumes:
       - ${IIOT_PKI_DIR}/ca.crt:/pki/ca.crt:ro

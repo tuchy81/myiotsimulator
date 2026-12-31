@@ -26,6 +26,24 @@ bridge:
     package-file: ${BRIDGE_KAFKA_PACKAGE_FILE:/etc/iiot-site/bridge-conn.json}
     cert: ${BRIDGE_KAFKA_CERT:${BRIDGE_CERT:/certs/client.crt}}
     key: ${BRIDGE_KAFKA_KEY:${BRIDGE_KEY:/certs/client.key}}
+  # B03 브리지 이중화. single = 인스턴스 1개(항상 액티브), kafka = Compose 2개(Kafka 컨슈머 그룹 리더 선출), k8s = Lease(미구현)
+  ha:
+    mode: ${BRIDGE_HA_MODE:single}
+    instance-id: ${BRIDGE_INSTANCE_ID:${HOSTNAME:bridge}}
+    failover-hold-ms: ${BRIDGE_FAILOVER_HOLD_MS:15000}
+    session-timeout-ms: 10000
+    heartbeat-ms: 3000
+    max-poll-ms: 15000
+  # B02 업링크 신뢰성 (data/ack, 백필 허가, BIRTH 없는 DDATA)
+  uplink:
+    ack-flush-ms: ${BRIDGE_ACK_FLUSH_MS:1000}
+    ack-max-entries: ${BRIDGE_ACK_MAX_ENTRIES:1000}
+    backfill-max-edges: ${BRIDGE_BACKFILL_MAX_EDGES:10}
+    backfill-base-k-bps: ${BRIDGE_BACKFILL_BASE_KBPS:256}
+    backfill-boost-k-bps: ${BRIDGE_BACKFILL_BOOST_KBPS:1024}
+    backfill-boost-below-ms: 200
+    backfill-stop-at-ms: 1000
+    birth-reorder-wait-ms: ${BRIDGE_BIRTH_REORDER_WAIT_MS:5000}
 
 management:
   endpoints:

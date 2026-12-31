@@ -25,7 +25,7 @@ class RawRecordsTest {
         Map<String, String> h = new HashMap<>();
         for (Header x : r.headers()) h.put(x.key(), new String(x.value(), StandardCharsets.UTF_8));
         assertEquals(Map.of("site", "HHI-D01-P03", "groupId", "HHI-D01-P03", "edgeNodeId", "GEN-EDGE-001", "deviceId", "PLC-01",
-                "msgType", "DDATA", "seq", "42", "brokerRecvTs", "1795400006102", "bridgeId", "bridge-HHI-D01-P03", "contractVer", "1.0"), h);
+                "msgType", "DDATA", "seq", "42", "brokerRecvTs", "1795400006102", "bridgeId", "bridge-HHI-D01-P03", "contractVer", "1.1"), h);
         ProducerRecord<String, byte[]> node = RawRecords.record("iiot.device.health", "GEN-EDGE-001", new byte[] {1}, "HHI-D01-P03",
                 "GEN-EDGE-001", null, MsgType.NDATA, 1, 1L, "bridge-HHI-D01-P03");
         assertNull(node.headers().lastHeader("deviceId"), "노드 메시지에는 deviceId 헤더가 없다");
@@ -61,5 +61,14 @@ class RawRecordsTest {
         assertEquals(3, CommandPublisher.typed("3", "Int32"));
         assertEquals(true, CommandPublisher.typed("true", "Boolean"));
         assertThrows(IllegalArgumentException.class, () -> CommandPublisher.typed("1", "Nope"));
+    }
+
+    @Test
+    void jidHeaderForB02() {
+        ProducerRecord<String, byte[]> r = RawRecords.record("iiot.raw.HHI-D01-P03", "GEN-EDGE-001/PLC-01", new byte[] {1}, "HHI-D01-P03",
+                "GEN-EDGE-001", "PLC-01", MsgType.DDATA, 1, 1L, "bridge-HHI-D01-P03");
+        RawRecords.jid(r, 1001);
+        assertEquals("1001", new String(r.headers().lastHeader("jid").value(), StandardCharsets.UTF_8));
+        assertEquals("live", new String(r.headers().lastHeader("tier").value(), StandardCharsets.UTF_8));
     }
 }

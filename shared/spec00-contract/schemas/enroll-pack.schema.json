@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "등록 꾸러미 (B14 (2), IF-5, 계약 1.1)",
+  "type": "object",
+  "required": [
+    "v",
+    "edgeNodeId",
+    "groupId",
+    "registry",
+    "ra",
+    "raCaSha256",
+    "token",
+    "expiresAt"
+  ],
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "edgeNodeId": {
+      "type": "string"
+    },
+    "groupId": {
+      "type": "string"
+    },
+    "registry": {
+      "type": "string"
+    },
+    "ra": {
+      "type": "string",
+      "pattern": "^https://"
+    },
+    "raCaSha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "hosts": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "token": {
+      "type": "string"
+    },
+    "expiresAt": {
+      "type": "integer"
+    }
+  }
+}

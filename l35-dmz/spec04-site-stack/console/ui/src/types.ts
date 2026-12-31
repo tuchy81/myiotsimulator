@@ -27,6 +27,9 @@ export interface EdgeRow {
   journalState: string | null; certDaysLeft: number | null; certNotAfter: Ts; deployRev: string | null
   configValid: boolean | null; configUpdatedAt: Ts; publishedDigest: string | null; publishedAt: Ts
   tokenStatus: string
+  // v2.2 등록 대기 (B14 (6)): NONE | PENDING | EXPIRING | USED | EXPIRED | REVOKED
+  enrollState?: string; tokenExpiresAt?: Ts; tokenUsedAt?: Ts
+  brokerBanned?: boolean
 }
 export interface Token {
   id: number | string; edgeNodeId: string; status: string; createdAt: Ts; createdBy: string
@@ -35,6 +38,7 @@ export interface Token {
 export interface Cert {
   serial: string; edgeNodeId: string; subject: string; notBefore: Ts; notAfter: Ts; daysLeft: number
   revokedAt: Ts; revokeReason: string | null; issuedVia: string
+  replacedBy?: string | null; replacedAt?: Ts
 }
 export interface Publish {
   id: number | string; digest: string; reference: string; signatureTag: string; publishedAt: Ts; publishedBy: string
@@ -174,3 +178,27 @@ export interface KafkaPackage {
 }
 
 export const VALUE_TYPES = ['Boolean', 'Int32', 'Int64', 'Float', 'Double', 'String']
+
+// v2.2 등록 꾸러미 (B14 (2), 계약 EnrollPack)
+export interface EnrollPack {
+  v: number; edgeNodeId: string; groupId: string; registry: string; ra: string; raCaSha256: string
+  hosts?: Record<string, string>; token: string; expiresAt: number
+}
+export interface EdgeRevokeResult { edgeNodeId: string; revoked: string[]; banned: boolean; kicked: boolean }
+
+// v2.2 드라이버 카탈로그 D11 (B05)
+export interface DriverVersion {
+  version: string; digest: string | null; signed: boolean; signedBy: string | null; rings: string[]; usable: boolean; errors: string[]
+  maker?: string; mode?: string; capabilities?: string[]; spiVersion?: string; minHostVer?: string
+  resources?: { cpus?: string; memory?: string } | null; egress?: { proto: string; port: number }[] | null
+  review?: { id?: string; level?: string } | null; driverYaml?: string | null
+}
+export interface DriverUse { edgeNodeId: string; version: string | null; allowWrite: boolean; published: boolean }
+export interface DriverRow {
+  name: string; repo?: string; inMirror: boolean; builtin: boolean; latest: string | null
+  versions: DriverVersion[]; rings: Record<string, string | null>; problems: string[]; edgeCount: number; edges: DriverUse[]
+}
+export interface DriverList {
+  registry: string; reachable: boolean; message: string | null; scannedAt: Ts; keys: string[]; builtin: string[]; drivers: DriverRow[]
+}
+export interface DriverDetail extends DriverRow { reachable: boolean; message: string | null; keys: string[] }
