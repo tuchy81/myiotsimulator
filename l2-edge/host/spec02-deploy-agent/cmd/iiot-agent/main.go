@@ -28,10 +28,13 @@ const usage = `iiot-agent — IIoT 엣지 배포 모듈 (C15)
 사용법: iiot-agent [--root DIR] [--dev] <명령> [옵션]
 
 등록
+  enroll [--site 주소] [--code 코드]                              등록 코드로 등록 + 첫 동기화. 사이트 콘솔이 준 주소와 8자 코드만
+                                                                  넣는다 (비우면 묻는다. 주소는 /etc/iiot/site 가 있으면 생략)
+                                                                  (10 코드 오류, 11, 12, 20, 21, 24 오답 횟수 제한, 30)
   preflight [--pack -|FILE] [--registry H --ra URL] [--json]   사전 점검 (30 = 실패 항목 있음)
   enroll --pack -|FILE [--plain-http] [--no-sync] [간격 옵션]      꾸러미로 등록 + 첫 동기화 (10, 11, 12, 20, 21, 30)
   enroll --edge ID --registry H --ra URL [--token T]              예전 방식 (토큰은 표준 입력으로도 받는다. 종료 코드 같음)
-  reenroll --pack -|FILE                                          같은 ID 로 인증서 재발급 (10, 11, 12)
+  reenroll --pack -|FILE | reenroll --site 주소 [--code 코드]      같은 ID 로 인증서 재발급 (10, 11, 12)
   unenroll [--purge] [--yes]                                      등록 해제 (33 = 확인 문구 불일치). --purge: 저널·릴리스·팩·
                                                                   명령 링크·C04 상태·로컬 버스 계정까지 지우고 명령 스위치를 끈다
 조회
@@ -142,7 +145,7 @@ func main() {
 	c.bind(fs)
 
 	var (
-		edge, token, registry, ra, pack, out, file                   string
+		edge, token, registry, ra, pack, out, file, code, site       string
 		plainHTTP, noSync, asJSON, watch, check, retry, ifDue, rekey bool
 		rendered, follow, purge, yes, once                           bool
 		uiLang                                                       string
@@ -160,6 +163,8 @@ func main() {
 	}
 	switch cmd {
 	case "enroll":
+		fs.StringVar(&code, "code", "", "등록 코드 (사이트 콘솔이 발급한 8자. 비우면 묻는다)")
+		fs.StringVar(&site, "site", "", "사이트 주소 (등록 코드와 같이 쓴다. IP 또는 이름, 포트 기본 8443. 비우면 /etc/iiot/site, 없으면 묻는다)")
 		fs.StringVar(&pack, "pack", "", "등록 꾸러미: '-' 는 표준 입력, 아니면 파일 (성공하면 지운다)")
 		fs.StringVar(&edge, "edge", "", "엣지 ID (꾸러미 없이)")
 		fs.StringVar(&token, "token", "", "1회용 등록 토큰. 비우거나 '-' 이면 표준 입력에서 읽는다")
@@ -174,6 +179,8 @@ func main() {
 		fs.BoolVar(&asJSON, "json", false, "JSON 출력")
 	case "reenroll":
 		fs.StringVar(&pack, "pack", "-", "등록 꾸러미 ('-' 또는 파일)")
+		fs.StringVar(&code, "code", "", "등록 코드 (꾸러미 대신. 비우고 --site 만 주면 묻는다)")
+		fs.StringVar(&site, "site", "", "사이트 주소 (등록 코드와 같이 쓴다)")
 	case "unenroll":
 		fs.BoolVar(&purge, "purge", false, "저널·릴리스·드라이버·명령 링크·C04 상태·로컬 버스 계정까지 지우고 명령 스위치를 끈다")
 		fs.BoolVar(&yes, "yes", false, "확인 문구를 묻지 않는다 (스크립트용)")
@@ -249,12 +256,30 @@ func main() {
 			die(agent.CodeOf(err), "%v", err)
 		}
 	}
+	var stdin *bufio.Reader // 여러 번 물어도 한 독자를 쓴다 (파이프로 두 줄을 넣어도 읽힌다)
 	readLine := func(prompt string) string {
 		if term.IsTerminal(int(os.Stdin.Fd())) {
 			fmt.Fprint(os.Stderr, prompt)
 		}
-		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+		if stdin == nil {
+			stdin = bufio.NewReader(os.Stdin)
+		}
+		line, _ := stdin.ReadString('\n')
 		return strings.TrimSpace(line)
+	}
+	// fetchPack 은 등록 코드로 사이트에서 꾸러미를 받는다. 주소·코드가 비면 /etc/iiot/site, 그다음 사람에게 묻는다.
+	fetchPack := func() (*agent.EnrollPack, error) {
+		if site == "" {
+			site = a.SiteHint()
+		}
+		if site == "" {
+			site = readLine("사이트 주소 (콘솔의 등록 코드 창에 나온 값): ")
+		}
+		if code == "" {
+			code = readLine("등록 코드: ")
+		}
+		fmt.Fprintf(os.Stderr, "사이트 %s 에서 등록 정보를 받는다…\n", site)
+		return a.FetchPack(ctx, site, code)
 	}
 	enrollOpts := func() agent.EnrollOpts {
 		return agent.EnrollOpts{Edge: edge, Registry: registry, RA: ra, PlainHTTP: plainHTTP, SkipSync: noSync,
@@ -299,6 +324,34 @@ func main() {
 			printStatus()
 			return
 		}
+		if edge == "" {
+			// 등록 코드: 사이트 주소와 코드만으로 등록한다 (꾸러미는 사이트에서 받아 메모리에서만 쓴다)
+			if id := a.EnrolledAs(); id != "" {
+				fmt.Fprintf(os.Stderr, "이 PC 는 이미 %s 로 등록돼 있다. 상태만 보여준다.\n", id)
+				printStatus()
+				return
+			}
+			p, err := fetchPack()
+			if err != nil {
+				audited("enroll", err)
+			}
+			fmt.Fprintf(os.Stderr, "등록 정보: %s\n", p)
+			already, checks, err := a.EnrollWithPack(ctx, p, "-", enrollOpts())
+			if len(checks) > 0 {
+				fmt.Print(agent.PreflightText(checks))
+			}
+			if already && err == nil {
+				fmt.Fprintln(os.Stderr, "이미 등록된 엣지다. 상태만 보여준다.")
+				printStatus()
+				return
+			}
+			if err != nil && agent.CodeOf(err) == agent.ExitPreflight {
+				fmt.Fprintln(os.Stderr, "사전 점검을 고친 뒤 같은 코드로 다시 실행하면 된다 (코드는 등록이 끝날 때까지 5회까지 쓸 수 있다).")
+			}
+			audited("enroll", err)
+			printStatus()
+			return
+		}
 		o := enrollOpts()
 		if token != "" && token != "-" {
 			o.Token = token
@@ -333,7 +386,14 @@ func main() {
 			die(agent.CodeOf(err), "%v", err)
 		}
 	case "reenroll":
-		p, err := agent.ReadPack(pack, os.Stdin)
+		var p *agent.EnrollPack
+		var err error
+		if code != "" || site != "" {
+			pack = "-"
+			p, err = fetchPack()
+		} else {
+			p, err = agent.ReadPack(pack, os.Stdin)
+		}
 		if err == nil {
 			err = a.Reenroll(ctx, p)
 			if err == nil && pack != "-" {

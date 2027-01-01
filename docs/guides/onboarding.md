@@ -152,7 +152,7 @@ integration/check.sh --cmd     # 기대: 통과 9, 실패 0 (명령 왕복 포�
 
 ```bash
 integration/edges.sh stop-direct                 # 직접 실행 엣지를 내린다 (8GB PC에서는 꼭)
-integration/edges.sh up WELD-EDGE-013            # 쌍 생성 → 콘솔 등록·설정 게시 → 등록 꾸러미 → iiot-agent enroll --pack -
+integration/edges.sh up WELD-EDGE-013            # 쌍 생성 → 콘솔 등록·설정 게시 → 등록 코드 → iiot-agent enroll --site
 integration/edges.sh ls                          # 쌍 목록, 설비망 주소, 시뮬레이터 화면 포트
 integration/edges.sh ui WELD-EDGE-013            # 엣지 대시보드 (q 로 종료)
 integration/edges.sh exec WELD-EDGE-013 -- iiot-agent status

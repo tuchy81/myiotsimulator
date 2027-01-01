@@ -18,7 +18,7 @@ integration/down.sh          # 내리기 (-v: 데이터까지)
 
 # C15 배포 에이전트로 엣지 PC + 설비 호스트 한 쌍 올리기 (DinD, 개발 전용)
 integration/edges.sh stop-direct            # up.sh 가 직접 띄운 WELD-EDGE-012 를 먼저 내림 (8GB PC 권장)
-integration/edges.sh up WELD-EDGE-013       # 콘솔 등록 → 등록 꾸러미 → iiot-agent enroll --pack -
+integration/edges.sh up WELD-EDGE-013       # 콘솔 등록 → 등록 코드 → iiot-agent enroll --site
 integration/edges.sh ui WELD-EDGE-013       # 엣지 대시보드
 ```
 

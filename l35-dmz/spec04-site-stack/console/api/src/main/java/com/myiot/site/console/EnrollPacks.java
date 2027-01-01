@@ -79,6 +79,26 @@ public final class EnrollPacks {
         }
     }
 
+    /** 토큰이 빠진 꾸러미 (등록 코드용, enroll_code.pack_json). C20이 교환할 때 token·expiresAt을 채운다. */
+    public static Map<String, Object> base(String edge, String groupId, Endpoints ep, String raCaSha256) {
+        Map<String, Object> m = build(edge, groupId, ep, raCaSha256, "-", 0);
+        m.remove("token");
+        m.remove("expiresAt");
+        return m;
+    }
+
+    /**
+     * 엣지에서 등록 코드와 같이 넣을 사이트 주소 (iiot-agent enroll --site). RA 이름이 hosts에 있으면(사이트 DNS가 없는 곳) 그 IP,
+     * 아니면 RA 이름. 포트가 8443이 아니면 붙인다.
+     */
+    public static String siteAddress(Endpoints ep) {
+        java.net.URI u = java.net.URI.create(ep.ra());
+        String host = u.getHost();
+        if (ep.hosts() != null && ep.hosts().get(host) != null) host = ep.hosts().get(host);
+        int port = u.getPort();
+        return port > 0 && port != 8443 ? host + ":" + port : host;
+    }
+
     /** 응답 본문 (enroll-pack.schema.json 순서). hosts가 없으면 키를 뺀다. */
     public static Map<String, Object> build(String edge, String groupId, Endpoints ep, String raCaSha256, String token, long expiresAt) {
         if (ep.ra() == null || !ep.ra().startsWith("https://")) throw new IllegalStateException("RA 주소는 https:// 이어야 합니다: " + ep.ra());

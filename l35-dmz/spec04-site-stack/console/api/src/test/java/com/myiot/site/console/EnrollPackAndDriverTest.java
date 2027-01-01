@@ -62,6 +62,32 @@ class EnrollPackAndDriverTest {
     }
 
     @Test
+    void enrollCodeFormatAndSiteAddress() {
+        String code = Tokens.newCode();
+        assertTrue(code.matches("^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$"), code);
+        assertNotEquals(code, Tokens.newCode());
+        String shown = Tokens.formatCode(code);
+        assertEquals(9, shown.length());
+        assertEquals('-', shown.charAt(4));
+        // 사람이 친 모양(소문자, 줄표, 공백)도 같은 값으로 모인다 (C20 EnrollCodes.normalize 와 같은 규칙)
+        assertEquals(code, Tokens.normalizeCode(" " + shown.toLowerCase() + " "));
+        assertEquals(code, Tokens.normalizeCode(code.substring(0, 4) + " " + code.substring(4)));
+
+        // 사이트 DNS 가 없는 곳(hosts 가 있다): 엣지에서 넣을 주소는 RA 의 IP. 있으면 RA 이름. 8443 이 아니면 포트를 붙인다
+        var withHosts = new EnrollPacks.Endpoints("harbor.p03.local:5000", "https://est.p03.local:8443", Map.of("est.p03.local", "10.30.1.10"));
+        assertEquals("10.30.1.10", EnrollPacks.siteAddress(withHosts));
+        assertEquals("est.p03.local", EnrollPacks.siteAddress(new EnrollPacks.Endpoints("h:5000", "https://est.p03.local:8443", null)));
+        assertEquals("est.p03.local:9443", EnrollPacks.siteAddress(new EnrollPacks.Endpoints("h:5000", "https://est.p03.local:9443", null)));
+
+        // 코드와 같이 저장하는 꾸러미에는 토큰이 없다 (C20 이 교환할 때 만든다)
+        Map<String, Object> base = EnrollPacks.base(EDGE, SITE, withHosts, "ab".repeat(32));
+        assertFalse(base.containsKey("token"));
+        assertFalse(base.containsKey("expiresAt"));
+        assertEquals("https://est.p03.local:8443", base.get("ra"));
+        assertEquals(Map.of("est.p03.local", "10.30.1.10"), base.get("hosts"));
+    }
+
+    @Test
     void packCarriesSiteEndpointsCaDigestAndOptionalHosts(@TempDir Path dir) throws Exception {
         X509Certificate ca = selfSignedCa(ec());
         Path caFile = dir.resolve("ca.crt");

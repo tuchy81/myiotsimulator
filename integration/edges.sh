@@ -353,7 +353,23 @@ register_edge() {
 }
 
 do_enroll() {
-  local token rc pack code
+  local token rc pack code ecode
+  # 0) 등록 코드 (짧은 임시 번호): 현장과 같은 길. 콘솔이 코드를 내고, 엣지는 사이트 주소와 코드만 넣는다.
+  #    IIOT_ENROLL=pack 이면 건너뛰고 꾸러미로 간다. 코드 API 가 없는 콘솔이면 아래 1) 로 내려간다.
+  if [ "${IIOT_ENROLL:-code}" = code ]; then
+    ecode="$(curl -fsS -b "$JAR" -X POST "$API/edges/$EDGE/code" 2>/dev/null | json_get code 2>/dev/null || true)"
+    if [ -n "$ecode" ]; then
+      log "등록 코드로 enroll (iiot-agent enroll --site $RA_URL, 코드는 표준 입력)"
+      set +e
+      printf '%s\n' "$ecode" | docker exec -i "$EDGE_C" iiot-agent enroll --dev --plain-http \
+        --health-gate "$HEALTH_GATE" --site "$RA_URL"
+      rc=$?
+      set -e
+      ecode=""
+      enroll_result "$rc"
+      return "$rc"
+    fi
+  fi
   # 1) 등록 꾸러미 (B14 (2)). 꾸러미는 파일로 남기지 않고 표준 입력으로만 넘긴다.
   pack="$(curl -sS -b "$JAR" -X POST -w '\n%{http_code}' "$API/edges/$EDGE/pack" 2>/dev/null || true)"
   code="${pack##*$'\n'}"
@@ -374,9 +390,15 @@ do_enroll() {
   fi
   set -e
   token=""; pack=""
+  enroll_result "$rc"
+  return "$rc"
+}
+
+enroll_result() {
+  local rc="$1"
   case "$rc" in
     0) log "enroll 완료: $EDGE" ;;
-    10) log "enroll 종료 10: 토큰 오류 (만료·재사용)" ;;
+    10) log "enroll 종료 10: 등록 코드·토큰 오류 (틀림·만료·재사용)" ;;
     11) log "enroll 종료 11: 엣지 ID 불일치" ;;
     12) log "enroll 종료 12: PKI 불가 또는 기존 인증서 충돌 (콘솔에서 옛 인증서 폐기 필요)" ;;
     20) log "enroll 종료 20: 번들 오류 (서명·정책·minAgentVer·레지스트리·드라이버 팩)" ;;
@@ -384,7 +406,6 @@ do_enroll() {
     21) log "enroll 종료 21: 적용 실패 후 롤백" ;;
     *) log "enroll 종료 코드 $rc" ;;
   esac
-  return "$rc"
 }
 
 # ── 명령 ────────────────────────────────────────────────────────────────

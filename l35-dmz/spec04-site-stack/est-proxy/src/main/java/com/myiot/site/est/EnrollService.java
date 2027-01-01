@@ -69,6 +69,11 @@ public class EnrollService {
             // 토큰 사용 기록 (B14 (6)): 시각·출발지 IP·토큰 ID·CSR 공개키 지문
             saved(cert, edge, "enroll", now, remote, tokenId, keyFp, null);
             registry.markEnrolled(edge);
+            try {
+                registry.closeCodes(edge, now); // 등록 코드로 온 엣지면 그 코드를 닫는다
+            } catch (RuntimeException ignored) {
+                // 코드 닫기 실패가 발급 결과를 바꾸지 않게 한다 (코드는 유효 인증서가 있으면 어차피 409 다)
+            }
             return cert;
         } catch (EstException ex) {
             record(now, edge, "enroll", ex, remote, tokenId, keyFp);

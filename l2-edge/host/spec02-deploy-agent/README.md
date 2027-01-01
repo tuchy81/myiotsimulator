@@ -81,11 +81,13 @@ flock /tmp/iiot-docker.lock l2-edge/host/spec02-deploy-agent/packaging/build-deb
 ```
 iiot-agent [--root DIR] [--dev] <명령>
 등록
+  enroll [--site 주소] [--code 코드]   등록 코드로 등록. 비우면 묻는다 (주소는 /etc/iiot/site 가 있으면 생략)
+                                      0 / 10 코드 오류 / 11 / 12 사이트 불가·인증서·409 / 20 / 21 / 24 오답 횟수 제한 / 30
   preflight [--pack -|FILE] [--registry H --ra URL] [--json]     30 = FAIL 항목 있음
   enroll --pack -|FILE [--plain-http] [--sync-interval 5m] [--health-interval 20s] [--cert-check-interval 24h]
          [--health-gate 120|240s] [--keep-releases 3] [--no-sync]   0 / 10 토큰 / 11 ID 불일치 / 12 PKI 불가 / 20 번들 / 21 첫 적용 실패 / 30 사전 점검
   enroll --edge <id> --registry <host[:port]> --ra <https://…> [--token <t>] …   예전 방식 (토큰은 표준 입력)
-  reenroll --pack -|FILE        같은 ID 로 새 키·새 인증서 (저널·릴리스 유지)   10 / 11 / 12
+  reenroll --pack -|FILE | --site 주소 [--code 코드]   같은 ID 로 새 키·새 인증서 (저널·릴리스 유지)   10 / 11 / 12
   unenroll [--purge] [--yes]    컨테이너 중지, 인증서·키·상태 삭제   33 확인 문구 불일치
                                 --purge: 저널·릴리스·엣지 설정·드라이버 팩·명령 링크 팩·C04 상태·로컬 버스 계정까지 지우고 명령 스위치를 disabled 로
 조회
@@ -111,6 +113,11 @@ iiot-agent [--root DIR] [--dev] <명령>
 
 - 꾸러미(`EnrollPack` JSON)는 표준 입력 또는 파일로만 받는다. 파일이면 인증서를 받은 직후 지운다. 토큰은 디스크·로그·감사 기록에 남기지 않는다
   (감사 기록은 `--token` 값을 `***` 로 바꾼다).
+- 등록 코드 (`enroll --site 주소`, `internal/agent/code.go`): 사이트 콘솔이 낸 8자 코드를 C20 의 `POST /.well-known/iiot/enroll-pack`
+  (`{"code":"…"}`)에 내고 `EnrollPack` 을 받아 아래 `enroll --pack` 과 같은 길로 간다. 꾸러미는 메모리에서만 쓴다. 이때는 `hosts` 가 아직 없어
+  IP 로 붙는 일이 많으므로 서버 이름 대신 ① TLS 연결에서 서버 인증서가 `ca-roots.pem` 으로 이어지는 serverAuth 인증서인지 보고(아니면 코드를
+  보내지 않는다) ② 받은 꾸러미의 RA 이름이 그 인증서와 맞는지 본다. 실제 발급은 RA 이름으로 다시 붙어 평소대로 검증한다.
+  401·403 → 10, 409·불통·인증서 → 12, 429 → 24. 감사 기록은 `--code` 값을 `***` 로 바꾼다. 모의 EST(`estmock.AddCode`)가 같은 경로를 낸다.
 - `enroll --pack` 순서: 꾸러미 형식·만료(10) → `raCaSha256` 를 `/etc/iiot/trust/ca-roots.pem` 의 CA 인증서 DER SHA-256 과 비교(불일치 30, **토큰을 쓰기 전**)
   → `hosts` 를 `/etc/hosts` 관리 구역(`# BEGIN iiot-agent` … `# END iiot-agent`)에 → `preflight` → 예전 `enroll` 과 같은 흐름.
   엣지·레지스트리·RA·토큰은 꾸러미에서, `--dev`·`--plain-http`·간격·`--health-gate` 는 명령 인자에서 온다. 이미 등록된 PC 면 꾸러미를 쓰지 않고 상태만 보인다.

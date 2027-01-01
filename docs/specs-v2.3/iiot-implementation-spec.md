@@ -151,7 +151,7 @@
 | IF-2 | P3 내부 | 로컬 버스 토픽·페이로드·계정 | 드라이버 계정 `c01-{이름}`, 쓰기 대행 토픽 제거 |
 | IF-3 | P3 ↔ P4 | Sparkplug B, `iiot/v1` 확장 (F1) | `data/ack`, User Property `jid`·`tier`, 헬스 이름 추가 |
 | IF-4 | P4 ↔ P5 ↔ 허브 | Kafka 토픽·키·헤더, 접속 패키지 (F4), `StdRecord` | 헤더 `jid`·`tier`, 리더 토픽, `iiot.std` Protobuf |
-| IF-5 | P2 ↔ P4 | EST 인증서 등록 (F11), 등록 꾸러미 | 꾸러미, 갱신 횟수 제한 |
+| IF-5 | P2 ↔ P4 | EST 인증서 등록 (F11), 등록 꾸러미, 등록 코드 | 꾸러미, 갱신 횟수 제한, 등록 코드 교환(2027-01-01) |
 | IF-6 | P2 ↔ P3·P4 | 번들·엣지 설정·팩 2종의 형식·서명 (F3) | 엣지 설정 v2, 드라이버 팩, 명령 링크 팩, 커넥터 스키마 |
 | IF-7 | P2 ↔ P3 | 호스트 ↔ 컨테이너 경로, `.env`, 지표·상태 파일, 렌더링 파일 | `edge-status.json`, `render/*` 추가 |
 | IF-8 | 전 파트 | 운영 지표, 콘솔 인증·감사 | 그대로 |
@@ -352,7 +352,7 @@ message StdRecord {
 
 - Kafka 콘솔이 내보내는 패키지에는 계약 목록(`ConnectionPackage.bridgeTopics`: 쓰기 6, 읽기 2)에 더해 리더 토픽 `iiot.bridge.leader.{site}`(쓰기·읽기)와 스탠바이 BIRTH 캐시용 `iiot.device.birth.{site}`(읽기)가 **들어 있다** (P5 `ConnectionPackages.bridgeTopics`). 브리지와 사이트 콘솔은 이 둘이 없는 옛 패키지를 "쓰기 토픽 없음"·"읽기 토픽 없음"으로 거부한다. 계약 라이브러리의 목록에 올리는 것은 남은 후보다 (2부 B06).
 
-### 2.6 IF-5 인증서 (EST, RFC 7030)와 등록 꾸러미
+### 2.6 IF-5 인증서 (EST, RFC 7030), 등록 꾸러미, 등록 코드
 
 | 항목 | 값 |
 |---|---|
@@ -652,12 +652,30 @@ devices:
 
 ### 4.2 CLI
 
+등록 코드 (2027-01-01 추가): 꾸러미를 사람이 옮기지 않게 하는 짧은 임시 번호
+
+| 항목 | 값 |
+|---|---|
+| 발급 | 콘솔 `POST /api/edges/{edge}/code` (operator) → `{id, edgeNodeId, code:"K7QF-2M9P", site, command, expiresAt}`. 글자 31종(0·O·1·I·L 제외) 8자. 엣지당 유효 1개, 유효기간 = 토큰(24시간). 무효화 `DELETE /api/edges/{edge}/codes/{id}` |
+| 저장 | `enroll_code`(콘솔 DB V3): 정규화한 코드(영숫자만, 대문자)의 SHA-256, **토큰이 빠진 꾸러미**, 교환 횟수·마지막 출발지 |
+| 교환 | C20 `POST /.well-known/iiot/enroll-pack`, 본문 `{"code":"…"}` → 200 `EnrollPack` (토큰은 이때 새로 만들고 그 엣지의 이전 미사용 토큰은 무효). 클라이언트 인증서 없음 |
+| 오류 | 401 틀림·만료·사용됨·무효·교환 상한(5회), 403 엣지 없음·비활성, 409 유효 인증서 있음, 429 틀린 코드 10분 10회(출발지 주소별, `Retry-After`), 503 콘솔 DB 불가 |
+| 닫힘 | `simpleenroll`로 그 엣지의 인증서가 발급되면 `used_at`. 교환은 `cert_event`에 `action=code` |
+| C15 | `enroll [--site 주소] [--code 코드]`, `reenroll --site 주소 [--code 코드]`. 주소는 `/etc/iiot/site`(한 줄)가 있으면 생략, 코드는 비우면 묻는다. 401·403 → 10, 409·불통·인증서 → 12, 429 → 24 |
+
+| 규칙 | 수준 | 구현 |
+|---|---|---|
+| 코드를 내기 전에 서버 인증서가 `ca-roots.pem`으로 이어지는 serverAuth 인증서인지 TLS 연결에서 확인 (아니면 코드를 보내지 않음). 이름은 받은 꾸러미의 RA 이름으로 확인 (이때는 `hosts`가 없어 IP로 붙는다) | MUST | C15 [구현] |
+| 받은 꾸러미는 메모리에서만 쓰고 이후는 `enroll --pack`과 같은 검사(`raCaSha256`, preflight) | MUST | [구현] |
+| 코드 원문은 저장하지 않음. 감사 기록의 `--code` 값은 `***` | MUST | 콘솔·C15 [구현] |
+
 ```
 iiot-agent [--root DIR] [--dev] <명령>
-등록   preflight [--pack -|FILE] [--json]                       30 = FAIL 항목 있음
+등록   enroll [--site 주소] [--code 코드]                        등록 코드로 (비우면 묻는다)   0/10/11/12/20/21/24/30
+       preflight [--pack -|FILE] [--json]                       30 = FAIL 항목 있음
        enroll --pack -|FILE [--plain-http] [--health-gate 120|240s] [간격 옵션] [--no-sync]   0/10/11/12/20/30
        enroll --edge <id> --registry <h:p> --ra <url> [--token -]   예전 방식
-       reenroll --pack -|FILE        같은 ID, 새 키·새 인증서 (저널·릴리스 유지)
+       reenroll --pack -|FILE | --site 주소 [--code 코드]   같은 ID, 새 키·새 인증서 (저널·릴리스 유지)
        unenroll [--purge] [--yes]    33 = 확인 문구 불일치. --purge: 인증서·상태·릴리스·저널에 더해 /opt/iiot/drivers·cmdlinks, /var/lib/iiot/cmd, 로컬 버스 계정 보관소, iiot-edge 프로젝트의 이름 있는 볼륨을 지우고 cmd-switch 를 disabled 로
 조회   status [--json] [--watch] | ui [--once] | cert show | config show [--rendered] | logs [서비스] [-f]
        driver ls|show NAME | cmdlink ls|show NAME | diag --out FILE | version

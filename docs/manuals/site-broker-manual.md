@@ -75,7 +75,7 @@ C07 브리지         --9093 mTLS-->   사업부 Kafka
 | D1 설치 점검 | 보기 | 보기 | 사전·사후 점검, 마법사 전체 실행·단계 재실행, Kafka 접속 패키지 등록 |
 | D2 대시보드 | 보기 | 보기 | 보기 |
 | D3 엣지 | 보기 (흐름 추적 결과 보기) | Rebirth, 접속 끊기, 흐름 추적 시작·중지 | 같음 |
-| D4 엣지 온보딩 | 목록·설정·이력 보기 | 등록·수정, 등록 꾸러미, 토큰만, 재발급, 폐기, 설정 편집·검증·저장·게시·CSV·2.0 변환, 등록 정보 내보내기 | + **삭제** |
+| D4 엣지 온보딩 | 목록·설정·이력 보기 | 등록·수정, 등록 코드, 등록 꾸러미, 토큰만, 재발급, 폐기, 설정 편집·검증·저장·게시·CSV·2.0 변환, 등록 정보 내보내기 | + **삭제** |
 | D5 브로커 | 보기, `지금 검사` | 보기, `지금 검사` | 설정 재적용, 한도 변경, 되돌리기, retained 삭제, 세션 큐 비우기 |
 | D6 브리지 | 보기 | 보기 | 액티브 전환 |
 | D7 인증서 | 보기 | 인증서 폐기, 토큰 무효화 | 같음 |
@@ -166,7 +166,7 @@ operator의 조작: `Rebirth`(메트릭 정의 다시 받기, 데이터는 끊�
 | 등록 대기 | `PENDING`(꾸러미·토큰 발급 뒤 아직 안 씀, 만료 시각 표시), `EXPIRING`(4시간 안에 만료), `USED`(사용 시각 표시), `EXPIRED`, `REVOKED`. 빨간 `접속 금지`는 폐기 뒤 새 인증서가 아직 없는 엣지 |
 | 설정 | `유효`/`오류`와 저장 시각. **저장할 때의 검증 결과**다. 그 뒤 미러에 팩이 올라와도 저절로 바뀌지 않는다 (아래 주의) |
 | 게시 | 게시된 다이제스트와 시각. 저장이 게시보다 나중이면 `게시 후 변경` |
-| 동작 | 등록 꾸러미, 토큰만, 재발급, 폐기, 설정 편집, 이력, 수정, 삭제(admin) |
+| 동작 | 등록 코드, 등록 꾸러미, 토큰만, 재발급, 폐기, 설정 편집, 이력, 수정, 삭제(admin) |
 
 > 주의: 위 화면의 `WELD-EDGE-012`는 `오류`로 보이지만, 지금 다시 `검증`하면 통과한다. 저장하던 때 미러에 opcua 2.0 팩이 없었기 때문이다. `설정` 열이 의심스러우면 설정 편집에서 `검증`을 눌러 현재 카탈로그로 다시 확인한다.
 
@@ -267,8 +267,8 @@ viewer·operator에게는 `지금 검사`만 켜져 있다.
 전체 흐름 (아키텍처 §5.3)
 
 1. operator가 콘솔에서 엣지를 등록하고 엣지 설정을 써서 게시한다.
-2. operator가 **등록 꾸러미**를 발급해 현장 설치 담당에게 넘긴다.
-3. 현장에서 엣지 PC에 `sudo iiot-agent enroll --pack -`(꾸러미를 표준 입력으로)을 실행한다.
+2. operator가 **등록 코드**(8자 임시 번호)를 발급해 현장 설치 담당에게 코드와 사이트 주소를 알려 준다 (4.5 절).
+3. 현장에서 엣지 PC에 `sudo iiot-agent enroll --site 주소`를 실행하고 코드를 넣는다. (코드를 쓸 수 없으면 **등록 꾸러미** + `enroll --pack -`.)
 4. 엣지 C15가 키를 만들어 C20에 CSR을 내고 인증서를 받는다. 설정 번들·공통 번들을 받아 검사한 뒤 기동한다.
 5. D3에서 엣지가 온라인이 되고 BIRTH가 들어오는지 본다.
 
@@ -358,9 +358,29 @@ D4 `설정 편집`을 누르면 편집 서랍이 열린다. 저장한 적이 없
 
 바뀌는 것: 태그 `nodeId`·`address`·`field` → `addr`, `words` → 태그 `params.words`, 장치 `security`·`host`·`port`·`unitId` 등 → 장치 `params`, `profiles`의 `conn-…` → `drivers`, `allowWrite` 삭제, 명령이 있는 opcua·modbus 장치 → `command.link`와 `commandLinks`, `command.options` → `command.params`.
 
-### 4.5 등록 꾸러미 발급 (operator)
+### 4.5 등록 코드·등록 꾸러미 발급 (operator)
 
-D4 `등록 꾸러미`. 새 1회용 토큰을 발급하고(이전 미사용 토큰은 무효) 계약 `EnrollPack` JSON을 **한 번만** 보여 준다.
+**등록 코드 (기본)**: D4 `등록 코드`. 8자 임시 번호(`K7QF-2M9P` 모양, 헷갈리는 0·O·1·I·L 없음)와 엣지에서 실행할 명령을 **한 번만** 보여 준다.
+
+| 항목 | 내용 |
+|---|---|
+| 현장에 전할 것 | 코드, 사이트 주소 (창의 `sudo iiot-agent enroll --site …` 한 줄) |
+| 사이트 주소 | `site.yaml`의 `edgeEndpoints.ra` 이름. `edgeEndpoints.hosts`에 그 이름이 있으면(사이트 DNS가 없는 곳) 그 IP |
+| 유효기간 | 토큰과 같다 (24시간). 엣지당 유효 코드는 1개 — 새로 발급하면 이전 코드는 무효 |
+| 닫히는 때 | 그 엣지에 인증서가 발급되면. 그 전에는 같은 코드로 5번까지 다시 시도할 수 있다 (사전 점검 실패 뒤 재시도) |
+| 저장 | 코드 원문은 저장하지 않는다 (해시). 토큰은 엣지가 코드를 낼 때 C20이 새로 만든다 |
+| 추측 방지 | C20이 출발지 주소별로 틀린 코드를 10분에 10번까지만 받는다 (넘으면 429) |
+| 이력·무효화 | D4 `이력`의 "등록 코드" 표 (상태, 엣지가 낸 횟수·주소, `무효화`). 엣지 목록의 등록 대기(PENDING)에도 반영된다 |
+
+![등록 코드 — 코드, 엣지에서 실행할 명령, 사이트 주소 (일회용 엣지의 코드다)](img/site/flow-09a-enroll-code.png)
+<div style="font-size:8.5pt;color:#57606a;margin:-2pt 0 8pt 0">그림. 등록 코드 — 코드, 엣지에서 실행할 명령, 사이트 주소 (일회용 엣지의 코드다)</div>
+
+![D4 이력 — 등록 코드 표 (상태, 엣지가 낸 횟수, 무효화)](img/site/flow-09b-code-history.png)
+<div style="font-size:8.5pt;color:#57606a;margin:-2pt 0 8pt 0">그림. D4 이력 — 등록 코드 표 (상태, 엣지가 낸 횟수, 무효화)</div>
+
+엣지에서 일어나는 일: 에이전트가 C20의 `POST /.well-known/iiot/enroll-pack`에 코드를 내고 아래 등록 꾸러미와 같은 JSON을 받아 그대로 등록한다. 그래서 주소·CA 지문·`hosts`를 사람이 옮길 필요가 없다.
+
+**등록 꾸러미**: D4 `등록 꾸러미`. 코드를 쓸 수 없을 때(파일로 넘겨야 할 때) 쓴다. 새 1회용 토큰을 발급하고(이전 미사용 토큰은 무효) 계약 `EnrollPack` JSON을 **한 번만** 보여 준다.
 
 ![등록 꾸러미 — 토큰 값은 문서용으로 가렸다](img/site/flow-09-enroll-pack.png)
 <div style="font-size:8.5pt;color:#57606a;margin:-2pt 0 8pt 0">그림. 등록 꾸러미 — 토큰 값은 문서용으로 가렸다</div>
@@ -712,6 +732,9 @@ $ ./iiot-site install -f site.yaml        # --dev 없이, secretsFile 없이
 
 꾸러미·폐기·삭제 — `pack -o`는 권한 600 파일, operator의 `remove`는 종료 3, admin으로 로그인해 삭제:
 
+![edge code — 코드 발급, 엣지가 하는 교환(curl로 흉내, 토큰 가림), 등록 대기](img/site/cli-code.png)
+<div style="font-size:8.5pt;color:#57606a;margin:-2pt 0 8pt 0">그림. edge code — 코드 발급, 엣지가 하는 교환(curl로 흉내, 토큰 가림), 등록 대기</div>
+
 ![edge pack, list, revoke, remove](img/site/cli-pack-revoke.png)
 <div style="font-size:8.5pt;color:#57606a;margin:-2pt 0 8pt 0">그림. edge pack, list, revoke, remove</div>
 
@@ -728,6 +751,7 @@ export IIOT_SITE_USER=operator IIOT_SITE_PASSWORD=operator
 ./iiot-site edge config migrate WELD-EDGE-014 [--apply] [-f FILE] [-o FILE]   # -f: 저장된 설정 대신 이 파일을 변환
 ./iiot-site edge driver list [--json] [--refresh] | show opcua [--json]   # --refresh: 30초 캐시를 버리고 미러를 다시 읽음
 ./iiot-site cmdlink list | show opcua [--json]     # = edge cmdlink …
+./iiot-site edge code WELD-EDGE-014                # 등록 코드(8자)와 엣지에서 실행할 명령을 보여 준다
 ./iiot-site edge pack WELD-EDGE-014 -o pack.json   # -o 없으면 표준 출력 → iiot-agent enroll --pack -
 ./iiot-site edge list | show WELD-EDGE-014 [--json]
 ./iiot-site edge reissue WELD-EDGE-014 -o pack.json
@@ -743,7 +767,7 @@ export IIOT_SITE_USER=operator IIOT_SITE_PASSWORD=operator
 | 증상 | 확인 | 조치 |
 |---|---|---|
 | 엣지가 D3에 오프라인 | D4 등록 대기·`접속 금지`, D7 이력, D5 클라이언트에 `edge-{엣지}`가 있는지 | 등록 전이면 꾸러미 확인. `접속 금지`면 재발급. 인증서 있는데 안 붙으면 엣지 쪽 네트워크·시계 |
-| 엣지 등록이 401 | D7 이력 `실패 사유` | 토큰 만료·사용됨·무효 → 새 꾸러미 |
+| 엣지 등록이 401 | D7 이력 `실패 사유` | 등록 코드·토큰 만료·사용됨·무효 → 새 등록 코드(또는 꾸러미) |
 | 등록이 409 | 이미 유효 인증서 (디스크 교체) | `재발급` |
 | 등록·갱신이 403 | CN 불일치, 폐기된 인증서, 접속 금지 중인 엣지의 갱신(이력 `BANNED`) | 엣지 ID 확인, `재발급` |
 | `iiot-site install`이 종료 2 | 운영 설치 거부 (개발 비밀값·계정, `secretsFile` 없음 등) | 출력된 사유를 고친다. 개발 환경이면 `--dev` (11.1) |

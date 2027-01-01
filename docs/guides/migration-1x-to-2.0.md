@@ -249,7 +249,7 @@ cd -
 
 ```bash
 integration/edges.sh stop-direct                     # up.sh 가 직접 띄운 WELD-EDGE-012 런타임을 내린다 (같은 ID·메모리)
-IIOT_REBUILD=1 integration/edges.sh up WELD-EDGE-013 # 엣지 호스트 이미지(에이전트 2.1.0)를 다시 만들고 → 콘솔 등록·설정 게시 → 꾸러미 → enroll --pack -
+IIOT_REBUILD=1 integration/edges.sh up WELD-EDGE-013 # 엣지 호스트 이미지(에이전트 2.1.0)를 다시 만들고 → 콘솔 등록·설정 게시 → 등록 코드 → enroll --site
 integration/edges.sh status WELD-EDGE-013
 ```
 

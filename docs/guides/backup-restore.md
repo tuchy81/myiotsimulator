@@ -211,7 +211,7 @@ rm -rf shared/dev-pki/out && tar xzf "$BK/dev-pki-out.tgz" -C shared/dev-pki
 | 컨테이너만 지워졌다 (볼륨은 있음) | `integration/edges.sh up EDGE` — 볼륨의 등록 정보를 보고 다시 등록하지 않는다 |
 | 볼륨을 스냅숏으로 되살린다 (같은 엣지 ID, 같은 사이트 묶음 시점) | `integration/edges.sh down EDGE` → `restore iiot-edge-host-{slug}-etc` 등 3개 → `integration/edges.sh up EDGE` |
 | 볼륨이 없다, 또는 사이트 묶음이 엣지 스냅숏과 다른 시점이다 | 되살리지 않는다. `integration/edges.sh down EDGE -v` → `up EDGE` (새로 등록) |
-| 엣지는 살아 있는데 콘솔 DB를 되돌려 등록이 사라졌다 | 콘솔에서 같은 ID를 다시 등록 → `재발급` 꾸러미 → 엣지에서 `iiot-agent reenroll --pack -` (저널·릴리스 유지) |
+| 엣지는 살아 있는데 콘솔 DB를 되돌려 등록이 사라졌다 | 콘솔에서 같은 ID를 다시 등록 → `재발급` → `등록 코드` → 엣지에서 `iiot-agent reenroll --site 주소` (또는 재발급 꾸러미로 `reenroll --pack -`. 저널·릴리스 유지) |
 | 엣지를 `unenroll --purge`했다 | 되살릴 것이 없다 (`--purge`는 `iiot-edge` 볼륨·저널·계정 보관소까지 지운다). 새 꾸러미로 등록한다 |
 | 엣지 PC의 설정만 잃었다 | 콘솔 D4에 설정이 있으면 `게시`만 다시, 없으면 §3.4의 파일로 `iiot-site edge config put` → `publish` |
 

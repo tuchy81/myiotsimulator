@@ -59,6 +59,21 @@ public class EdgeController {
         return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store").body(edges.pack(edge, auth.getName()));
     }
 
+    /**
+     * 등록 코드 (operator): 짧은 임시 번호. 엣지에서 iiot-agent enroll 에 사이트 주소와 이 코드만 넣으면 등록된다.
+     * 본문: id, edgeNodeId, code("K7QF-2M9P"), site(엣지에서 넣을 주소), command, expiresAt. 코드 원문은 이 응답에서만 나간다.
+     */
+    @PostMapping("/edges/{edge}/code")
+    public ResponseEntity<Map<String, Object>> code(@PathVariable String edge, Authentication auth) {
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store").body(edges.issueCode(edge, auth.getName()));
+    }
+
+    @DeleteMapping("/edges/{edge}/codes/{id}")
+    public Map<String, Object> revokeCode(@PathVariable long id) {
+        edges.revokeCode(id);
+        return Map.of("ok", true);
+    }
+
     /** 재발급 (operator): 현재 유효 인증서 폐기 + 새 꾸러미. 본문은 꾸러미, 폐기한 일련번호는 X-Revoked-Serials 헤더. */
     @PostMapping("/edges/{edge}/reissue")
     public ResponseEntity<Map<String, Object>> reissue(@PathVariable String edge, Authentication auth) {
