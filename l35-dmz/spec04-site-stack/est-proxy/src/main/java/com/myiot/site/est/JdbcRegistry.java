@@ -38,6 +38,32 @@ public class JdbcRegistry implements Registry {
     }
 
     @Override
+    public Code findCode(String hash) {
+        List<Code> l = jdbc.query("select id, edge_node_id, pack_json, expires_at, used_at, revoked_at, redeem_count from enroll_code where code_hash = ?",
+                (rs, i) -> new Code(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getLong(4), (Long) rs.getObject(5), (Long) rs.getObject(6), rs.getInt(7)), hash);
+        return l.isEmpty() ? null : l.get(0);
+    }
+
+    @Override
+    public boolean redeemCode(long id, long now, String remote, int max) {
+        return jdbc.update("update enroll_code set redeem_count = redeem_count + 1, last_redeem_at = ?, last_redeem_addr = ? "
+                + "where id = ? and used_at is null and revoked_at is null and expires_at > ? and redeem_count < ?", now, remote, id, now, max) == 1;
+    }
+
+    @Override
+    public long issueToken(String edge, String hash, long now, long expiresAt, String by) {
+        jdbc.update("update enroll_token set revoked_at = ? where edge_node_id = ? and used_at is null and revoked_at is null", now, edge);
+        jdbc.update("insert into enroll_token(edge_node_id, token_hash, created_at, created_by, expires_at) values (?,?,?,?,?)", edge, hash, now, by, expiresAt);
+        Long id = jdbc.queryForObject("select id from enroll_token where token_hash = ?", Long.class, hash);
+        return id == null ? 0 : id;
+    }
+
+    @Override
+    public void closeCodes(String edge, long now) {
+        jdbc.update("update enroll_code set used_at = ? where edge_node_id = ? and used_at is null and revoked_at is null", now, edge);
+    }
+
+    @Override
     public boolean hasValidCert(String edge, long now) {
         Integer n = jdbc.queryForObject("select count(*) from cert where edge_node_id = ? and revoked_at is null and not_after > ?", Integer.class, edge, now);
         return n != null && n > 0;

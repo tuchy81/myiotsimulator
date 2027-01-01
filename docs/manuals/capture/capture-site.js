@@ -1,5 +1,6 @@
 // 사이트 브로커(DMZ 사이트 스택) 운영 매뉴얼의 스크린샷을 다시 만든다. 다시 돌려도 된다.
 //   node docs/manuals/capture/capture-site.js [screens|flow|cli|emqx|all]   (기본 all)
+//   ONLY=D4-viewer,D4-operator,D4-admin node … screens   → 화면 가운데 그 이름만 다시 찍는다 (나머지는 건드리지 않는다)
 // 출력: docs/manuals/img/site/*.png
 //
 // 지키는 것 (운영 중인 엣지를 건드리지 않는다)
@@ -7,6 +8,7 @@
 //  - 바뀌는 조작(등록·설정 검증·변환·꾸러미·EST 등록·폐기·재발급·삭제)은 일회용 엣지 DOC-EDGE-901(화면), DOC-EDGE-902(명령)로만 한다.
 //    끝나면 삭제하고, 삭제가 남기는 EMQX banned 2건, 콘솔 DB의 edge_ban·cert·cert_event 행을 지운다(감사 기록은 남긴다).
 //  - 브로커 설정·한도, 마법사, 브리지 전환은 누르지 않는다. 꾸러미의 토큰은 화면에서 가린 뒤 찍는다.
+//  - 등록 코드는 가리지 않는다 (화면 모양을 보여야 한다). 일회용 엣지의 코드이고, 그 엣지는 끝에 삭제되어 코드도 같이 지워진다.
 // 필요: docs/manuals/tools/node_modules(puppeteer-core), 시스템 Chromium(snap: 저장소 밖 파일을 못 읽으므로 출력은 저장소 안), openssl, curl, docker
 const path = require('path'), fs = require('fs'), os = require('os');
 const { execFileSync, spawnSync } = require('child_process');
@@ -28,13 +30,16 @@ const WORK = fs.mkdtempSync(path.join(os.tmpdir(), 'site-cap-'));  // 키·CSR·
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (...a) => console.log('[capture-site]', ...a);
 fs.mkdirSync(OUT, { recursive: true });
+const ONLY = process.env.ONLY ? new Set(process.env.ONLY.split(',')) : null;
+const want = (name) => !ONLY || ONLY.has(name);
 
 // ───────────────────────── 화면 도우미 ─────────────────────────
 // 안쪽 스크롤 영역(본문, 서랍, 대화상자)이 다 보이도록 창 높이를 늘려서 찍는다 (옛 capture-screens.js와 같은 방식)
 async function shot(page, name, { clip } = {}) {
+  if (!want(name)) return;
   const file = path.join(OUT, name + '.png');
-  // D4 표의 "동작" 열(420px)은 1440px에서 가로 스크롤 밖으로 잘린다 → D4만 창을 넓혀 찍는다
-  const W = page.url().includes('/onboarding') ? 1720 : 1440;
+  // D4 표의 "동작" 열(500px)은 1440px에서 가로 스크롤 밖으로 잘린다 → D4만 창을 넓혀 찍는다
+  const W = page.url().includes('/onboarding') ? 1900 : 1440;
   if (W !== 1440) { await page.setViewport({ width: W, height: 900, deviceScaleFactor: 1 }); await sleep(700); }
   const extra = await page.evaluate(() => Math.max(0, ...['.el-main', '.el-drawer__body', '.el-dialog__body', '.el-overlay-dialog']
     .flatMap((s) => [...document.querySelectorAll(s)]).filter((e) => e.offsetParent !== null || e.classList.contains('el-main'))
@@ -215,12 +220,14 @@ async function screens(browser) {
     const { ctx, page } = await login(browser, 'operator');
     await go(page, 'edges'); await shot(page, 'D3-edges');
     // 엣지 상세 + 메시지 흐름 추적 (WELD-EDGE-013: 켰다가 찍고 끈다)
-    await click(page, LIVE, { scope: '.el-link', wait: 3000 });
-    await click(page, '추적 시작', { wait: 12000 });
-    await hideToasts(page);
-    await shot(page, 'D3-detail-trace');
-    await click(page, '추적 중지', { wait: 1500 });
-    await closeDrawer(page);
+    if (want('D3-detail-trace')) {
+      await click(page, LIVE, { scope: '.el-link', wait: 3000 });
+      await click(page, '추적 시작', { wait: 12000 });
+      await hideToasts(page);
+      await shot(page, 'D3-detail-trace');
+      await click(page, '추적 중지', { wait: 1500 });
+      await closeDrawer(page);
+    }
     await go(page, 'onboarding'); await shot(page, 'D4-operator');
     await go(page, 'certs'); await shot(page, 'D7-certs');
     await click(page, '발급·갱신 이력', { scope: '.el-tabs__item', wait: 1500 }); await shot(page, 'D7-events');
@@ -292,8 +299,19 @@ async function flow(browser) {
   await hideToasts(page);
   await shot(page, 'flow-08-config-saved');
   await closeDrawer(page);
-  // ⑥ 등록 꾸러미 (토큰은 가린다)
-  await click(page, '등록 꾸러미', { within: E1, wait: 3000 });
+  // ⑥ 등록 코드 (짧은 임시 번호) → 목록의 등록 대기 → 이력의 등록 코드 표
+  await click(page, '등록 코드', { within: E1, wait: 3000 });
+  await hideToasts(page);
+  await shot(page, 'flow-09a-enroll-code');
+  await closeDialog(page);
+  await sleep(1500);
+  await click(page, '이력', { within: E1, wait: 2500 });
+  await shot(page, 'flow-09b-code-history');
+  await page.evaluate(() => { const b = [...document.querySelectorAll('.el-dialog__headerbtn')].find((e) => e.offsetParent !== null); if (b) b.click(); });
+  await sleep(1200);
+  // ⑥-2 등록 꾸러미 (토큰은 가린다). 쓰지 않은 코드가 있어 "이전 토큰은 무효" 확인이 먼저 뜬다
+  await click(page, '등록 꾸러미', { within: E1, wait: 1500 });
+  if (await page.$('.el-message-box')) await msgbox(page, 'primary', 3000);
   const token = await readAndMaskPack(page);
   await hideToasts(page);
   await shot(page, 'flow-09-enroll-pack');
@@ -407,6 +425,15 @@ function cliShots() {
     { user: 'operator', args: ['edge', 'config', 'migrate', E2, '--apply'] },
     { user: 'operator', args: ['edge', 'validate', E2] },
   ]), 112);
+  // 등록 코드: 발급 → 엣지가 하는 교환을 curl 로 (토큰은 가린다). 코드는 일회용 엣지의 것이고 엣지와 함께 지워진다
+  let issued = '';
+  term('cli-code', transcript([
+    { user: 'operator', args: ['edge', 'code', E2], filter: (o) => { issued = (o.match(/등록 코드\s+([A-Z0-9-]+)/) || [])[1] || ''; return o; } },
+    { note: '엣지의 iiot-agent enroll --site 가 하는 일: 코드를 C20 에 내고 등록 꾸러미를 받는다 (토큰은 가림)' },
+    { user: 'operator', show: `curl -s --cacert ca.crt -d '{"code":"…"}' https://est.p03.local:8443/.well-known/iiot/enroll-pack`,
+      run: () => sh('bash', ['-c', `curl -s --cacert ${CA} -H 'Content-Type: application/json' -d '{"code":"${issued}"}' https://localhost:8443/.well-known/iiot/enroll-pack | python3 -c "import json,sys;p=json.load(sys.stdin);p['token']='●●●● (가림)' if 'token' in p else None;print(json.dumps(p,ensure_ascii=False,indent=2))"`]), exit: false },
+    { user: 'operator', args: ['edge', 'list'], filter: (o) => o.split('\n').filter((l, i) => i === 0 || l.includes(E2)).join('\n') },
+  ]), 128);
   term('cli-pack-revoke', transcript([
     { user: 'operator', args: ['edge', 'pack', E2, '-o', pack], show: `./iiot-site edge pack ${E2} -o pack.json` },
     { user: 'operator', run: () => sh('bash', ['-c', `cd ${WORK} && ls -l pack.json | cut -d' ' -f1,5- && python3 -c "import json;p=json.load(open('pack.json'));p['token']='●●●● (가림)';print(json.dumps(p,ensure_ascii=False))"`]), show: 'ls -l pack.json; (토큰을 가리고 내용 보기)', exit: false },

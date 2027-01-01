@@ -228,7 +228,7 @@ flowchart BT
 | 접속 주소 | 엣지 설정 번들의 `brokerUrl` → C15가 `.env`의 `IIOT_BROKER_URL`로 렌더링. IP가 아닌 사이트 DNS 이름(`mqtts://mqtt.p03.local:8883`). 사이트 DNS가 없으면 꾸러미 `hosts`를 C15가 `/etc/hosts` 관리 구역에 씀 | [구현] |
 | 자산 키·UNS·AAS | C13(DB) → C09 바인딩 캐시(`/api/bindings/export`), `iiot.registry.change`로 갱신. UNS·AAS stub은 C13 export를 30초마다 읽음 | [부분] 단위 시험·DB 스모크 |
 
-- 엣지에 사람이 넣는 값은 등록 꾸러미(`EnrollPack` JSON) 1개다 (엣지 ID, 사이트, 레지스트리 주소, 등록 프록시 주소, `raCaSha256`, 선택 `hosts`, 토큰). 예전 방식(4개 값을 따로 입력)도 남아 있다. [구현] 개발 경로 (골든 이미지·TPM 실기 미확인)
+- 엣지에 사람이 넣는 값은 사이트 주소와 **등록 코드**(8자 임시 번호)다. C15가 그 코드로 사이트에서 등록 꾸러미를 받는다 (§5.3). 코드 없이 쓸 때 사람이 넣는 값은 등록 꾸러미(`EnrollPack` JSON) 1개다 (엣지 ID, 사이트, 레지스트리 주소, 등록 프록시 주소, `raCaSha256`, 선택 `hosts`, 토큰). 예전 방식(4개 값을 따로 입력)도 남아 있다. [구현] 개발 경로 (골든 이미지·TPM 실기 미확인)
 - 엣지는 자산 ID를 모른다. 데이터 표준이 바뀌어도 엣지 설정은 바뀌지 않는다.
 - 센서 고유번호는 기본적으로 엣지까지 올라오지 않는다. PLC는 I/O 주소로 센서를 구분하므로 센서 식별은 태그 매핑 설정으로 정한다. 주소 맵 변경은 변경 관리 대상이다.
 
@@ -287,8 +287,9 @@ sequenceDiagram
 ### 5.3 설치·인증서
 
 1. 사이트 콘솔(또는 `iiot-site edge add`·`config put`·`publish`)에서 엣지를 등록하고 엣지 설정(`edge-config.yaml`, `iiot/v2`)을 작성·검증·게시한다. 콘솔은 미러에 있는 팩의 스키마로 설정을 검사한다.
-2. 등록 꾸러미를 발급한다 (`POST /api/edges/{edge}/pack`, `iiot-site edge pack -o`). 토큰은 24시간 1회용, SHA-256 해시만 저장한다.
-3. 엣지 PC에서 `iiot-agent preflight --pack -` → `iiot-agent enroll --pack -` 를 실행한다 (꾸러미는 표준 입력 또는 파일, 파일이면 등록 직후 삭제).
+2. **등록 코드**를 발급한다 (콘솔 D4 `등록 코드`, `POST /api/edges/{edge}/code`, `iiot-site edge code`). 8자 임시 번호이고 24시간 유효, SHA-256 해시만 저장한다. 현장에는 코드와 사이트 주소만 전한다.
+3. 엣지 PC에서 `iiot-agent enroll --site {주소}` 를 실행하고 코드를 넣는다. C15가 C20의 `POST /.well-known/iiot/enroll-pack`에 코드를 내고 등록 꾸러미(`EnrollPack`: 엣지 ID, 주소, `raCaSha256`, `hosts`, 그때 만든 1회용 토큰)를 받아 메모리에서만 쓴다. 코드는 인증서가 발급되면 닫힌다 (그 전에는 5번까지 다시 사용). [구현] (2027-01-01, DinD 엣지 쌍에서 확인)
+   - 코드를 쓸 수 없으면 등록 꾸러미를 직접 넘긴다 (`POST /api/edges/{edge}/pack`, `iiot-site edge pack -o` → `iiot-agent preflight --pack -` → `enroll --pack -`. 꾸러미는 표준 입력 또는 파일, 파일이면 등록 직후 삭제).
 4. C15가 `raCaSha256`을 신뢰 앵커와 대조(토큰을 쓰기 전)하고, 키를 만들고 C20에 CSR을 낸다. 인증서의 CN·OU·SAN을 검증한다.
 5. C15가 엣지 설정 번들과 공통 배포 번들(3.1.0)을 받고, 서명·정책(R1–R13)·`minAgentVer`·`contractVer 2.0`을 검사한다. 설정의 `drivers`·`commandLinks`가 가리키는 팩을 받아 드라이버 서명 키로 검증하고, 팩을 푼 뒤 설정을 팩 스키마로 검사한다.
 6. `.env`·커넥터 파일·`compose.drivers.yaml`·`compose.cmd.yaml`·로컬 버스 계정을 렌더링하고 `docker compose up -d --wait`로 기동한다.
@@ -300,7 +301,7 @@ sequenceDiagram
 |---|---|---|
 | 키 보관 | 운영 빌드는 TPM 키 공급자가 없어 등록이 멈춤 | 그대로. TPM 공급자는 자리만 있음 [설계] (B04) |
 | 골든 이미지 | 레시피만 있고 빌드한 적 없음 | 그대로. `packaging/golden-image/` 스크립트만, 빌드·실기 없음 [설계] (B07) |
-| 현장 입력값 | 4개를 따로 입력 | 등록 꾸러미 1개 [구현] (DinD에서 확인) |
+| 현장 입력값 | 4개를 따로 입력 | 사이트 주소 + 등록 코드 8자 (꾸러미는 C15가 사이트에서 받는다), 또는 등록 꾸러미 1개 [구현] (DinD에서 확인) |
 | 사전 점검 | 없음 | `iiot-agent preflight` [구현] (TPM·시각·DNS·RA·레지스트리·NIC·인바운드·디스크. `--dev`에서 일부 WARN) |
 | 재등록·해제 | 명령 없음, 409에서 막힘 | `reenroll`, `unenroll [--purge]`, 콘솔 `reissue`(폐기 + 새 꾸러미), 삭제 시 인증서 폐기 [구현] |
 | 사이트 쪽 조작 | 콘솔 화면·REST만 | `iiot-site edge add·config·validate·publish·pack·list·show·revoke·reissue·remove` [구현] (`--qr`, OIDC 장치 코드 흐름은 없음) |
@@ -1099,7 +1100,7 @@ flowchart LR
 
 | 명령 | 동작 |
 |---|---|
-| `up {EDGE} [--ring …] [--org …] [--config FILE] [--sim-config PATH] [--cmd-enabled] [--no-sim] [--mem SIZE] [--force-enroll]` | 쌍 생성 → (번들·팩이 링에 없으면 CI로 게시) → 콘솔 등록·설정 게시 → 등록 꾸러미 발급 → `iiot-agent enroll --pack -` (꾸러미 API가 없는 콘솔이면 1회용 토큰 방식) |
+| `up {EDGE} [--ring …] [--org …] [--config FILE] [--sim-config PATH] [--cmd-enabled] [--no-sim] [--mem SIZE] [--force-enroll]` | 쌍 생성 → (번들·팩이 링에 없으면 CI로 게시) → 콘솔 등록·설정 게시 → 등록 코드 발급(`IIOT_ENROLL=pack`이면 등록 꾸러미) → `iiot-agent enroll --pack -` (꾸러미 API가 없는 콘솔이면 1회용 토큰 방식) |
 | `up-many {부서코드} {시작} {끝}` | 예: `WELD 13 15` → `WELD-EDGE-013`–`015` 3쌍을 차례로 |
 | `ls` | 쌍 목록, 컨테이너 상태, 설비망 주소, 시뮬레이터 화면 포트 |
 | `sh {EDGE}` / `exec {EDGE} -- 명령…` / `ps {EDGE}` | 엣지 PC에 들어가기 / 안에서 명령 실행 / 안쪽 컨테이너 목록 |
@@ -1239,7 +1240,7 @@ flowchart LR
 | O-16 | 발송 후 명령 취소 도입 여부 | 현장 안전 담당 | 3차 | 미결 |
 | O-17 | L3 명령 원격 허용 여부 | 현장 안전 담당 | 별도 | 미결 |
 | O-18 | R&R 확정, 데이터표준 담당 조직으로의 이관 시점 | 경영층 | — | 미결 |
-| O-19 | 등록 꾸러미 전달 수단과 현장 반입 절차, 골든 이미지 공용 범위 | 정보보안 조직, 플랫폼 개발·운영 조직 | 1.5차 | 미결. 꾸러미는 파일·표준 입력으로 구현, QR 없음 |
+| O-19 | 등록 꾸러미 전달 수단과 현장 반입 절차, 골든 이미지 공용 범위 | 정보보안 조직, 플랫폼 개발·운영 조직 | 1.5차 | 미결. 꾸러미는 파일·표준 입력으로 구현, QR 없음. 2027-01-01 등록 코드(8자, 말이나 메모로 전달)를 더함 — 반입 절차 결정은 그대로 남음 |
 | O-20 | 드라이버 검수 담당과 처리 기한, 벤더 제출물 범위(소스 필수 여부) | 플랫폼 개발·운영 조직, 정보보안 조직 | 1.5차 | 미결 |
 | O-21 | 명령 링크의 남는 위험(§6.5.2, 검수 통과 코드의 명령 영역 밖 쓰기) 수용 여부, L3 명령의 링크 제한 | 현장 안전 담당 | 1.5차 | **미결 (보류)**. 구조는 구현됨. 링크별 목적지 제한(X19)이 아직 없어 방어 ③이 빠진 상태로 판단해야 함 |
 | O-22 | 기존 3종(opcua·modbus·lora)을 드라이버 팩으로 옮기는 시점 | 플랫폼 개발·운영 조직 | 1.5차 | **종결**: v2.2에서 공식 팩으로 옮김, v2.3에서 2.0.0 |

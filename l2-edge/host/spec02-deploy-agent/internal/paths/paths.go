@@ -21,6 +21,9 @@ func (p Paths) j(parts ...string) string {
 
 func (p Paths) EtcDir() string    { return p.j("etc/iiot") }
 func (p Paths) AgentYAML() string { return p.j("etc/iiot/agent.yaml") }
+
+// SiteFile: 사이트 주소 한 줄 (선택). 있으면 enroll 은 등록 코드만 묻는다.
+func (p Paths) SiteFile() string  { return p.j("etc/iiot/site") }
 func (p Paths) TrustDir() string  { return p.j("etc/iiot/trust") }
 func (p Paths) CosignPub() string { return p.j("etc/iiot/trust/cosign.pub") }
 func (p Paths) CARoots() string   { return p.j("etc/iiot/trust/ca-roots.pem") }

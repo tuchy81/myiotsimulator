@@ -50,6 +50,7 @@ export interface EdgeDetail extends EdgeRow {
   health: { ts: Ts; metrics: Record<string, unknown> } | null
   healthTrend: HealthPoint[]
   tokens: Token[]
+  codes?: EnrollCodeRow[]
   publishes: Publish[]
   certs: Cert[]
 }
@@ -188,6 +189,12 @@ export const VALUE_TYPES = ['Boolean', 'Int32', 'Int64', 'Float', 'Double', 'Str
 export interface EnrollPack {
   v: number; edgeNodeId: string; groupId: string; registry: string; ra: string; raCaSha256: string
   hosts?: Record<string, string>; token: string; expiresAt: number
+}
+// 등록 코드 (짧은 임시 번호): 엣지에서 iiot-agent enroll --site {site} 에 code 를 넣는다
+export interface EnrollCode { id: number | string; edgeNodeId: string; code: string; site: string; command: string; expiresAt: number }
+export interface EnrollCodeRow {
+  id: number | string; status: string; createdAt: Ts; createdBy?: string | null; expiresAt: Ts; usedAt?: Ts
+  redeemCount: number; lastRedeemAt?: Ts; lastRedeemAddr?: string | null
 }
 export interface EdgeRevokeResult { edgeNodeId: string; revoked: string[]; banned: boolean; kicked: boolean }
 

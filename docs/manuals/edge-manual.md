@@ -130,7 +130,8 @@
 ### 2.2 사이트 콘솔이 내주는 것 (플랫폼·사이트 운영자)
 
 1. 사이트 콘솔 D4에서 엣지를 등록하고 엣지 설정을 작성·검증·게시한다 ([사이트 브로커 매뉴얼](site-broker-manual.md)).
-2. `등록 꾸러미`를 누르면 JSON 한 덩어리가 **한 번만** 나온다. 1회용이고 24시간 뒤 만료된다. 담긴 값(`EnrollPack`):
+2. **`등록 코드`** 를 누르면 8자 임시 번호(예: `K7QF-2M9P`)와 엣지에서 넣을 사이트 주소가 **한 번만** 나온다. 현장에는 이 둘만 전하면 된다 (2.4 절). 코드는 24시간 뒤 만료되고, 인증서가 발급되면 닫힌다.
+3. 코드를 쓸 수 없을 때(사이트 스택이 예전 버전, 파일로 넘겨야 할 때)는 `등록 꾸러미`를 쓴다. 누르면 JSON 한 덩어리가 **한 번만** 나온다. 1회용이고 24시간 뒤 만료된다. 담긴 값(`EnrollPack`):
 
 | 필드 | 뜻 |
 |---|---|
@@ -170,7 +171,31 @@ sudo iiot-agent preflight --json                                      # 기계�
 
 FAIL이 하나라도 있으면 종료 코드 30이다. 표에서 FAIL 줄을 고치고 다시 실행한다.
 
-### 2.4 등록 `enroll --pack`
+### 2.4 등록 `enroll`
+
+**등록 코드로 (기본)**: 사이트 주소와 코드만 넣는다. 나머지(엣지 ID, 레지스트리·RA 주소, RA CA 지문, `hosts`, 1회용 토큰)는 에이전트가 사이트에서 받아 온다.
+
+```bash
+sudo iiot-agent enroll --site 10.30.1.10     # 주소는 콘솔의 등록 코드 창에 나온 값 (IP 또는 이름, 포트 기본 8443)
+등록 코드: K7QF-2M9P                          # 물으면 입력. 소문자·줄표 없이 쳐도 된다
+```
+
+![등록 코드로 등록 — 틀린 코드(종료 10) 뒤 맞는 코드로 등록·첫 동기화까지](img/edge/cli-enroll-code.png)
+
+위 화면은 개발 엣지 쌍에서 찍었다: 첫 실행은 틀린 코드라 아무것도 바꾸지 않고 10으로 끝나고, 두 번째 실행은 인증서 발급 → 번들·팩 받기 → 적용 → 사전 점검 표 → `status`까지 한 번에 간다 (사전 점검 표는 표준 출력이라 진행 기록 뒤에 찍힌다).
+
+- `--site`를 빼면 주소도 묻는다. `/etc/iiot/site`(주소 한 줄)를 골든 이미지에 넣어 두면 주소는 묻지 않고 코드만 묻는다.
+- 스크립트에서는 `--code K7QF-2M9P`로 줄 수도 있다 (감사 기록에는 `***`로 남는다). 사람이 할 때는 묻는 쪽을 쓴다.
+- 하는 일: 사이트의 등록 프록시(C20)에 TLS로 붙어 서버 인증서가 이 PC의 신뢰 앵커(`ca-roots.pem`)로 이어지는지 확인 → 코드를 내고 등록 꾸러미를 받음(메모리에서만 씀) → 꾸러미의 RA 이름이 그 서버 인증서와 맞는지 확인 → 아래 꾸러미 등록과 같은 순서.
+- 사전 점검에서 멈추면(30) FAIL 줄을 고치고 **같은 코드로 다시** 실행한다. 코드는 등록이 끝날 때까지 5번까지 쓸 수 있다.
+
+| 종료 코드 (코드 단계) | 뜻 | 할 일 |
+|---|---|---|
+| 10 | 코드가 틀림·만료·이미 쓰임·무효화됨, 또는 그 엣지가 비활성 | 콘솔에서 `등록 코드`를 다시 발급 |
+| 12 | 사이트에 닿지 않음, 서버 인증서가 신뢰 앵커로 검증되지 않음(주소 오류·시계 오류), 이미 유효한 인증서가 있음(409) | 주소·상위망·시계 확인. 409면 콘솔 `재발급` 뒤 코드를 다시 발급 |
+| 24 | 틀린 코드를 10분 안에 10번 넣어 잠김 | 안내된 시간 뒤 다시 |
+
+**등록 꾸러미로**: 꾸러미 JSON을 파일이나 표준 입력으로 넣는다.
 
 ```bash
 sudo iiot-agent enroll --pack - < WELD-EDGE-013.pack.json    # 표준 입력
@@ -198,7 +223,7 @@ sudo iiot-agent enroll --pack /media/usb/WELD-EDGE-013.pack.json   # 파일 (성
 
 | 명령 | 언제 | 동작 | 종료 코드 |
 |---|---|---|---|
-| `reenroll --pack -\|FILE` | 디스크 교체·인증서 분실·키 유출 의심 (콘솔에서 `재발급`한 꾸러미로) | 같은 ID로 새 키·새 인증서. 저널·릴리스 유지 | 10 / 11 / 12 |
+| `reenroll --pack -\|FILE` 또는 `reenroll --site 주소` (등록 코드를 묻는다) | 디스크 교체·인증서 분실·키 유출 의심 (콘솔에서 `재발급`한 꾸러미, 또는 `재발급` 뒤 새로 받은 `등록 코드`로) | 같은 ID로 새 키·새 인증서. 저널·릴리스 유지 | 10 / 11 / 12 |
 | `unenroll [--purge] [--yes]` | 엣지 PC 철거 | 컨테이너 중지, 인증서·키·상태 삭제 → 상태 `UNENROLLED`. `--purge`는 저널·릴리스에 더해 풀어 둔 드라이버·명령 링크 팩(`/opt/iiot/drivers`, `/opt/iiot/cmdlinks`), 명령 이력(`/var/lib/iiot/cmd`), 로컬 버스 계정 보관소, `iiot-edge` 프로젝트의 Docker 볼륨까지 지우고 명령 스위치를 `disabled`로 되돌린다 (신뢰 앵커와 감사 기록은 남긴다). 엣지 ID를 그대로 쳐야 진행 (`--yes`는 스크립트용) | 33 확인 문구 불일치 |
 | `endpoint set [--registry H] [--ra URL]` | 사이트 주소 변경 | 새 주소를 검증한 뒤 `agent.yaml`을 바꾼다 | 31 검증 실패 (`agent.yaml` 그대로) |
 
@@ -236,7 +261,7 @@ sudo iiot-agent status --watch    # 계속 갱신
 
 | 상태 | 뜻 | 할 일 |
 |---|---|---|
-| `UNENROLLED` | 등록 전이거나 `unenroll` 뒤. 인증서가 없고 데몬은 대기만 한다 | `preflight` → `enroll --pack` (2장) |
+| `UNENROLLED` | 등록 전이거나 `unenroll` 뒤. 인증서가 없고 데몬은 대기만 한다 | `enroll --site 주소` + 등록 코드 (2장) |
 | `ENROLLED` | 인증서는 받았으나 첫 적용 전이거나 첫 적용이 실패 | `sync`, 실패면 `logs` |
 | `SYNCING` | 동기화·적용 중 | 기다린다 (잠금 23) |
 | `RUNNING` | 정상 | — |
@@ -651,14 +676,14 @@ sudo iiot-agent cert show [--json]
 | 0 | 모두 | 성공 (`sync --check`는 변경 없음) | |
 | 1 | `status` / `sync --check` | RUNNING이 아니거나 unhealthy / 바뀔 것이 있다 | `container` 줄, 변경 요약 |
 | 2 | `--help` 등 | 사용법 출력 (이 빌드는 `--help`도 2) | |
-| 10 | enroll, reenroll | 토큰 오류 (없음·만료·재사용) | 새 꾸러미 |
+| 10 | enroll, reenroll | 등록 코드 오류 (틀림·만료·사용됨·무효), 토큰 오류 (없음·만료·재사용) | 콘솔에서 새 등록 코드 (또는 새 꾸러미) |
 | 11 | enroll, reenroll | 엣지 ID 불일치 | 콘솔 등록 내용 |
-| 12 | enroll, reenroll, renew | PKI 불가 (RA 503, 409 충돌, TPM 공급자 없음) | RA 상태, 콘솔 `재발급` |
+| 12 | enroll, reenroll, renew | PKI 불가 (RA 503, 409 충돌, TPM 공급자 없음). 등록 코드 단계: 사이트에 닿지 않음, 서버 인증서가 신뢰 앵커로 검증되지 않음 | RA 상태, 콘솔 `재발급`, 사이트 주소·시계 |
 | 20 | sync, enroll | 번들 오류: 레지스트리 불통, 서명·정책(R1–R13)·`minAgentVer`·`contractVer ≠ 2.0`, 엣지 설정 무효(`iiot/v1`·옛 필드·알 수 없는 필드·팩 스키마 위반), 전에 실패한 다이제스트(재시도 안 함), pull 실패, 팩 거부 | 출력의 사유. 8.3 |
 | 21 | sync, enroll | 헬스 게이트 실패 → 롤백 (드라이버·링크만이면 그것만) | `logs` |
 | 22 | rollback, driver/cmdlink rollback | 직전 버전 없음 또는 롤백 실패 | |
 | 23 | 변경 명령 | 다른 작업 진행 중 (잠금 30초) | 잠시 뒤 다시 |
-| 24 | renew | 갱신 횟수 제한 (1시간 3회) | 1시간 뒤 |
+| 24 | renew / enroll, reenroll | 갱신 횟수 제한 (1시간 3회) / 틀린 등록 코드 10분 10회 | 1시간 뒤 / 안내된 시간 뒤 |
 | 30 | preflight, enroll | 사전 점검 실패 (`raCaSha256` 불일치 포함) | FAIL 줄 |
 | 31 | endpoint set | 새 주소 검증 실패 (`agent.yaml` 그대로) | 주소·DNS·인증서 |
 | 32 | local cmd-switch | 원격(SSH) 세션 | 로컬 콘솔에서 |
@@ -755,12 +780,14 @@ integration/edges.sh down WELD-EDGE-013             # 볼륨은 남김 (-v 면 �
 ```
 iiot-agent [--root DIR] [--dev] <명령>
 등록
+  enroll [--site 주소] [--code 코드]                                등록 코드로 (비우면 묻는다)
+                                                                    0 10 11 12 20 21 24 30
   preflight [--pack -|FILE] [--registry H --ra URL] [--json]        30
   enroll --pack -|FILE [--plain-http] [--sync-interval 5m] [--health-interval 20s]
          [--cert-check-interval 24h] [--health-gate 120|240s] [--keep-releases 3] [--no-sync]
                                                                     0 10 11 12 20 21 30
   enroll --edge ID --registry H --ra URL [--token T]                예전 방식 (토큰은 표준 입력)
-  reenroll --pack -|FILE                                            10 11 12
+  reenroll --pack -|FILE | --site 주소 [--code 코드]                10 11 12
   unenroll [--purge] [--yes]                                        33
 조회
   status [--json] [--watch]                                         0 / 1

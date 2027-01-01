@@ -11,6 +11,9 @@ public interface Registry {
 
     record Token(long id, String edgeNodeId, long expiresAt, Long usedAt, Long revokedAt) {}
 
+    /** 등록 코드 (enroll_code): packJson 은 토큰이 빠진 꾸러미. */
+    record Code(long id, String edgeNodeId, String packJson, long expiresAt, Long usedAt, Long revokedAt, int redeemCount) {}
+
     record CertRow(String serial, String edgeNodeId, long notAfter, Long revokedAt) {}
 
     Edge findEdge(String edgeNodeId);
@@ -22,6 +25,17 @@ public interface Registry {
 
     /** 발급 실패 시 사용 처리를 되돌린다. */
     void releaseToken(long tokenId);
+
+    Code findCode(String codeHash);
+
+    /** 교환 1회를 센다(원자적). 그사이 닫혔거나(사용·폐기·만료) 상한에 닿았으면 false. */
+    boolean redeemCode(long codeId, long now, String remoteAddr, int maxRedeems);
+
+    /** 그 엣지의 이전 미사용 토큰을 무효화하고 새 토큰(해시)을 넣는다. 토큰 ID 를 돌려준다. */
+    long issueToken(String edgeNodeId, String tokenHash, long now, long expiresAt, String createdBy);
+
+    /** 인증서가 발급됐다: 그 엣지의 열린 코드를 닫는다 (used_at). */
+    void closeCodes(String edgeNodeId, long now);
 
     /** 폐기되지 않았고 만료되지 않은 인증서가 있는가. */
     boolean hasValidCert(String edgeNodeId, long now);

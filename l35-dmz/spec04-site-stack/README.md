@@ -331,6 +331,7 @@ B02 스텁의 한계: 저널이 없어 ack를 받아도 지우는 것은 메모�
 | POST | **B16** `/api/edges/{edge}/config/migrate[?apply=true]` (본문 `{yaml}` 선택) — iiot/v1 → v2 미리보기·저장 | operator |
 | POST | `/api/edges/{edge}/rebirth`, `/api/edges/{edge}/disconnect` | operator |
 | POST | **v2.2** `/api/edges/{edge}/pack` — 등록 꾸러미(EnrollPack JSON 본문) | operator |
+| POST · DELETE | `/api/edges/{edge}/code` — 등록 코드(8자 임시 번호) 발급: `{id, edgeNodeId, code, site, command, expiresAt}`. `/api/edges/{edge}/codes/{id}` — 무효화. 이력은 `GET /api/edges/{edge}`의 `codes` | operator |
 | POST | **v2.2** `/api/edges/{edge}/reissue` — 유효 인증서 폐기 + 새 꾸러미 (`X-Revoked-Serials`) | operator |
 | POST | **v2.2** `/api/edges/{edge}/revoke` `{reason}` — 엣지의 인증서 전부 폐기 + 세션 종료·접속 금지 | operator |
 | GET | **v2.2** `/api/drivers[?refresh=true]`, `/api/drivers/{name}` — D11 수집 드라이버 (B16: 스키마 표·종류 검사) | viewer |
@@ -364,6 +365,7 @@ B02 스텁의 한계: 저널이 없어 ack를 받아도 지우는 것은 메모�
 
 | 기능 | 구현 |
 |---|---|
+| 등록 코드 `POST /api/edges/{edge}/code` (operator) → C20 `POST /.well-known/iiot/enroll-pack` | 콘솔이 8자 코드(글자 31종, 0·O·1·I·L 제외)를 내고 `enroll_code`(V3)에 코드 해시와 **토큰이 빠진 꾸러미**를 저장한다 (엣지당 유효 1개, 유효기간 = 토큰과 같음). 엣지가 C20에 `{"code":"…"}`를 내면 C20(`EnrollCodes`)이 1회용 토큰을 새로 만들어(이전 미사용 토큰 무효) 꾸러미에 넣어 준다. 코드는 인증서가 발급되면 닫히고(`EnrollService` → `closeCodes`) 그 전에는 5번까지 다시 낼 수 있다. 401 틀림·만료·사용됨·무효·상한, 403 엣지 없음·비활성, 409 이미 유효한 인증서, 429 틀린 코드 10분에 10번(출발지 주소별, 인스턴스 메모리). 교환은 `cert_event`에 `action=code`로 남는다. 응답의 `site`는 RA 이름(또는 `edgeEndpoints.hosts`의 그 IP) |
 | 등록 꾸러미 `POST /api/edges/{edge}/pack` (operator) | 새 토큰을 발급해(이전 미사용 토큰은 무효) 계약 `EnrollPack` JSON **그 자체**를 본문으로 준다 (`Cache-Control: no-store`). `registry`·`ra`는 `site.yaml`의 최상위 `edgeEndpoints.registry`·`edgeEndpoints.ra`(개발 기본 `harbor.p03.local:5000`, `https://est.p03.local:8443`), 없으면 `REGISTRY_REF_HOST`·`EST_URL`. `hosts`는 `edgeEndpoints.hosts`가 있을 때만 넣는다. `raCaSha256` = `CONSOLE_RA_CA_CERT`(기본 `/certs/ca.crt` = C20 서버 인증서를 발급한 개발 CA) DER의 SHA-256 hex. `site`가 문자열이라 사양의 `site.hosts`를 그대로 둘 수 없어 `edgeEndpoints` 아래에 뒀다 |
 | 재발급 `POST /api/edges/{edge}/reissue` (operator) | 폐기되지 않은 인증서 전부 폐기 → 브로커 반영(아래) → 새 꾸러미. 본문은 꾸러미, 폐기한 일련번호는 `X-Revoked-Serials` 헤더. 그래서 로컬 인증서가 없는 엣지도 409 없이 받는다. 꾸러미를 못 만들 상황(CA 파일 없음)이면 폐기 전에 멈춘다 |
 | 엣지 폐기 `POST /api/edges/{edge}/revoke` `{reason}` (operator) | 사양 표의 `POST /api/certs/{serial}/revoke`를 엣지 단위로 묶은 것 (`iiot-site edge revoke`가 쓴다). 등록은 남는다 |
@@ -406,6 +408,7 @@ export IIOT_SITE_USER=operator IIOT_SITE_PASSWORD=operator      # 또는 ~/.conf
 ./iiot-site edge config migrate WELD-EDGE-012 [-o v2.yaml]      # B16: iiot/v1 → v2 미리보기 (변환 실패가 있으면 종료 1)
 ./iiot-site edge config migrate WELD-EDGE-012 --apply           # 변환 실패가 없을 때 저장 (게시는 따로)
 ./iiot-site cmdlink list | show xgt [--json]                    # B16: 명령 링크 카탈로그 (= edge cmdlink …). 수집 드라이버는 edge driver list|show
+./iiot-site edge code WELD-EDGE-012                             # 등록 코드(8자) + 엣지에서 실행할 명령 (sudo iiot-agent enroll --site …)
 ./iiot-site edge pack WELD-EDGE-012 [-o pack.json]              # 파일은 권한 600. 없으면 표준 출력 (→ iiot-agent enroll --pack -)
 ./iiot-site edge list | show WELD-EDGE-012 [--json]
 ./iiot-site edge revoke WELD-EDGE-012 [--reason …]

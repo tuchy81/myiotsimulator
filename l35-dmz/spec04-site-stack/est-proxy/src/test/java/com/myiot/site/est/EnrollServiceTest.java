@@ -65,6 +65,33 @@ class EnrollServiceTest {
                 e.setValue(new Token(t.id(), t.edgeNodeId(), t.expiresAt(), null, t.revokedAt()));
             }
         }
+        final Map<String, Code> codes = new HashMap<>();
+        String addCode(String code, String edge, long expiresAt) {
+            codes.put(EnrollService.tokenHash(EnrollCodes.normalize(code)),
+                    new Code(++seq, edge, "{\"v\":1,\"edgeNodeId\":\"" + edge + "\",\"ra\":\"https://est.p03.local:8443\"}", expiresAt, null, null, 0));
+            return code;
+        }
+        public Code findCode(String h) { return codes.get(h); }
+        public boolean redeemCode(long id, long now, String remote, int max) {
+            for (var e : codes.entrySet()) {
+                Code c = e.getValue();
+                if (c.id() == id && c.usedAt() == null && c.revokedAt() == null && c.expiresAt() > now && c.redeemCount() < max) {
+                    e.setValue(new Code(c.id(), c.edgeNodeId(), c.packJson(), c.expiresAt(), null, null, c.redeemCount() + 1));
+                    return true;
+                }
+            }
+            return false;
+        }
+        public long issueToken(String edge, String hash, long now, long expiresAt, String by) {
+            tokens.replaceAll((k, t) -> t.edgeNodeId().equals(edge) && t.usedAt() == null && t.revokedAt() == null
+                    ? new Token(t.id(), t.edgeNodeId(), t.expiresAt(), null, now) : t);
+            tokens.put(hash, new Token(++seq, edge, expiresAt, null, null));
+            return seq;
+        }
+        public void closeCodes(String edge, long now) {
+            codes.replaceAll((k, c) -> c.edgeNodeId().equals(edge) && c.usedAt() == null && c.revokedAt() == null
+                    ? new Code(c.id(), c.edgeNodeId(), c.packJson(), c.expiresAt(), now, null, c.redeemCount()) : c);
+        }
         public boolean hasValidCert(String edge, long now) {
             return certs.values().stream().anyMatch(c -> c.edgeNodeId().equals(edge) && c.revokedAt() == null && c.notAfter() > now);
         }
@@ -325,5 +352,67 @@ class EnrollServiceTest {
         EstProperties p = new EstProperties(G, new EstProperties.Ra("dev", null, "dev", "c", "k"), 365, Duration.ofMinutes(10));
         assertEquals(Duration.ofMinutes(10), p.validity());
         assertEquals(Duration.ofDays(365), new EstProperties(G, new EstProperties.Ra("pki", "https://pki", "prod", "c", "k"), 365, Duration.ofMinutes(10)).validity());
+    }
+
+    // ---------------------------------------------------------------- 등록 코드 (코드 → 꾸러미 → 토큰 등록)
+
+    static int codeStatus(Runnable r) {
+        return assertThrows(EstException.class, r::run).status;
+    }
+
+    @Test
+    void enrollCodeIsExchangedForPackAndClosedOnceCertIssued() {
+        EnrollCodes codes = new EnrollCodes(reg, now::get);
+        reg.addCode("K7QF2M9P", E, now.get() + DAY);
+        String old = reg.addToken(E, now.get() + DAY);
+
+        // 사람이 친 모양(소문자, 줄표, 공백)도 같은 코드다
+        Map<String, Object> pack = codes.redeem(" k7qf-2m9p ", "10.0.0.7");
+        assertEquals(E, pack.get("edgeNodeId"));
+        assertEquals("https://est.p03.local:8443", pack.get("ra"));
+        assertEquals(now.get() + DAY, pack.get("expiresAt"));
+        String token = (String) pack.get("token");
+        assertNotNull(token);
+        // 이전 미사용 토큰은 무효, 새 토큰으로 발급된다
+        assertEquals(401, codeStatus(() -> svc.enroll(old, csr(ec(), "CN=" + E, null), null)));
+        assertNotNull(svc.enroll(token, csr(ec(), "CN=" + E, null), "10.0.0.7"));
+        // 인증서가 나가면 코드는 닫힌다
+        assertEquals(401, codeStatus(() -> codes.redeem("K7QF-2M9P", "10.0.0.7")));
+        assertTrue(reg.events.contains("code:OK:200"));
+    }
+
+    @Test
+    void enrollCodeCanBeRetriedUntilLimitAndRejectsExpiredOrAlreadyEnrolled() {
+        EnrollCodes codes = new EnrollCodes(reg, now::get);
+        reg.addCode("AAAA2222", E, now.get() + DAY);
+        String first = (String) codes.redeem("AAAA-2222", "10.0.0.7").get("token");
+        for (int i = 1; i < EnrollCodes.MAX_REDEEMS; i++) assertNotEquals(first, codes.redeem("AAAA-2222", "10.0.0.7").get("token"));
+        assertEquals(401, codeStatus(() -> codes.redeem("AAAA-2222", "10.0.0.7"))); // 상한
+        assertEquals(401, codeStatus(() -> svc.enroll(first, csr(ec(), "CN=" + E, null), null))); // 다시 교환하면 앞 토큰은 무효
+
+        reg.addCode("BBBB3333", E, now.get() - 1);
+        assertEquals(401, codeStatus(() -> codes.redeem("BBBB3333", "10.0.0.8"))); // 만료
+
+        reg.addCode("CCCC4444", E, now.get() + DAY);
+        svc.enroll(reg.addToken(E, now.get() + DAY), csr(ec(), "CN=" + E, null), null);
+        reg.addCode("DDDD5555", E, now.get() + DAY);
+        assertEquals(409, codeStatus(() -> codes.redeem("DDDD5555", "10.0.0.8"))); // 이미 유효한 인증서
+
+        reg.edges.put("WELD-EDGE-013", new Registry.Edge("WELD-EDGE-013", G, "DISABLED"));
+        reg.addCode("EEEE6666", "WELD-EDGE-013", now.get() + DAY);
+        assertEquals(403, codeStatus(() -> codes.redeem("EEEE6666", "10.0.0.8")));
+    }
+
+    @Test
+    void wrongEnrollCodesAreRateLimitedPerRemoteAddress() {
+        EnrollCodes codes = new EnrollCodes(reg, now::get);
+        reg.addCode("K7QF2M9P", E, now.get() + DAY);
+        for (int i = 0; i < EnrollCodes.FAIL_LIMIT; i++) assertEquals(401, codeStatus(() -> codes.redeem("ZZZZ9999", "10.0.0.66")));
+        EstException ex = assertThrows(EstException.class, () -> codes.redeem("K7QF2M9P", "10.0.0.66")); // 맞는 코드도 잠긴 동안은 안 된다
+        assertEquals(429, ex.status);
+        assertTrue(ex.retryAfterSec > 0);
+        assertNotNull(codes.redeem("K7QF2M9P", "10.0.0.7").get("token")); // 다른 주소는 영향 없다
+        now.addAndGet(EnrollCodes.FAIL_WINDOW_MS + 1);
+        assertNotNull(codes.redeem("K7QF2M9P", "10.0.0.66").get("token"));
     }
 }

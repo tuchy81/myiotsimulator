@@ -47,12 +47,12 @@ func SanitizeArgs(args []string) []string {
 			continue
 		}
 		k := strings.TrimLeft(a, "-")
-		if strings.HasPrefix(a, "-") && (k == "token" || k == "password") {
+		if strings.HasPrefix(a, "-") && (k == "token" || k == "password" || k == "code") {
 			out = append(out, a)
 			skip = true
 			continue
 		}
-		if strings.HasPrefix(a, "-") && (strings.HasPrefix(k, "token=") || strings.HasPrefix(k, "password=")) {
+		if strings.HasPrefix(a, "-") && (strings.HasPrefix(k, "token=") || strings.HasPrefix(k, "password=") || strings.HasPrefix(k, "code=")) {
 			out = append(out, a[:strings.Index(a, "=")+1]+"***")
 			continue
 		}

@@ -45,6 +45,7 @@ type Server struct {
 	// 넘으면 429 + Retry-After (INTERFACES §5, B14 (9)).
 	ReenrollLimit int
 	reenrolls     map[string][]time.Time
+	codes         map[string]*enrollCode // 등록 코드(정규형) → 토큰 없는 꾸러미
 	// Now 는 시험에서 바꿔 끼운다.
 	Now func() time.Time
 	// IssueAs 가 있으면 발급할 때 CN 을 이 값으로 바꾼다 (잘못된 인증서를 돌려주는 PKI 흉내, 시험용).
@@ -54,6 +55,93 @@ type Server struct {
 func New(ca *x509.Certificate, caKey crypto.Signer, validDays float64) *Server {
 	return &Server{ca: ca, caKey: caKey, validDays: validDays, edges: map[string]string{}, tokens: map[string]*token{}, issued: map[string]time.Time{},
 		ReenrollLimit: 3, reenrolls: map[string][]time.Time{}, Now: time.Now}
+}
+
+type enrollCode struct {
+	Edge    string
+	Pack    map[string]interface{}
+	Expires time.Time
+	Redeems int
+}
+
+// NormalizeCode: 영숫자만, 대문자 (C20 의 EnrollCodes.normalize 와 같다).
+func NormalizeCode(c string) string {
+	var b strings.Builder
+	for _, r := range strings.ToUpper(c) {
+		if r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// AddCode 는 등록 코드를 넣는다. pack 은 토큰이 빠진 꾸러미(v, edgeNodeId, groupId, registry, ra, raCaSha256[, hosts])다.
+func (s *Server) AddCode(code, edge string, pack map[string]interface{}, ttl time.Duration) {
+	if ttl == 0 {
+		ttl = 24 * time.Hour
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.codes == nil {
+		s.codes = map[string]*enrollCode{}
+	}
+	s.codes[NormalizeCode(code)] = &enrollCode{Edge: edge, Pack: pack, Expires: time.Now().Add(ttl)}
+}
+
+// enrollPack: POST /.well-known/iiot/enroll-pack {"code":"…"} → 꾸러미 + 새 1회용 토큰 (C20 과 같은 계약: 401, 403, 409).
+func (s *Server) enrollPack(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Code string `json:"code"`
+	}
+	b, _ := io.ReadAll(io.LimitReader(r.Body, 4<<10))
+	json.Unmarshal(b, &in)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.codes[NormalizeCode(in.Code)]
+	fail := func(status int, msg string) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		json.NewEncoder(w).Encode(map[string]interface{}{"status": status, "message": msg})
+	}
+	switch {
+	case r.Method != http.MethodPost:
+		fail(405, "POST only")
+		return
+	case c == nil:
+		fail(401, "enroll code unknown")
+		return
+	case s.Now().After(c.Expires):
+		fail(401, "enroll code expired")
+		return
+	case c.Redeems >= 5:
+		fail(401, "enroll code redeem limit 5 reached")
+		return
+	}
+	if _, ok := s.edges[c.Edge]; !ok {
+		fail(403, "edge not registered or disabled")
+		return
+	}
+	if exp, ok := s.issued[c.Edge]; ok && exp.After(s.Now()) {
+		fail(409, "edge already has a valid certificate")
+		return
+	}
+	c.Redeems++
+	tok := fmt.Sprintf("code-%s-%d", NormalizeCode(in.Code), c.Redeems)
+	for k, t := range s.tokens { // 그 엣지의 이전 미사용 토큰은 무효
+		if t.Edge == c.Edge && !t.Used {
+			delete(s.tokens, k)
+		}
+	}
+	s.tokens[tok] = &token{Edge: c.Edge, Expires: c.Expires, ValidDays: s.validDays}
+	out := map[string]interface{}{}
+	for k, v := range c.Pack {
+		out[k] = v
+	}
+	out["token"] = tok
+	out["expiresAt"] = c.Expires.UnixMilli()
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	json.NewEncoder(w).Encode(out)
 }
 
 func (s *Server) AddEdge(edge, group string) { s.mu.Lock(); s.edges[edge] = group; s.mu.Unlock() }
@@ -93,7 +181,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/.well-known/est/cacerts", s.cacerts)
 	mux.HandleFunc("/.well-known/est/simpleenroll", s.enroll)
 	mux.HandleFunc("/.well-known/est/simplereenroll", s.reenroll)
+	mux.HandleFunc("/.well-known/iiot/enroll-pack", s.enrollPack)
 	mux.HandleFunc("/admin/tokens", s.adminToken)
+	mux.HandleFunc("/admin/codes", s.adminCode)
 	mux.HandleFunc("/admin/edges", s.adminEdge)
 	mux.HandleFunc("/admin/reset", s.adminReset)
 	mux.HandleFunc("/admin/pki", s.adminPKI)
@@ -273,6 +363,24 @@ func (s *Server) adminToken(w http.ResponseWriter, r *http.Request) {
 		tk.ValidDays = f
 	}
 	s.tokens[q.Get("token")] = tk
+	fmt.Fprintln(w, "ok")
+}
+
+// POST /admin/codes?code=C&edge=E&registry=H&ra=URL&raCaSha256=HEX[&groupId=G][&ttl=초] : 등록 코드를 넣는다 (사이트 콘솔의 코드 발급 흉내)
+func (s *Server) adminCode(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	for _, k := range []string{"code", "edge", "registry", "ra", "raCaSha256"} {
+		if q.Get(k) == "" {
+			http.Error(w, "code, edge, registry, ra and raCaSha256 required", 400)
+			return
+		}
+	}
+	var ttl time.Duration
+	if n, err := strconv.Atoi(q.Get("ttl")); err == nil {
+		ttl = time.Duration(n) * time.Second
+	}
+	s.AddCode(q.Get("code"), q.Get("edge"), map[string]interface{}{"v": 1, "edgeNodeId": q.Get("edge"), "groupId": q.Get("groupId"),
+		"registry": q.Get("registry"), "ra": q.Get("ra"), "raCaSha256": q.Get("raCaSha256")}, ttl)
 	fmt.Fprintln(w, "ok")
 }
 

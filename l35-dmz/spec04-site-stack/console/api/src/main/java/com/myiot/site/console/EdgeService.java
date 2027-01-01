@@ -85,6 +85,7 @@ public class EdgeService {
         m.put("health", d == null || d.path("health").isNull() ? null : d.path("health"));
         m.put("healthTrend", d == null ? List.of() : d.path("healthTrend"));
         m.put("tokens", tokens(edge, now));
+        m.put("codes", codes(edge, now));
         m.put("publishes", db.rows("select id, digest, reference, signature_tag, published_at, published_by from config_publish where edge_node_id = ? order by id desc limit 50", edge));
         m.put("certs", certs(edge, now));
         return m;
@@ -117,6 +118,15 @@ public class EdgeService {
         m.put("enrollState", t == null ? "NONE" : enrollState((Long) t.get("usedAt"), (Long) t.get("revokedAt"), (Long) t.get("expiresAt"), now));
         m.put("tokenExpiresAt", t == null ? null : t.get("expiresAt"));
         m.put("tokenUsedAt", t == null ? null : t.get("usedAt"));
+        // 아직 쓰지 않은 등록 코드가 있으면 등록 대기로 본다 (코드는 엣지가 낼 때까지 토큰이 없다)
+        Map<String, Object> c = db.row("select expires_at from enroll_code where edge_node_id = ? and used_at is null and revoked_at is null and expires_at > ? "
+                + "order by id desc limit 1", id, now);
+        m.put("codeExpiresAt", c == null ? null : c.get("expiresAt"));
+        if (c != null && !List.of("PENDING", "EXPIRING").contains(m.get("enrollState"))) {
+            long exp = (Long) c.get("expiresAt");
+            m.put("enrollState", enrollState(null, null, exp, now));
+            m.put("tokenExpiresAt", exp);
+        }
         m.put("brokerBanned", id != null && db.row("select 1 from edge_ban where edge_node_id = ?", id) != null);
         return m;
     }
@@ -206,6 +216,59 @@ public class EdgeService {
     }
 
     public record Reissue(Map<String, Object> pack, List<String> revoked) {}
+
+    // ---- 등록 코드 (짧은 임시 번호) ----
+
+    /**
+     * 등록 코드를 발급한다. 엣지에서는 {@code iiot-agent enroll} 에 사이트 주소와 이 코드만 넣으면 된다:
+     * 에이전트가 C20에 코드를 내고 등록 꾸러미(주소·RA CA 지문·hosts + 그때 새로 만든 1회용 토큰)를 받아 그대로 등록한다.
+     * 코드 원문은 이 응답에서 한 번만 나가고 해시만 저장한다. 엣지당 유효 코드는 1개 (이전 코드는 무효).
+     * 유효기간은 토큰과 같다(tokenTtlHours). 인증서가 발급되면 C20이 코드를 닫는다.
+     */
+    public Map<String, Object> issueCode(String edge, String actor) {
+        Map<String, Object> e = require(edge);
+        if ("DISABLED".equals(e.get("status"))) throw new IllegalArgumentException("비활성 엣지에는 등록 코드를 발급할 수 없습니다");
+        String ca = EnrollPacks.caSha256(Path.of(props.est().caCert()));
+        EnrollPacks.Endpoints ep = EnrollPacks.endpoints(Path.of(props.siteFile()), props.registry().refHost(), props.est().url());
+        String packJson;
+        try {
+            packJson = com.myiot.contracts.Json.MAPPER.writeValueAsString(EnrollPacks.base(edge, (String) e.get("groupId"), ep, ca));
+        } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
+            throw new IllegalStateException(ex);
+        }
+        long now = System.currentTimeMillis();
+        db.update("update enroll_code set revoked_at = ? where edge_node_id = ? and used_at is null and revoked_at is null", now, edge);
+        String code = Tokens.newCode();
+        long expires = now + props.tokenTtlHours() * 3_600_000L;
+        db.update("insert into enroll_code(edge_node_id, code_hash, pack_json, created_at, created_by, expires_at) values (?,?,?,?,?,?)",
+                edge, Tokens.hash(code), packJson, now, actor, expires);
+        Long id = (Long) db.row("select id from enroll_code where code_hash = ?", Tokens.hash(code)).get("id");
+        AuditService.detail(edge, "enroll code issued id=" + id + " ttlHours=" + props.tokenTtlHours() + " ra=" + ep.ra());
+        String site = EnrollPacks.siteAddress(ep);
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", id);
+        m.put("edgeNodeId", edge);
+        m.put("code", Tokens.formatCode(code));
+        m.put("site", site);
+        m.put("command", "sudo iiot-agent enroll --site " + site);
+        m.put("expiresAt", expires);
+        return m;
+    }
+
+    public void revokeCode(long id) {
+        Map<String, Object> c = db.row("select edge_node_id from enroll_code where id = ?", id);
+        if (c == null) throw new ApiErrors.NotFound("unknown code " + id);
+        db.update("update enroll_code set revoked_at = ? where id = ? and revoked_at is null", System.currentTimeMillis(), id);
+        AuditService.detail((String) c.get("edgeNodeId"), "enroll code revoked id=" + id);
+    }
+
+    /** 코드 이력 (원문 없음). status: ACTIVE | USED | EXPIRED | REVOKED. */
+    public List<Map<String, Object>> codes(String edge, long now) {
+        List<Map<String, Object>> l = db.rows("select id, edge_node_id, created_at, created_by, expires_at, used_at, revoked_at, redeem_count, last_redeem_at, last_redeem_addr "
+                + "from enroll_code where edge_node_id = ? order by id desc limit 50", edge);
+        for (Map<String, Object> c : l) c.put("status", Tokens.status((Long) c.get("usedAt"), (Long) c.get("revokedAt"), (Long) c.get("expiresAt"), now));
+        return l;
+    }
 
     // ---- 토큰 ----
 

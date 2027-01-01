@@ -11,6 +11,7 @@
   iiot-site edge config migrate EDGE [--apply] [-o FILE]    iiot/v1 → v2 변환 미리보기. --apply면 변환 실패가 없을 때 저장 (게시는 따로, S4-27)
   iiot-site cmdlink list [--json] | show NAME [--json]      명령 링크 팩 카탈로그 (D11, iiot/edge-cmdlink/*)
   iiot-site edge driver list [--json] | show NAME [--json]  수집 드라이버 팩 카탈로그 (D11, iiot/edge-driver/*)
+  iiot-site edge code EDGE                                  등록 코드(8자 임시 번호). 엣지에서: sudo iiot-agent enroll --site 주소 → 코드 입력
   iiot-site edge pack EDGE [-o FILE]                        등록 꾸러미(새 토큰). -o 없으면 표준 출력 → iiot-agent enroll --pack -
   iiot-site edge list [--json] | show EDGE [--json]
   iiot-site edge revoke EDGE [--reason TEXT]                인증서 전부 폐기 + 브로커 세션 종료·접속 금지
@@ -314,6 +315,12 @@ def cmd(args, c):
         return validate(args, c)
     if a == "publish":
         return publish(args, c)
+    if a == "code":
+        r, _ = c.call("POST", ep(args.edge) + "/code")
+        print(f"등록 코드  {r.get('code')}   (엣지 {r.get('edgeNodeId')}, 만료 {fmt_ts(r.get('expiresAt'))})")
+        print(f"엣지에서:  {r.get('command')}   → 물으면 코드를 입력")
+        print("[iiot-site] 코드는 지금 한 번만 나옵니다. 인증서가 발급되면 닫히고, 그 전에는 5번까지 다시 쓸 수 있습니다", file=sys.stderr)
+        return 0
     if a == "pack":
         r, _ = c.call("POST", ep(args.edge) + "/pack")
         emit_pack(r, args.out)
@@ -408,6 +415,7 @@ def parser():
         y = ks.add_parser("show"); y.add_argument("name"); y.add_argument("--json", action="store_true")
     x = s.add_parser("validate"); x.add_argument("edge"); x.add_argument("-f", "--file")
     x = s.add_parser("publish"); x.add_argument("edge")
+    x = s.add_parser("code"); x.add_argument("edge")
     x = s.add_parser("pack"); x.add_argument("edge"); x.add_argument("-o", "--out")
     x = s.add_parser("reissue"); x.add_argument("edge"); x.add_argument("-o", "--out")
     x = s.add_parser("revoke"); x.add_argument("edge"); x.add_argument("--reason")

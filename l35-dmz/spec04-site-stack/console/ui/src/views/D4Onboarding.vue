@@ -5,7 +5,7 @@ import { useAuth } from '../auth'
 import EdgeConfigEditor from '../components/EdgeConfigEditor.vue'
 import PageHead from '../components/PageHead.vue'
 import StatusTag from '../components/StatusTag.vue'
-import type { EdgeDetail, EdgeRevokeResult, EdgeRow, EnrollPack, IssuedToken } from '../types'
+import type { EdgeDetail, EdgeRevokeResult, EdgeRow, EnrollCode, EnrollPack, IssuedToken } from '../types'
 import { ElMessage } from 'element-plus'
 import { act, askReason, confirm, copyText, downloadText, fmtTime, shortDigest, usePolling } from '../util'
 
@@ -40,6 +40,20 @@ async function remove(row: EdgeRow) {
   if (!(await confirm(`${row.edgeNodeId} 등록을 삭제할까요? 살아 있는 인증서는 폐기되고(브로커 접속도 끊김) 토큰과 설정도 함께 지워집니다.`))) return
   await act(() => api.del(path(row.edgeNodeId)), '삭제했습니다 (인증서 폐기 포함)')
   refresh()
+}
+
+// 등록 코드: 짧은 임시 번호. 엣지에서 iiot-agent enroll 에 사이트 주소와 이 코드만 넣는다. 한 번만 표시
+const codeDlg = reactive({ open: false, edge: '', code: '', site: '', command: '', expiresAt: null as number | null })
+async function issueCode(row: EdgeRow) {
+  if (['PENDING', 'EXPIRING'].includes(row.enrollState ?? '') && !(await confirm(`${row.edgeNodeId}에는 아직 쓰지 않은 등록 코드나 토큰이 있습니다. 새 코드를 발급하면 이전 코드는 무효가 됩니다. 계속할까요?`))) return
+  const r = await act(() => api.post<EnrollCode>(path(row.edgeNodeId) + '/code'))
+  if (r) {
+    Object.assign(codeDlg, { open: true, edge: row.edgeNodeId, code: r.code, site: r.site, command: r.command, expiresAt: r.expiresAt })
+    refresh()
+  }
+}
+function closeCode() {
+  codeDlg.code = ''
 }
 
 // 등록 꾸러미 (B14 (2)): 토큰 + 사이트 주소 + RA CA 지문을 담은 JSON 한 덩어리. 한 번만 표시
@@ -99,6 +113,12 @@ async function loadHist() {
 function openHist(row: EdgeRow) {
   Object.assign(hist, { open: true, edge: row.edgeNodeId, detail: null })
   loadHist()
+}
+async function revokeCode(id: number | string) {
+  if (!(await confirm('이 등록 코드를 무효화할까요?'))) return
+  await act(() => api.del(`${path(hist.edge)}/codes/${encodeURIComponent(String(id))}`), '등록 코드를 무효화했습니다')
+  loadHist()
+  refresh()
 }
 async function revokeToken(id: number | string) {
   if (!(await confirm('이 토큰을 무효화할까요?'))) return
@@ -167,10 +187,11 @@ async function exportRegistry() {
       <el-table-column label="등록" width="170">
         <template #default="{ row }">{{ fmtTime(row.registeredAt) }}<div class="muted">{{ row.registeredBy }}</div></template>
       </el-table-column>
-      <el-table-column label="동작" width="420">
+      <el-table-column label="동작" width="500">
         <template #default="{ row }">
           <div class="actions">
-            <el-button size="small" type="primary" :disabled="!auth.can('operator')" @click="issuePack(row)">등록 꾸러미</el-button>
+            <el-button size="small" type="primary" :disabled="!auth.can('operator')" @click="issueCode(row)">등록 코드</el-button>
+            <el-button size="small" :disabled="!auth.can('operator')" @click="issuePack(row)">등록 꾸러미</el-button>
             <el-button size="small" :disabled="!auth.can('operator')" @click="issueToken(row)">토큰만</el-button>
             <el-button size="small" type="warning" plain :disabled="!auth.can('operator')" @click="reissue(row)">재발급</el-button>
             <el-button size="small" type="danger" plain :disabled="!auth.can('operator')" @click="revokeEdge(row)">폐기</el-button>
@@ -217,6 +238,26 @@ async function exportRegistry() {
     <template #footer><el-button type="primary" @click="issued.open = false">확인하고 닫기</el-button></template>
   </el-dialog>
 
+  <el-dialog v-model="codeDlg.open" :title="`등록 코드 — ${codeDlg.edge}`" width="560px" :close-on-click-modal="false" @closed="closeCode">
+    <el-alert type="warning" :closable="false" show-icon title="이 코드는 지금 한 번만 표시됩니다"
+      description="엣지 PC에서 아래 명령을 실행하고 코드를 넣으면 등록됩니다. 인증서가 발급되면 코드는 닫히고, 그 전에는 같은 코드로 5번까지 다시 시도할 수 있습니다." style="margin-bottom: 16px" />
+    <div style="text-align: center; margin: 8px 0 16px">
+      <div class="muted">등록 코드</div>
+      <div class="mono" style="font-size: 36px; font-weight: 600; letter-spacing: 4px; line-height: 1.4">{{ codeDlg.code }}</div>
+      <div class="muted">만료: {{ fmtTime(codeDlg.expiresAt) }}</div>
+    </div>
+    <el-descriptions :column="1" border size="small">
+      <el-descriptions-item label="1. 엣지에서 실행"><span class="mono">{{ codeDlg.command }}</span></el-descriptions-item>
+      <el-descriptions-item label="2. 물으면 입력"><span class="mono">{{ codeDlg.code }}</span></el-descriptions-item>
+      <el-descriptions-item label="사이트 주소"><span class="mono">{{ codeDlg.site }}</span> <span class="muted">(엣지에 /etc/iiot/site 가 있으면 생략)</span></el-descriptions-item>
+    </el-descriptions>
+    <template #footer>
+      <el-button @click="copyText(codeDlg.command)">명령 복사</el-button>
+      <el-button @click="copyText(codeDlg.code)">코드 복사</el-button>
+      <el-button type="primary" @click="codeDlg.open = false">확인하고 닫기</el-button>
+    </template>
+  </el-dialog>
+
   <el-dialog v-model="packDlg.open" :title="`${packDlg.reissue ? '재발급 — ' : ''}등록 꾸러미 — ${packDlg.edge}`" width="640px" :close-on-click-modal="false" @closed="closePack">
     <el-alert type="warning" :closable="false" show-icon title="이 꾸러미(토큰 포함)는 지금 한 번만 표시됩니다"
       description="엣지에서 sudo iiot-agent enroll --pack - 에 표준 입력으로 넣거나 파일로 옮긴 뒤 등록이 끝나면 지우세요. 명령 인자·환경변수로 넘기지 마세요. 1회용이며 토큰과 같은 시각에 만료됩니다." style="margin-bottom: 12px" />
@@ -230,8 +271,24 @@ async function exportRegistry() {
     </template>
   </el-dialog>
 
-  <el-dialog v-model="hist.open" :title="`토큰·설정 번들 이력 — ${hist.edge}`" width="860px">
-    <h4 style="margin-top: 0">토큰</h4>
+  <el-dialog v-model="hist.open" :title="`등록 코드·토큰·설정 번들 이력 — ${hist.edge}`" width="860px">
+    <h4 style="margin-top: 0">등록 코드</h4>
+    <el-table :data="hist.detail?.codes ?? []" size="small" border empty-text="등록 코드 없음" style="margin-bottom: 16px">
+      <el-table-column prop="id" label="ID" width="80" show-overflow-tooltip />
+      <el-table-column label="상태" width="90"><template #default="{ row }"><StatusTag :status="row.status" /></template></el-table-column>
+      <el-table-column label="발급" width="170"><template #default="{ row }">{{ fmtTime(row.createdAt) }}</template></el-table-column>
+      <el-table-column prop="createdBy" label="발급자" width="90" />
+      <el-table-column label="만료" width="170"><template #default="{ row }">{{ fmtTime(row.expiresAt) }}</template></el-table-column>
+      <el-table-column label="엣지가 낸 횟수" width="170">
+        <template #default="{ row }">{{ row.redeemCount }}<span v-if="row.lastRedeemAddr" class="muted"> · {{ row.lastRedeemAddr }}</span></template>
+      </el-table-column>
+      <el-table-column label="" width="90">
+        <template #default="{ row }">
+          <el-button v-if="row.status === 'ACTIVE'" size="small" type="danger" link :disabled="!auth.can('operator')" @click="revokeCode(row.id)">무효화</el-button>
+        </template>
+      </el-table-column>
+    </el-table>
+    <h4>토큰</h4>
     <el-table :data="hist.detail?.tokens ?? []" size="small" border empty-text="토큰 없음">
       <el-table-column prop="id" label="ID" width="80" show-overflow-tooltip />
       <el-table-column label="상태" width="90"><template #default="{ row }"><StatusTag :status="row.status" /></template></el-table-column>

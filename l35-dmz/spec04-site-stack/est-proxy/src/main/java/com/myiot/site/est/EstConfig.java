@@ -21,6 +21,11 @@ public class EstConfig {
     }
 
     @Bean
+    EnrollCodes enrollCodes(Registry registry) {
+        return new EnrollCodes(registry, System::currentTimeMillis);
+    }
+
+    @Bean
     EnrollService enrollService(Registry registry, Issuer issuer) {
         return new EnrollService(registry, issuer, System::currentTimeMillis);
     }

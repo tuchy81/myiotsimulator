@@ -2,6 +2,8 @@
 Usage of enroll:
   -cert-check-interval duration
     	agent.yaml intervals.certCheck (기본 24h)
+  -code string
+    	등록 코드 (사이트 콘솔이 발급한 8자. 비우면 묻는다)
   -dev
     	개발 모드 (default true)
   -edge string
@@ -24,6 +26,8 @@ Usage of enroll:
     	Harbor 미러 주소 (host[:port])
   -root string
     	경로 접두 디렉터리 (시험용)
+  -site string
+    	사이트 주소 (등록 코드와 같이 쓴다. IP 또는 이름, 포트 기본 8443. 비우면 /etc/iiot/site, 없으면 묻는다)
   -sync-interval duration
     	agent.yaml intervals.sync (기본 5m)
   -token string

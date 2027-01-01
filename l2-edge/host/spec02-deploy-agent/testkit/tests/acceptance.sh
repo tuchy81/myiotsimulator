@@ -304,6 +304,20 @@ check "S2-19 꾸러미 토큰이 디스크·로그에 없다" eq "$(E sh -c 'gre
 check "unenroll --purge --yes (다른 루트) → 0, 인증서 삭제" eq "$(rc_of docker exec "$CT" iiot-agent --root /tmp/p13 unenroll --purge --yes) $(E sh -c 'ls /tmp/p13/etc/iiot/certs/edge.crt 2>/dev/null | wc -l')" "0 0"
 check "다른 루트 unenroll 이 본 엣지 컨테이너를 건드리지 않는다" agent status
 
+echo "== 등록 코드 (enroll --site + 코드, 다른 루트, 첫 동기화 없이) =="
+est_admin() { curl -fsS --cacert "$ROOT_PKI/ca.crt" -X POST "https://localhost:8444/admin/$1" >/dev/null; }
+est_admin "reset?edge=WELD-EDGE-013"
+est_admin "codes?code=K7QF-2M9P&edge=WELD-EDGE-013&groupId=HHI-D01-P03&registry=$REG&ra=$RA&raCaSha256=$CASHA"
+for d in p14 p15; do E sh -c "rm -rf /tmp/$d && mkdir -p /tmp/$d/etc/iiot/trust && cp /etc/iiot/trust/* /tmp/$d/etc/iiot/trust/ && echo '127.0.0.1 localhost' > /tmp/$d/etc/hosts"; done
+check "틀린 등록 코드 → 10" eq "$(rc_of sh -c "echo ZZZZ-9999 | docker exec -i $CT iiot-agent --root /tmp/p14 enroll --site est.p03.local --plain-http --no-sync")" 10
+check "틀린 코드로는 아무것도 만들지 않는다" eq "$(E sh -c 'ls /tmp/p14/etc/iiot/agent.yaml /tmp/p14/etc/iiot/certs/edge.crt 2>/dev/null | wc -l')" 0
+check "닿지 않는 사이트 주소 → 12" eq "$(rc_of sh -c "echo K7QF-2M9P | docker exec -i $CT iiot-agent --root /tmp/p14 enroll --site 127.0.0.1:1 --plain-http --no-sync")" 12
+check "등록 코드 (표준 입력, 소문자·줄표 없이) → 0" eq "$(rc_of sh -c "echo k7qf2m9p | docker exec -i $CT iiot-agent --root /tmp/p14 enroll --site est.p03.local --plain-http --health-gate 240s --no-sync")" 0
+check "엣지 ID·주소는 코드로 받은 꾸러미에서 온다" E sh -c "grep -q 'edgeNodeId: WELD-EDGE-013' /tmp/p14/etc/iiot/agent.yaml && grep -q '$RA' /tmp/p14/etc/iiot/agent.yaml && ls /tmp/p14/etc/iiot/certs/edge.crt >/dev/null"
+check "--code 인자는 감사 기록에 *** 로 남는다" eq "$(rc_of docker exec "$CT" iiot-agent --root /tmp/p14 enroll --site est.p03.local --code K7QF-2M9P --plain-http --no-sync) $(E sh -c 'grep -rli k7qf /tmp/p14/var/log 2>/dev/null | wc -l')" "0 0"
+check "인증서가 나간 엣지의 코드는 다시 못 쓴다 → 12 (409)" eq "$(rc_of sh -c "echo K7QF-2M9P | docker exec -i $CT iiot-agent --root /tmp/p15 enroll --site est.p03.local --plain-http --no-sync")" 12
+check "unenroll --purge --yes (코드로 등록한 루트) → 0" eq "$(rc_of docker exec "$CT" iiot-agent --root /tmp/p14 unenroll --purge --yes)" 0
+
 echo "== S0-20·S0-21 공용 시험 벡터 (Go 단위 시험이 통과시킨다: internal/edgeconfig, internal/connschema) =="
 check "migrate-config: v1 → v2 (종료 0)" eq "$(rc_of "$KIT" bundlectl migrate-config --file /configs/v1/edge-config-v1.yaml)" 0
 check "migrate-config 결과에 commandLinks·addr" eq "$(grep -c -e '^commandLinks:' -e 'addr:' /tmp/s2-out.txt)" 2
