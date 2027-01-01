@@ -32,7 +32,7 @@ integration/edges.sh ui WELD-EDGE-013       # 엣지 대시보드
 | `shared/spec00-contract/` | 빌드 산출물 | 계약 2.0 라이브러리 `iiot-contract`(토픽, ID, 페이로드, Sparkplug 코덱, 명령 JWS, 엣지 설정 v2 검증·v1 변환, 커넥터 스키마 프로파일, 팩 매니페스트, 번들 정책 R1–R13), 수집 SPI 2, 명령 링크 SPI 1, JSON 스키마, 공용 시험 벡터 | 구현 사양서 §2 |
 | `shared/dev-pki/` | 개발 전용 | 개발 CA, 모든 파트의 인증서, 명령·번들·드라이버 서명 키 | 구현 사양서 §1.5 |
 | `l1-equipment/spec01-equipment-simulator/` | L0–L1 설비 대역 | 가상 PLC, 프로토콜 서버 SPI(OPC UA·Modbus·demo), 명령 영역, 장애 주입, 시나리오, 조작 화면 | [README](l1-equipment/spec01-equipment-simulator/README.md) |
-| `l2-edge/host/spec02-deploy-agent/` | L2 엣지 호스트 | C15 배포 에이전트 `iiot-agent` 2.1.0 (Go: 등록 꾸러미, preflight, 팩 검증·렌더링·롤백, 로컬 버스 엣지별 계정, 대시보드 `ui`), `bundlectl`, 시험 키트 | [README](l2-edge/host/spec02-deploy-agent/README.md) |
+| `l2-edge/host/spec02-deploy-agent/` | L2 엣지 호스트 | C15 배포 에이전트 `iiot-agent` 2.1.0 (Go: 등록 코드, preflight, 팩 검증·렌더링·롤백, 로컬 버스 엣지별 계정, 대시보드 `ui`), `bundlectl`, 시험 키트 | [README](l2-edge/host/spec02-deploy-agent/README.md) |
 | `l2-edge/containers/spec03-edge-runtime/` | L2 엣지 컨테이너 | C01 수집 호스트 3.0.0 + 수집 드라이버 팩, C02 로컬 버스, C03 업링크·저널, C04 명령 에이전트 3.0.0 + 명령 링크 팩, C05 헬스·섀도, 드라이버·명령 링크 SDK, 공통 배포 번들 3.1.0 | [README](l2-edge/containers/spec03-edge-runtime/README.md) |
 | `l35-dmz/spec04-site-stack/` | L3.5 DMZ | C06 브로커 설정, C07 브리지(이중화 선택), C20 인증서 등록 프록시, C08 예외 어댑터, 사이트 콘솔 D1–D11, `iiot-site edge`, 엣지 스텁 | [README](l35-dmz/spec04-site-stack/README.md) |
 | `l4-it/spec05-kafka-area/` | L4 사업부 IT | Kafka(KRaft), 토픽·ACL 카탈로그, Kafka 콘솔 K1–K10, 시험 키트(`jid-check` 포함) | [README](l4-it/spec05-kafka-area/README.md) |

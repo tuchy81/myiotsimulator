@@ -3,7 +3,7 @@
 #   ./iiot-site install -f site.yaml [--dev] [--stubs] [--no-build]
 #   ./iiot-site render  -f site.yaml [--dev]        설정만 만든다 (.render/)
 #   ./iiot-site status | logs [서비스] | down [-v]
-#   ./iiot-site edge <add|config put|config migrate|validate|publish|pack|list|show|revoke|reissue|remove> …   콘솔 REST로 엣지 관리 (edge -h)
+#   ./iiot-site edge <add|config put|config migrate|validate|publish|code|list|show|revoke|reissue|remove> …   콘솔 REST로 엣지 관리 (edge -h)
 #   ./iiot-site cmdlink <list|show NAME> [--json]    명령 링크 팩 카탈로그 (D11). 수집 드라이버는 edge driver list|show
 #
 #   --dev     개발 설치: ra.mode: dev(내장 개발 CA) 허용, 개발 PKI(shared/dev-pki/out)와 개발용 비밀값·계정(admin/admin 등)을 쓰고,

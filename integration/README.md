@@ -75,7 +75,7 @@ docker kill -s KILL iiot-site-bridge-1
 
 ```bash
 integration/edges.sh stop-direct                 # up.sh 의 직접 실행 WELD-EDGE-012 를 내림 (같은 ID 충돌·메모리)
-integration/edges.sh up WELD-EDGE-013            # 쌍 생성 → 콘솔 등록·설정 게시 → 등록 코드 → enroll --site (IIOT_ENROLL=pack 이면 꾸러미)
+integration/edges.sh up WELD-EDGE-013            # 쌍 생성 → 콘솔 등록·설정 게시 → 등록 코드 → enroll --site
 integration/edges.sh ls                          # 쌍 목록, 상태, 설비망 주소, 시뮬레이터 화면 포트
 integration/edges.sh ui WELD-EDGE-013            # 대시보드 (iiot-agent ui)
 integration/edges.sh status|sync|renew|ps WELD-EDGE-013
@@ -93,7 +93,7 @@ integration/edges.sh up-many WELD 13 15          # WELD-EDGE-013..015 (메모리
 - 드라이버 하나 더 붙이기(예: `demo`): 콘솔 D4 또는 `iiot-site edge config put`으로 `drivers`와 장치를 더해 게시 → `edges.sh sync EDGE`. 그 드라이버 컨테이너만 생기고 다른 컨테이너는 재시작하지 않는다 (로컬 버스는 SIGHUP). 자세한 순서는 [driver-developer-guide](../docs/guides/driver-developer-guide.md) ② "4. 엣지 쌍에서 확인".
 - 허브 C13 초기 바인딩은 `WELD-EDGE-012`/`PLC-03`만 매핑한다. 쌍의 값은 `iiot.unmapped`로 가고, C13에 바인딩을 등록하면 자동 재처리된다.
 
-확인된 것 (2026-12-31, 계약 2.0): 쌍 `WELD-EDGE-013` 꾸러미 등록, 번들 3.0.0 + 수집 `opcua` + 명령 링크 `opcua`로 명령 `VERIFIED`, `demo` 드라이버 무재시작 추가, 스키마 위반 설정의 콘솔·C15 거부, 콘솔의 v1 설정 변환. 2쌍 이상(`up-many`)과 `stop`/`start` 뒤 유실 0 판정은 아직 돌리지 않았다.
+확인된 것 (2026-12-31, 계약 2.0): 쌍 `WELD-EDGE-013` 꾸러미 등록(꾸러미 방식은 2027-01-02에 없앰), 번들 3.0.0 + 수집 `opcua` + 명령 링크 `opcua`로 명령 `VERIFIED`, `demo` 드라이버 무재시작 추가, 스키마 위반 설정의 콘솔·C15 거부, 콘솔의 v1 설정 변환. 2쌍 이상(`up-many`)과 `stop`/`start` 뒤 유실 0 판정은 아직 돌리지 않았다.
 
 ## 단일 엣지 호스트 방식: `up-agent.sh` (예전 경로)
 

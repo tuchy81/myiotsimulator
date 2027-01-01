@@ -40,7 +40,7 @@ ra:
   tokenTtlHours: 24
 registry:
   upstream: harbor.hd.local
-# 엣지가 실제로 쓰는 주소 (등록 꾸러미 B14 (2)에 그대로 들어간다. 개발은 포트 포함). 없으면 콘솔 기본값(REGISTRY_REF_HOST, EST_URL).
+# 엣지가 실제로 쓰는 주소 (엣지가 등록 코드를 내고 받는 등록 정보 B14 (2)에 그대로 들어간다. 개발은 포트 포함). 없으면 콘솔 기본값(REGISTRY_REF_HOST, EST_URL).
 # site 가 문자열이라 그 아래에 둘 수 없어 최상위 키로 둔다.
 edgeEndpoints:
   registry: harbor.p03.local:5000

@@ -58,7 +58,7 @@ func TestEnrollWithCode(t *testing.T) {
 	if p.EdgeNodeID != edge || p.Token == "" || p.RA != e.estURL {
 		t.Fatalf("pack: %s", p)
 	}
-	already, checks, err := e.a.EnrollWithPack(ctx, p, "-", EnrollOpts{PlainHTTP: true, HealthGateSeconds: 1})
+	already, checks, err := e.a.EnrollWithPack(ctx, p, EnrollOpts{PlainHTTP: true, HealthGateSeconds: 1})
 	if err != nil || already {
 		t.Fatalf("enroll: already=%v err=%v\n%s", already, err, PreflightText(checks))
 	}

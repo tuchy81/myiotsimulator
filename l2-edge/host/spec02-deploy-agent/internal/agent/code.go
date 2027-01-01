@@ -23,8 +23,8 @@ import (
 // ---- 등록 코드 (짧은 임시 번호) ----
 //
 // 사이트 콘솔이 엣지마다 8자 코드("K7QF-2M9P")를 발급한다. 엣지에서는 사이트 주소와 그 코드만 넣는다:
-// 에이전트가 등록 프록시(C20)에 코드를 내고 등록 꾸러미(주소·RA CA 지문·hosts·1회용 토큰)를 받아
-// enroll --pack 과 같은 길로 등록한다. 꾸러미는 메모리에서만 쓴다.
+// 에이전트가 등록 프록시(C20)에 코드를 내고 등록 정보(주소·RA CA 지문·hosts·1회용 토큰)를 받아
+// 그대로 등록한다. 등록 정보는 메모리에서만 쓴다.
 
 // EnrollPackPath 는 C20 의 코드 교환 경로다 (POST, 본문 {"code":"…"}).
 const EnrollPackPath = "/.well-known/iiot/enroll-pack"
@@ -83,11 +83,11 @@ func NormalizeSite(site string) (string, error) {
 	return "https://" + net.JoinHostPort(u.Hostname(), port), nil
 }
 
-// FetchPack 은 등록 코드를 사이트의 등록 프록시에 내고 등록 꾸러미를 받는다.
+// FetchPack 은 등록 코드를 사이트의 등록 프록시에 내고 등록 정보를 받는다.
 //
 // 이 시점에는 이름 풀이(hosts)가 아직 없어 IP 로 붙는 일이 많다. 그래서 서버 인증서는 이름 대신
 // ① 골든 이미지의 신뢰 앵커(ca-roots.pem)로 이어지는 서버 인증서인지 TLS 연결 때 보고(아니면 코드를 보내지 않는다),
-// ② 받은 꾸러미의 RA 이름이 그 인증서의 이름과 맞는지 본다. 그 뒤 실제 등록은 RA 이름으로 다시 붙어 평소대로 검증한다.
+// ② 받은 등록 정보의 RA 이름이 그 인증서의 이름과 맞는지 본다. 그 뒤 실제 등록은 RA 이름으로 다시 붙어 평소대로 검증한다.
 // 종료 코드: 10 코드 오류(틀림·만료·사용됨), 12 사이트 불가·인증서 문제·이미 유효한 인증서, 24 오답 횟수 제한.
 func (a *Agent) FetchPack(ctx context.Context, site, code string) (*EnrollPack, error) {
 	base, err := NormalizeSite(site)
@@ -102,7 +102,7 @@ func (a *Agent) FetchPack(ctx context.Context, site, code string) (*EnrollPack, 
 		return nil, exitErr(ExitPreflight, "%v", err)
 	}
 	var leaf *x509.Certificate
-	tc := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: true, // 이름은 아래에서 꾸러미의 RA 이름으로 본다. 체인은 여기서 본다
+	tc := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: true, // 이름은 아래에서 등록 정보의 RA 이름으로 본다. 체인은 여기서 본다
 		VerifyConnection: func(cs tls.ConnectionState) error {
 			if len(cs.PeerCertificates) == 0 {
 				return errors.New("서버 인증서가 없다")
@@ -158,13 +158,13 @@ func (a *Agent) FetchPack(ctx context.Context, site, code string) (*EnrollPack, 
 		}
 		return nil, exitErr(ExitRateLimit, "%s", msg)
 	case http.StatusNotFound:
-		return nil, exitErr(ExitPKI, "사이트 %s 가 등록 코드를 받지 않는다 (HTTP 404). 사이트 스택이 예전 버전이면 등록 꾸러미(enroll --pack)를 쓴다", base)
+		return nil, exitErr(ExitPKI, "사이트 %s 가 등록 코드를 받지 않는다 (HTTP 404). 사이트 주소가 맞는지, 사이트 스택이 등록 코드를 지원하는 버전인지 본다", base)
 	default:
 		return nil, exitErr(ExitPKI, "사이트 %s 가 코드를 처리하지 못했다 (HTTP %d). 잠시 뒤 다시 시도한다", base, resp.StatusCode)
 	}
 	var p EnrollPack
 	if err := json.Unmarshal(bytes.TrimSpace(b), &p); err != nil {
-		return nil, exitErr(ExitPKI, "사이트의 응답이 등록 꾸러미가 아니다")
+		return nil, exitErr(ExitPKI, "사이트의 응답이 등록 정보가 아니다")
 	}
 	if err := p.Validate(a.Now()); err != nil {
 		return nil, err
@@ -173,7 +173,7 @@ func (a *Agent) FetchPack(ctx context.Context, site, code string) (*EnrollPack, 
 		return nil, exitErr(ExitPKI, "서버 인증서를 확인하지 못했다")
 	}
 	if err := leaf.VerifyHostname(hostOf(p.RA)); err != nil {
-		return nil, exitErr(ExitPKI, "코드를 받은 서버(%s)의 인증서가 꾸러미의 RA 이름 %s 와 맞지 않는다. 등록을 중단한다", base, hostOf(p.RA))
+		return nil, exitErr(ExitPKI, "코드를 받은 서버(%s)의 인증서가 등록 정보의 RA 이름 %s 와 맞지 않는다. 등록을 중단한다", base, hostOf(p.RA))
 	}
 	return &p, nil
 }

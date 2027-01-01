@@ -5,15 +5,15 @@
 [2m(종료 코드 10)[0m
 
 [32m#[0m sudo iiot-agent enroll --site est.p03.local
-[0m등록 코드: GG9F-Z6V5[0m
+[0m등록 코드: G88J-3RDW[0m
 [0m사이트 est.p03.local 에서 등록 정보를 받는다…[0m
 [0m등록 정보: edge=WELD-EDGE-014 group=HHI-D01-P03 registry=harbor.p03.local:5000 ra=https://est.p03.local:8443 raCaSha25[0m
-[0m6=73198aab7e69… hosts=0 expiresAt=2027-01-02T08:45:08Z[0m
-[0m2027/01/01 08:45:11 인증서 발급 완료: CN=WELD-EDGE-014, 만료 2028-01-01T08:45:11Z[0m
-[0m2027/01/01 08:45:11 상태: SYNCING[0m
-[0m2027/01/01 08:45:12 driver opcua 2.0.1 (ec7dd01) 를 풀었다[0m
-[0m2027/01/01 08:45:12 command link opcua 2.0.1 (07773c0) 를 풀었다[0m
-[0m2027/01/01 08:45:12 변경 요약:[0m
+[0m6=73198aab7e69… hosts=0 expiresAt=2027-01-02T15:57:02Z[0m
+[0m2027/01/01 15:57:04 인증서 발급 완료: CN=WELD-EDGE-014, 만료 2028-01-01T15:57:04Z[0m
+[0m2027/01/01 15:57:04 상태: SYNCING[0m
+[0m2027/01/01 15:57:05 driver opcua 2.0.1 (ec7dd01) 를 풀었다[0m
+[0m2027/01/01 15:57:06 command link opcua 2.0.1 (07773c0) 를 풀었다[0m
+[0m2027/01/01 15:57:06 변경 요약:[0m
 [0m  공통 번들          (없음) → 3.1.0 (cb8595c)[0m
 [0m  엣지 설정          - → c1969e4[0m
 [0m  프로파일 추가        core, cmd[0m
@@ -21,18 +21,18 @@
 [0m  명령 링크 추가       opcua@2.0.1[0m
 [0m  바뀐 장치          PLC-03[0m
 [0m  다시 만들 서비스      (번들의 바뀐 서비스 전부)[0m
-[0m2027/01/01 08:45:12 적용 시작: deployRev=sha256:cb8595ca9858 configRev=sha256:c1969e422369 drivers=opcua=sha256:ec7dd0[0m
+[0m2027/01/01 15:57:06 적용 시작: deployRev=sha256:cb8595ca9858 configRev=sha256:c1969e422369 drivers=opcua=sha256:ec7dd0[0m
 [0m1363f5f6151541fd06a1109638d0d9ee821836270497a38cdc9070e071[0m
-[0m2027/01/01 08:45:43 상태: RUNNING[0m
-[0m2027/01/01 08:45:43 적용 완료: deployRev=sha256:cb8595ca9858 configRev=sha256:c1969e422369[0m
+[0m2027/01/01 15:57:37 상태: RUNNING[0m
+[0m2027/01/01 15:57:37 적용 완료: deployRev=sha256:cb8595ca9858 configRev=sha256:c1969e422369[0m
 [0mSKIP  tpm       --dev: TPM 대신 PEM 파일 키를 쓴다[0m
 [0mPASS  docker    Docker 27.5.1[0m
 [0mPASS  compose   Compose 2.33.0[0m
-[0mPASS  buffer    여유 820.0GiB[0m
+[0mPASS  buffer    여유 819.0GiB[0m
 [0mPASS  trust     cosign.pub, ca-roots.pem, raCaSha256 일치[0m
 [0mPASS  dns       est.p03.local, harbor.p03.local[0m
 [0mPASS  ra        https://est.p03.local:8443 cacerts 검증 통과[0m
-[0mPASS  clock     RA 대비 -0.4초[0m
+[0mPASS  clock     RA 대비 +0.2초[0m
 [0mPASS  registry  harbor.p03.local:5000[0m
 [0mPASS  nic       eth0, eth1[0m
 [0mPASS  inbound   외부 주소에서 LISTEN 하는 TCP 포트 없음[0m
@@ -44,23 +44,23 @@
 [0mdeployRev      sha256:cb8595ca9858cc9f13d2a46915678ebb007c9e9258c77ebbbfed69a61463af47[0m
 [0mconfigRev      sha256:c1969e422369e7f428a2306c8700289415c2ef741dd18d53ccf193cb651ec78a[0m
 [0mring           ring-25[0m
-[0mcertificate    364 days left (until 2028-01-01T08:45:11Z), renew failures 0[0m
-[0mlastSync       2027-01-01T08:45:11Z[0m
+[0mcertificate    364 days left (until 2028-01-01T15:57:04Z), renew failures 0[0m
+[0mlastSync       2027-01-01T15:57:04Z[0m
 [0mlastApply      ok sha256:cb8595ca9858cc9f13d2a46915678ebb007c9e9258c77ebbbfed69a61463af47[0m
 [0mcontainer      health               running    healthy    restarts=0[0m
 [0mcontainer      uplink               running    healthy    restarts=0[0m
-[0mcontainer      collector-opcua      running    healthy    restarts=0[0m
 [0mcontainer      cmd                  running    healthy    restarts=0[0m
+[0mcontainer      collector-opcua      running    healthy    restarts=0[0m
 [0mcontainer      localbus             running    healthy    restarts=0[0m
-[0mcertSerial     4A:84:7B:71:72:C6:DB:77:C3:3E:A8:11:3C:4D:59:F6[0m
+[0mcertSerial     0A:AF:F5:FB:2D:52:A9:DB:80:95:1C:80:5A:0C:2E:3A[0m
 [0mbundle         3.1.0[0m
 [0mdrivers        opcua=sha256:ec7dd01363f5f6151541fd06a1109638d0d9ee821836270497a38cdc9070e071[0m
 [0mcmdlinks       opcua=sha256:07773c0e7181304ab2b4b4ee59cc7340745d8b8635cb5ba23716bdcc66847fa7[0m
-[0msyncResult     08:45:43 ok (auto)[0m
-[0mnextSync       08:50:43[0m
+[0msyncResult     15:57:37 ok (auto)[0m
+[0mnextSync       16:02:37[0m
 [0mcmdSwitch      disabled[0m
 [0mjournal        LIVE backlog=0 remainH=9999.0 broker=connected[0m
 [0mdevice         PLC-03       opcua    connected    tags=4/4 rate=1.4 err=0[0m
-[0mlastLocalOp    2027-01-01T08:45:43Z root enroll ok[0m
+[0mlastLocalOp    2027-01-01T15:57:37Z root enroll ok[0m
 [2m(종료 코드 0)[0m
 

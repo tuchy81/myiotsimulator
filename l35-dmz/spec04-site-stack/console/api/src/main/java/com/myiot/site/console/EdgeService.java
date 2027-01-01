@@ -189,33 +189,24 @@ public class EdgeService {
         return r;
     }
 
-    // ---- 등록 꾸러미 (B14 (2), INTERFACES §5) ----
-
-    /** 새 토큰을 발급해 꾸러미로 돌려준다. 토큰 원문은 이 응답에서 한 번만 나간다. */
-    public Map<String, Object> pack(String edge, String actor) {
-        Map<String, Object> e = require(edge);
-        String ca = EnrollPacks.caSha256(Path.of(props.est().caCert()));
-        EnrollPacks.Endpoints ep = EnrollPacks.endpoints(Path.of(props.siteFile()), props.registry().refHost(), props.est().url());
-        Map<String, Object> t = issueToken(edge, actor);
-        AuditService.detail(edge, "enroll pack issued token id=" + t.get("id") + " registry=" + ep.registry() + " ra=" + ep.ra());
-        return EnrollPacks.build(edge, (String) e.get("groupId"), ep, ca, (String) t.get("token"), (Long) t.get("expiresAt"));
-    }
+    // ---- 재발급 ----
 
     /**
-     * 재발급 (B14 (4)(6)): 살아 있는 인증서를 모두 폐기(→ 세션 종료·접속 금지)한 뒤 새 꾸러미. 로컬 인증서가 없는 엣지도 409 없이 받는다.
-     * 접속 금지는 새 꾸러미의 토큰 등록(simpleenroll)으로 인증서가 발급되면 {@link Revocation#sweep()}이 푼다 (갱신으로는 풀리지 않는다). 응답의 revoked는 컨트롤러가 헤더로 옮긴다.
+     * 재발급 (B14 (4)(6)): 살아 있는 인증서를 모두 폐기(→ 세션 종료·접속 금지)한 뒤 새 등록 코드. 로컬 인증서가 없는 엣지도 409 없이 받는다.
+     * 접속 금지는 새 코드로 등록(simpleenroll)해 인증서가 발급되면 {@link Revocation#sweep()}이 푼다 (갱신으로는 풀리지 않는다).
      */
     public Reissue reissue(String edge, String actor) {
-        require(edge);
-        EnrollPacks.caSha256(Path.of(props.est().caCert())); // 꾸러미를 못 만들 상황이면 폐기 전에 멈춘다
+        Map<String, Object> e = require(edge);
+        if ("DISABLED".equals(e.get("status"))) throw new IllegalArgumentException("비활성 엣지는 재발급할 수 없습니다");
+        EnrollPacks.caSha256(Path.of(props.est().caCert())); // 등록 정보를 못 만들 상황이면 폐기 전에 멈춘다
         Map<String, Object> r = revocation.revokeEdge(edge, "reissue by " + actor, actor);
-        Map<String, Object> pack = pack(edge, actor);
-        AuditService.detail(edge, "reissue; revoked certs " + r.get("revoked") + " banned=" + r.get("banned") + " kicked=" + r.get("kicked") + "; new pack issued");
+        Map<String, Object> code = issueCode(edge, actor);
+        AuditService.detail(edge, "reissue; revoked certs " + r.get("revoked") + " banned=" + r.get("banned") + " kicked=" + r.get("kicked") + "; new enroll code id=" + code.get("id"));
         @SuppressWarnings("unchecked") List<String> revoked = (List<String>) r.get("revoked");
-        return new Reissue(pack, revoked);
+        return new Reissue(code, revoked);
     }
 
-    public record Reissue(Map<String, Object> pack, List<String> revoked) {}
+    public record Reissue(Map<String, Object> code, List<String> revoked) {}
 
     // ---- 등록 코드 (짧은 임시 번호) ----
 
@@ -251,6 +242,7 @@ public class EdgeService {
         m.put("code", Tokens.formatCode(code));
         m.put("site", site);
         m.put("command", "sudo iiot-agent enroll --site " + site);
+        m.put("reenrollCommand", "sudo iiot-agent reenroll --site " + site);
         m.put("expiresAt", expires);
         return m;
     }
@@ -272,7 +264,7 @@ public class EdgeService {
 
     // ---- 토큰 ----
 
-    /** 토큰 원문은 이 응답에서 한 번만 나간다. */
+    /** 1회용 토큰. 사후 점검 스텁(PostflightStub)만 쓴다: 엣지는 등록 코드를 내고 C20이 토큰을 만든다. */
     public Map<String, Object> issueToken(String edge, String actor) {
         Map<String, Object> e = require(edge);
         if ("DISABLED".equals(e.get("status"))) throw new IllegalArgumentException("비활성 엣지에는 토큰을 발급할 수 없습니다");

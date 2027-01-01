@@ -1099,7 +1099,7 @@ func renderHelp(root bool, w, h int, p painter) []string {
 	row("u", "저널·업링크 상세")
 	row("c", "명령 화면 (로컬 명령 스위치, 처리 현황, 명령 링크)")
 	row("a", "에이전트(데몬) 로그")
-	row("d", "진단 파일 만들기 (꾸러미·토큰·키는 넣지 않는다)")
+	row("d", "진단 파일 만들기 (토큰·키는 넣지 않는다)")
 	row("L", "한국어 / English 전환")
 	row("Esc", "뒤로")
 	row("q", "끝내기")

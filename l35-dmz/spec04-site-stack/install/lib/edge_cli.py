@@ -12,10 +12,9 @@
   iiot-site cmdlink list [--json] | show NAME [--json]      명령 링크 팩 카탈로그 (D11, iiot/edge-cmdlink/*)
   iiot-site edge driver list [--json] | show NAME [--json]  수집 드라이버 팩 카탈로그 (D11, iiot/edge-driver/*)
   iiot-site edge code EDGE                                  등록 코드(8자 임시 번호). 엣지에서: sudo iiot-agent enroll --site 주소 → 코드 입력
-  iiot-site edge pack EDGE [-o FILE]                        등록 꾸러미(새 토큰). -o 없으면 표준 출력 → iiot-agent enroll --pack -
   iiot-site edge list [--json] | show EDGE [--json]
   iiot-site edge revoke EDGE [--reason TEXT]                인증서 전부 폐기 + 브로커 세션 종료·접속 금지
-  iiot-site edge reissue EDGE [-o FILE]                     폐기 + 새 꾸러미를 한 번에 (디스크 교체·키 유출 의심)
+  iiot-site edge reissue EDGE                               폐기 + 새 등록 코드를 한 번에 (디스크 교체·키 유출 의심). 엣지에서: sudo iiot-agent reenroll --site 주소
   iiot-site edge remove EDGE [--yes]                        등록 삭제 (admin). 살아 있는 인증서도 폐기한다
 
 역할: 변경은 operator 이상, remove는 admin (콘솔과 같다). 감사 기록은 콘솔이 남긴다.
@@ -132,24 +131,6 @@ def ep(edge):
 
 def fmt_ts(ms):
     return "-" if not ms else time.strftime("%Y-%m-%d %H:%M", time.localtime(ms / 1000))
-
-
-def write_secret(path, text):
-    """꾸러미에는 토큰이 들어 있다: 권한 600으로 쓴다 (B14 (2))."""
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(text)
-
-
-def emit_pack(pack, out):
-    text = json.dumps(pack, ensure_ascii=False, indent=2) + "\n"
-    if out and out != "-":
-        write_secret(out, text)
-        print(f"등록 꾸러미를 {out} 에 썼습니다 (권한 600). 만료 {fmt_ts(pack.get('expiresAt'))}, 1회용", file=sys.stderr)
-        print(f"엣지에서: sudo iiot-agent enroll --pack - < {out}   (등록 뒤 파일을 지우세요)", file=sys.stderr)
-    else:
-        sys.stdout.write(text)
-        print(f"[iiot-site] 토큰은 지금 한 번만 나옵니다. 만료 {fmt_ts(pack.get('expiresAt'))}", file=sys.stderr)
 
 
 def print_validation(v):
@@ -321,15 +302,12 @@ def cmd(args, c):
         print(f"엣지에서:  {r.get('command')}   → 물으면 코드를 입력")
         print("[iiot-site] 코드는 지금 한 번만 나옵니다. 인증서가 발급되면 닫히고, 그 전에는 5번까지 다시 쓸 수 있습니다", file=sys.stderr)
         return 0
-    if a == "pack":
-        r, _ = c.call("POST", ep(args.edge) + "/pack")
-        emit_pack(r, args.out)
-        return 0
     if a == "reissue":
-        r, h = c.call("POST", ep(args.edge) + "/reissue")
-        revoked = next((v for k, v in h.items() if k.lower() == "x-revoked-serials"), "")
-        print(f"폐기한 인증서: {revoked or '없음'} — 브로커 세션 종료·접속 금지 (이 꾸러미로 등록해 새 인증서가 발급되면 자동 해제. 갱신으로는 풀리지 않는다)", file=sys.stderr)
-        emit_pack(r, args.out)
+        r, _ = c.call("POST", ep(args.edge) + "/reissue")
+        print(f"폐기한 인증서: {', '.join(r.get('revoked') or []) or '없음'} — 브로커 세션 종료·접속 금지 (새 코드로 등록해 새 인증서가 발급되면 자동 해제. 갱신으로는 풀리지 않는다)", file=sys.stderr)
+        print(f"등록 코드  {r.get('code')}   (엣지 {r.get('edgeNodeId')}, 만료 {fmt_ts(r.get('expiresAt'))})")
+        print(f"엣지에서:  {r.get('reenrollCommand')}   → 물으면 코드를 입력")
+        print("[iiot-site] 코드는 지금 한 번만 나옵니다", file=sys.stderr)
         return 0
     if a == "revoke":
         r, _ = c.call("POST", ep(args.edge) + "/revoke", {"reason": args.reason})
@@ -416,8 +394,7 @@ def parser():
     x = s.add_parser("validate"); x.add_argument("edge"); x.add_argument("-f", "--file")
     x = s.add_parser("publish"); x.add_argument("edge")
     x = s.add_parser("code"); x.add_argument("edge")
-    x = s.add_parser("pack"); x.add_argument("edge"); x.add_argument("-o", "--out")
-    x = s.add_parser("reissue"); x.add_argument("edge"); x.add_argument("-o", "--out")
+    x = s.add_parser("reissue"); x.add_argument("edge")
     x = s.add_parser("revoke"); x.add_argument("edge"); x.add_argument("--reason")
     x = s.add_parser("remove"); x.add_argument("edge"); x.add_argument("--yes", action="store_true")
     x = s.add_parser("list"); x.add_argument("--json", action="store_true")

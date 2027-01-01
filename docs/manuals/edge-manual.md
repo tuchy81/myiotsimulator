@@ -123,7 +123,7 @@
 - 파티션 예(256GB): `/` 30GB, `/var/lib/docker` 40GB, `/var/lib/iiot/buffer` 100GB(저널 전용), `/opt/iiot` 10GB, `/etc/iiot` 1GB.
 - 신뢰 앵커 `/etc/iiot/trust/cosign.pub`, `ca-roots.pem`을 이미지에 넣는다. 번들은 이 두 파일을 바꾸지 못한다.
 - `iiot-agent.service`를 켜 둔다. 등록 전에는 대기만 한다.
-- 방화벽(`nftables.conf`)은 INPUT 기본 거부. `preflight`의 `inbound` 항목이 이것을 본다.
+- 방화벽(`nftables.conf`)은 INPUT 기본 거부. 사전 점검의 `inbound` 항목이 이것을 본다.
 
 > 주의: 운영 빌드(deb, `-tags prod`)에는 아직 TPM 키 공급자가 없어 등록이 멈춘다(종료 12). 지금 등록할 수 있는 것은 개발 빌드(`--dev`, PEM 파일 키)뿐이다. `--dev`로 등록한 엣지(`agent.yaml`의 `dev: true`)는 `--dev` 없이 실행되지 않는다.
 
@@ -131,49 +131,40 @@
 
 1. 사이트 콘솔 D4에서 엣지를 등록하고 엣지 설정을 작성·검증·게시한다 ([사이트 브로커 매뉴얼](site-broker-manual.md)).
 2. **`등록 코드`** 를 누르면 8자 임시 번호(예: `K7QF-2M9P`)와 엣지에서 넣을 사이트 주소가 **한 번만** 나온다. 현장에는 이 둘만 전하면 된다 (2.4 절). 코드는 24시간 뒤 만료되고, 인증서가 발급되면 닫힌다.
-3. 코드를 쓸 수 없을 때(사이트 스택이 예전 버전, 파일로 넘겨야 할 때)는 `등록 꾸러미`를 쓴다. 누르면 JSON 한 덩어리가 **한 번만** 나온다. 1회용이고 24시간 뒤 만료된다. 담긴 값(`EnrollPack`):
 
-| 필드 | 뜻 |
-|---|---|
-| `v` | 꾸러미 형식 버전 |
-| `edgeNodeId`, `groupId` | 엣지 ID, 사이트(그룹) ID |
-| `registry`, `ra` | 레지스트리 미러 `host:port`, 등록 프록시 URL |
-| `raCaSha256` | RA CA 인증서 DER의 SHA-256. 엣지가 `/etc/iiot/trust/ca-roots.pem`과 대조한다 (불일치 30, 토큰을 쓰기 전에 멈춤) |
-| `hosts` | (있으면) `/etc/hosts` 관리 구역에 넣을 이름·주소 |
-| `token`, `expiresAt` | 1회용 등록 토큰과 만료 시각 |
+- 등록 방법은 등록 코드 하나뿐이다. 예전의 등록 꾸러미(JSON 파일)와 토큰 직접 입력은 없앴다.
+- 사람이 전하는 비밀은 이 코드뿐이다. 엣지 ID, 레지스트리·RA 주소, RA CA 지문, `hosts`, 1회용 토큰은 에이전트가 코드를 내고 사이트에서 직접 받는다(메모리에서만 쓴다). 개인키는 엣지에서 만들고 밖으로 나가지 않는다.
+- 코드·토큰은 엣지의 디스크·로그·감사 기록에 남지 않는다.
 
-- 꾸러미에는 토큰이 들어 있다. 메신저·메일 본문에 남기지 않는다. 엣지는 꾸러미를 표준 입력이나 파일로만 받고, 파일이면 인증서를 받은 직후 지운다. 토큰은 디스크·로그·감사 기록에 남지 않는다.
-- 사람이 들고 이동하는 비밀은 이 토큰뿐이다. 개인키는 엣지에서 만들고 밖으로 나가지 않는다.
+### 2.3 사전 점검 (등록이 스스로 한다)
 
-### 2.3 사전 점검 `preflight` (현장 설치 담당)
-
-등록 전에 꾸러미를 넣고 점검한다. 꾸러미가 있으면 DNS·RA·`raCaSha256`까지 본다.
-
-```bash
-sudo iiot-agent preflight --pack /media/usb/WELD-EDGE-013.pack.json   # 또는 --pack - (표준 입력)
-sudo iiot-agent preflight --json                                      # 기계가 읽을 형식
-```
-
-![iiot-agent preflight (등록된 개발 엣지에서 실행)](img/edge/cli-preflight.png)
+`enroll`은 인증서를 받기 직전에 아래 항목을 스스로 점검하고, FAIL이 하나라도 있으면 아무것도 바꾸지 않고 종료 코드 30으로 멈춘다. **등록 전에 따로 실행할 단계는 없다.** FAIL 줄을 고치고 같은 코드로 `enroll`을 다시 실행하면 된다.
 
 | 항목 | 보는 것 | 실패·경고 기준 |
 |---|---|---|
 | `tpm` | TPM 2.0 | 운영은 FAIL, `--dev`는 SKIP |
 | `docker`, `compose` | Docker 24 이상, Compose v2.20 이상 | 낮으면 FAIL |
 | `buffer` | 저널 파티션 여유 | 20GiB 권장, 1GiB 미만 FAIL (`--dev`는 WARN) |
-| `trust` | `cosign.pub`, `ca-roots.pem`, (꾸러미) `raCaSha256` | 없거나 불일치 FAIL |
-| `dns` | 레지스트리·RA 이름 해석 | 꾸러미 `hosts`에 있으면 통과 |
+| `trust` | `cosign.pub`, `ca-roots.pem`, 사이트가 알려 준 RA CA 지문(`raCaSha256`) | 없거나 불일치 FAIL |
+| `dns` | 레지스트리·RA 이름 해석 | 사이트가 준 `hosts`에 있으면 통과 |
 | `ra` | RA `cacerts`를 신뢰 앵커로 검증 | |
 | `clock` | RA 응답 `Date` 대비 시각 오차 | 60초 넘으면 FAIL, 2초 넘으면 WARN |
 | `registry` | `/v2/`가 200 또는 401 | |
 | `nic` | IPv4 NIC 2개 이상 (상위망·설비망) | `--dev`는 WARN |
 | `inbound` | nftables input policy drop, 아니면 외부 주소 LISTEN 포트 | `--dev`는 WARN |
 
-FAIL이 하나라도 있으면 종료 코드 30이다. 표에서 FAIL 줄을 고치고 다시 실행한다.
+같은 점검을 등록과 상관없이 보고 싶을 때(골든 이미지 확인, 등록 뒤 장애 진단)는 `preflight`를 쓴다. 옵션은 `--json`뿐이다. 등록 전에는 사이트 주소를 모르므로 `dns`·`ra`·`clock`·`registry`가 SKIP으로 나오고, 등록 뒤에는 `agent.yaml`의 주소로 모두 본다.
+
+```bash
+sudo iiot-agent preflight          # 표
+sudo iiot-agent preflight --json   # 기계가 읽을 형식
+```
+
+![iiot-agent preflight (등록된 개발 엣지에서 실행)](img/edge/cli-preflight.png)
 
 ### 2.4 등록 `enroll`
 
-**등록 코드로 (기본)**: 사이트 주소와 코드만 넣는다. 나머지(엣지 ID, 레지스트리·RA 주소, RA CA 지문, `hosts`, 1회용 토큰)는 에이전트가 사이트에서 받아 온다.
+사이트 주소와 등록 코드만 넣는다. 나머지(엣지 ID, 레지스트리·RA 주소, RA CA 지문, `hosts`, 1회용 토큰)는 에이전트가 사이트에서 받아 온다.
 
 ```bash
 sudo iiot-agent enroll --site 10.30.1.10     # 주소는 콘솔의 등록 코드 창에 나온 값 (IP 또는 이름, 포트 기본 8443)
@@ -186,44 +177,28 @@ sudo iiot-agent enroll --site 10.30.1.10     # 주소는 콘솔의 등록 코드
 
 - `--site`를 빼면 주소도 묻는다. `/etc/iiot/site`(주소 한 줄)를 골든 이미지에 넣어 두면 주소는 묻지 않고 코드만 묻는다.
 - 스크립트에서는 `--code K7QF-2M9P`로 줄 수도 있다 (감사 기록에는 `***`로 남는다). 사람이 할 때는 묻는 쪽을 쓴다.
-- 하는 일: 사이트의 등록 프록시(C20)에 TLS로 붙어 서버 인증서가 이 PC의 신뢰 앵커(`ca-roots.pem`)로 이어지는지 확인 → 코드를 내고 등록 꾸러미를 받음(메모리에서만 씀) → 꾸러미의 RA 이름이 그 서버 인증서와 맞는지 확인 → 아래 꾸러미 등록과 같은 순서.
+- 순서: 사이트의 등록 프록시(C20)에 TLS로 붙어 서버 인증서가 이 PC의 신뢰 앵커(`ca-roots.pem`)로 이어지는지 확인 → 코드를 내고 등록 정보를 받음(10·12·24) → 등록 정보의 RA 이름이 그 서버 인증서와 맞는지 확인(12) → `raCaSha256` 대조(30) → `/etc/hosts` 관리 구역(`# BEGIN iiot-agent` … `# END iiot-agent`) → 사전 점검(30) → 키 생성·CSR → C20에서 인증서(EST) → 엣지 설정·번들 받기·서명·정책 검사 → 렌더링 → `docker compose up` → 헬스 게이트(기본 120초).
+- `--dev`·`--plain-http`·간격·`--health-gate`는 명령 인자로 준다. 이미 등록된 PC면 코드를 묻지 않고 상태만 보인다.
 - 사전 점검에서 멈추면(30) FAIL 줄을 고치고 **같은 코드로 다시** 실행한다. 코드는 등록이 끝날 때까지 5번까지 쓸 수 있다.
-
-| 종료 코드 (코드 단계) | 뜻 | 할 일 |
-|---|---|---|
-| 10 | 코드가 틀림·만료·이미 쓰임·무효화됨, 또는 그 엣지가 비활성 | 콘솔에서 `등록 코드`를 다시 발급 |
-| 12 | 사이트에 닿지 않음, 서버 인증서가 신뢰 앵커로 검증되지 않음(주소 오류·시계 오류), 이미 유효한 인증서가 있음(409) | 주소·상위망·시계 확인. 409면 콘솔 `재발급` 뒤 코드를 다시 발급 |
-| 24 | 틀린 코드를 10분 안에 10번 넣어 잠김 | 안내된 시간 뒤 다시 |
-
-**등록 꾸러미로**: 꾸러미 JSON을 파일이나 표준 입력으로 넣는다.
-
-```bash
-sudo iiot-agent enroll --pack - < WELD-EDGE-013.pack.json    # 표준 입력
-sudo iiot-agent enroll --pack /media/usb/WELD-EDGE-013.pack.json   # 파일 (성공하면 지운다)
-```
-
-순서: 꾸러미 형식·만료 확인(10) → `raCaSha256` 대조(30) → `/etc/hosts` 관리 구역(`# BEGIN iiot-agent` … `# END iiot-agent`) → `preflight`(30) → 키 생성·CSR → C20에서 인증서(EST) → 엣지 설정·번들 받기·서명·정책 검사 → 렌더링 → `docker compose up` → 헬스 게이트(기본 120초).
-엣지 ID·레지스트리·RA·토큰은 꾸러미에서, `--dev`·`--plain-http`·간격·`--health-gate`는 명령 인자에서 온다. 이미 등록된 PC면 꾸러미를 쓰지 않고 상태만 보인다.
 
 ![enroll --help (간격·헬스 게이트 옵션)](img/edge/cli-help-enroll.png)
 
 | 종료 코드 | 뜻 | 할 일 |
 |---|---|---|
 | 0 | 등록·첫 적용 완료 | `status`로 RUNNING 확인, 콘솔 D3에서 온라인 확인 |
-| 10 | 토큰 없음·만료·재사용, 꾸러미 만료 | 콘솔에서 새 꾸러미 |
-| 11 | 엣지 ID 불일치 (꾸러미와 RA 등록 내용) | 콘솔의 엣지 ID 확인 |
-| 12 | PKI 불가: RA 503, 기존 인증서 충돌(409인데 로컬 인증서 없음), 운영 빌드의 TPM 공급자 없음 | 409면 콘솔 `재발급`(옛 인증서 폐기) 뒤 새 꾸러미 |
+| 10 | 코드가 틀림·만료·이미 쓰임·무효화됨, 또는 그 엣지가 비활성 | 콘솔에서 `등록 코드`를 다시 발급 |
+| 11 | 엣지 ID 불일치 (등록 정보와 RA 등록 내용) | 콘솔의 엣지 ID 확인 |
+| 12 | 사이트에 닿지 않음, 서버 인증서가 신뢰 앵커로 검증되지 않음(주소 오류·시계 오류), 이미 유효한 인증서가 있음(409), RA 503, 운영 빌드의 TPM 공급자 없음 | 주소·상위망·시계 확인. 409면 콘솔 `재발급`으로 새 코드를 받아 `reenroll` (로컬 인증서가 없으면 `enroll`) |
 | 20 | 번들 오류 (서명·정책·`minAgentVer`·레지스트리·드라이버 팩) | 8장 |
 | 21 | 헬스 게이트 실패 (첫 적용이면 ENROLLED로 남음) | `logs`로 원인, 고친 뒤 `sync` |
-| 30 | 사전 점검 실패 (`raCaSha256` 불일치 포함) | `preflight` 결과의 FAIL 줄 |
-
-꾸러미 없는 예전 방식도 남아 있다: `enroll --edge ID --registry H --ra URL` (토큰은 표준 입력).
+| 24 | 틀린 코드를 10분 안에 10번 넣어 잠김 | 안내된 시간 뒤 다시 |
+| 30 | 사전 점검 실패 (`raCaSha256` 불일치 포함) | 출력된 표의 FAIL 줄 (2.3 절) |
 
 ### 2.5 재등록·해제 (변경 명령, 화면 생략)
 
 | 명령 | 언제 | 동작 | 종료 코드 |
 |---|---|---|---|
-| `reenroll --pack -\|FILE` 또는 `reenroll --site 주소` (등록 코드를 묻는다) | 디스크 교체·인증서 분실·키 유출 의심 (콘솔에서 `재발급`한 꾸러미, 또는 `재발급` 뒤 새로 받은 `등록 코드`로) | 같은 ID로 새 키·새 인증서. 저널·릴리스 유지 | 10 / 11 / 12 |
+| `reenroll [--site 주소] [--code 코드]` (비우면 묻는다) | 디스크 교체·인증서 분실·키 유출 의심. 콘솔에서 `재발급`을 누르면 옛 인증서가 폐기되고 새 등록 코드가 나온다 | 같은 ID로 새 키·새 인증서. 저널·릴리스 유지 | 10 / 11 / 12 / 24 |
 | `unenroll [--purge] [--yes]` | 엣지 PC 철거 | 컨테이너 중지, 인증서·키·상태 삭제 → 상태 `UNENROLLED`. `--purge`는 저널·릴리스에 더해 풀어 둔 드라이버·명령 링크 팩(`/opt/iiot/drivers`, `/opt/iiot/cmdlinks`), 명령 이력(`/var/lib/iiot/cmd`), 로컬 버스 계정 보관소, `iiot-edge` 프로젝트의 Docker 볼륨까지 지우고 명령 스위치를 `disabled`로 되돌린다 (신뢰 앵커와 감사 기록은 남긴다). 엣지 ID를 그대로 쳐야 진행 (`--yes`는 스크립트용) | 33 확인 문구 불일치 |
 | `endpoint set [--registry H] [--ra URL]` | 사이트 주소 변경 | 새 주소를 검증한 뒤 `agent.yaml`을 바꾼다 | 31 검증 실패 (`agent.yaml` 그대로) |
 
@@ -648,7 +623,7 @@ sudo iiot-agent cert show [--json]
 | 키 위치 | `file:/etc/iiot/certs/edge.key`(개발 빌드). 운영은 TPM |
 | 다음 자동 확인 | 데몬의 다음 인증서 확인 시각 (기본 24시간 간격) |
 
-- 폐기는 사이트 콘솔 D7에서 한다. 폐기 뒤 다시 붙이려면 콘솔 `재발급` → 새 꾸러미 → `reenroll --pack`.
+- 폐기는 사이트 콘솔 D7에서 한다. 폐기 뒤 다시 붙이려면 콘솔 `재발급` → 새 등록 코드 → `reenroll --site 주소`.
 - 갱신은 4.3, 갱신이 계속 실패하면 8장.
 
 ---
@@ -665,7 +640,7 @@ sudo iiot-agent cert show [--json]
 
 ![config show (엣지 설정과 render/.env)](img/edge/cli-config-show.png)
 
-진단 묶음에는 상태·설정·번들 정의·지표·Compose 상태와 로그·에이전트 로그가 들어 있고, **꾸러미·토큰·키는 넣지 않는다.**
+진단 묶음에는 상태·설정·번들 정의·지표·Compose 상태와 로그·에이전트 로그가 들어 있고, **토큰·키는 넣지 않는다.**
 
 ![diag 와 묶음 내용](img/edge/cli-diag.png)
 
@@ -676,7 +651,7 @@ sudo iiot-agent cert show [--json]
 | 0 | 모두 | 성공 (`sync --check`는 변경 없음) | |
 | 1 | `status` / `sync --check` | RUNNING이 아니거나 unhealthy / 바뀔 것이 있다 | `container` 줄, 변경 요약 |
 | 2 | `--help` 등 | 사용법 출력 (이 빌드는 `--help`도 2) | |
-| 10 | enroll, reenroll | 등록 코드 오류 (틀림·만료·사용됨·무효), 토큰 오류 (없음·만료·재사용) | 콘솔에서 새 등록 코드 (또는 새 꾸러미) |
+| 10 | enroll, reenroll | 등록 코드 오류 (틀림·만료·사용됨·무효) | 콘솔에서 새 등록 코드 |
 | 11 | enroll, reenroll | 엣지 ID 불일치 | 콘솔 등록 내용 |
 | 12 | enroll, reenroll, renew | PKI 불가 (RA 503, 409 충돌, TPM 공급자 없음). 등록 코드 단계: 사이트에 닿지 않음, 서버 인증서가 신뢰 앵커로 검증되지 않음 | RA 상태, 콘솔 `재발급`, 사이트 주소·시계 |
 | 20 | sync, enroll | 번들 오류: 레지스트리 불통, 서명·정책(R1–R13)·`minAgentVer`·`contractVer ≠ 2.0`, 엣지 설정 무효(`iiot/v1`·옛 필드·알 수 없는 필드·팩 스키마 위반), 전에 실패한 다이제스트(재시도 안 함), pull 실패, 팩 거부 | 출력의 사유. 8.3 |
@@ -782,12 +757,10 @@ iiot-agent [--root DIR] [--dev] <명령>
 등록
   enroll [--site 주소] [--code 코드]                                등록 코드로 (비우면 묻는다)
                                                                     0 10 11 12 20 21 24 30
-  preflight [--pack -|FILE] [--registry H --ra URL] [--json]        30
-  enroll --pack -|FILE [--plain-http] [--sync-interval 5m] [--health-interval 20s]
+         [--plain-http] [--sync-interval 5m] [--health-interval 20s]
          [--cert-check-interval 24h] [--health-gate 120|240s] [--keep-releases 3] [--no-sync]
-                                                                    0 10 11 12 20 21 30
-  enroll --edge ID --registry H --ra URL [--token T]                예전 방식 (토큰은 표준 입력)
-  reenroll --pack -|FILE | --site 주소 [--code 코드]                10 11 12
+  reenroll [--site 주소] [--code 코드]                              10 11 12 24
+  preflight [--json]                                                30 (enroll 이 스스로 하는 점검을 따로 볼 때)
   unenroll [--purge] [--yes]                                        33
 조회
   status [--json] [--watch]                                         0 / 1

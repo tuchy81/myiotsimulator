@@ -225,7 +225,7 @@ func (e *env) pack(token string) *EnrollPack {
 		Token: token, ExpiresAt: time.Now().Add(time.Hour).UnixMilli()}
 }
 
-// S2-18: raCaSha256 변조 → 중단(30), 토큰 미소모. 꾸러미 파일은 성공 직후 지운다. hosts 관리 구역. 토큰은 디스크에 없다.
+// S2-18: raCaSha256 변조 → 중단(30), 토큰 미소모. hosts 관리 구역. 토큰은 디스크에 없다.
 func TestEnrollWithPack(t *testing.T) {
 	e := newEnv(t)
 	e.pushConfig(edgeConfig(edge, "ring-25", "core, vendor-x"), true)
@@ -235,7 +235,7 @@ func TestEnrollWithPack(t *testing.T) {
 
 	bad := e.pack("pack-tok-1")
 	bad.RaCaSha256 = strings.Repeat("ab", 32)
-	if _, _, err := e.a.EnrollWithPack(context.Background(), bad, "-", opts); CodeOf(err) != ExitPreflight {
+	if _, _, err := e.a.EnrollWithPack(context.Background(), bad, opts); CodeOf(err) != ExitPreflight {
 		t.Fatalf("tampered: want 30, got %v", err)
 	}
 	if _, used := e.est.Counts(); used == 0 {
@@ -243,7 +243,7 @@ func TestEnrollWithPack(t *testing.T) {
 	}
 	exp := e.pack("pack-tok-1")
 	exp.ExpiresAt = time.Now().Add(-time.Minute).UnixMilli()
-	if _, _, err := e.a.EnrollWithPack(context.Background(), exp, "-", opts); CodeOf(err) != ExitToken {
+	if _, _, err := e.a.EnrollWithPack(context.Background(), exp, opts); CodeOf(err) != ExitToken {
 		t.Fatalf("expired: want 10, got %v", err)
 	}
 
@@ -251,19 +251,9 @@ func TestEnrollWithPack(t *testing.T) {
 	p.Hosts = map[string]string{"mqtt.p03.local": "10.30.1.10", "harbor.p03.local": "10.30.1.12"}
 	os.MkdirAll(filepath.Dir(e.a.P.HostsFile()), 0o755)
 	os.WriteFile(e.a.P.HostsFile(), []byte("127.0.0.1 localhost\n"), 0o644)
-	f := filepath.Join(t.TempDir(), "pack.json")
-	pb, _ := json.Marshal(p)
-	os.WriteFile(f, pb, 0o600)
-	rp, err := ReadPack(f, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	already, checks, err := e.a.EnrollWithPack(context.Background(), rp, f, opts)
+	already, checks, err := e.a.EnrollWithPack(context.Background(), p, opts)
 	if err != nil || already {
 		t.Fatalf("enroll with pack (token not consumed by the tampered try): %v %v", err, checks)
-	}
-	if _, err := os.Stat(f); !os.IsNotExist(err) {
-		t.Fatal("pack file not deleted")
 	}
 	hosts, _ := os.ReadFile(e.a.P.HostsFile())
 	if !strings.HasPrefix(string(hosts), "127.0.0.1 localhost\n") || !strings.Contains(string(hosts), "10.30.1.10\tmqtt.p03.local") || !strings.Contains(string(hosts), hostsEnd) {
@@ -285,8 +275,8 @@ func TestEnrollWithPack(t *testing.T) {
 		}
 		return nil
 	})
-	// 다시 실행: 이미 등록 (꾸러미는 쓰지 않는다)
-	if already, _, err := e.a.EnrollWithPack(context.Background(), e.pack("other"), "-", opts); !already || err != nil {
+	// 다시 실행: 이미 등록 (등록 정보는 쓰지 않는다)
+	if already, _, err := e.a.EnrollWithPack(context.Background(), e.pack("other"), opts); !already || err != nil {
 		t.Fatalf("re-run: %v %v", already, err)
 	}
 }

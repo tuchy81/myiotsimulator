@@ -7,7 +7,7 @@
 #   IIOT_REGISTRY_PLAIN_HTTP   true 면 평문 HTTP (기본 true, 개발용 registry:2)
 #   IIOT_RA                    등록 프록시 URL (예: https://est.p03.local:8443)
 #   IIOT_EDGE_ID               엣지 ID (예: WELD-EDGE-012)
-#   IIOT_ENROLL_TOKEN          1회용 등록 토큰 (또는 IIOT_ENROLL_TOKEN_FILE)
+#   IIOT_ENROLL_CODE           등록 코드 (또는 IIOT_ENROLL_CODE_FILE). 사이트 주소는 IIOT_SITE, 없으면 IIOT_RA
 #   IIOT_AUTO_ENROLL           true 면 시작할 때 enroll 을 실행 (기본 false: 사람이 docker exec 로 실행)
 #   IIOT_SYNC_INTERVAL, IIOT_HEALTH_INTERVAL, IIOT_CERT_CHECK_INTERVAL, IIOT_HEALTH_GATE   agent.yaml 값 (enroll 때 기록. 게이트는 240 또는 240s)
 #   IIOT_CMD_SWITCH            로컬 명령 스위치 처음 값 (기본 disabled)
@@ -48,7 +48,7 @@ done
 echo "[edge-host] dockerd 준비됨: $(docker version --format '{{.Server.Version}}')"
 
 enroll_args() {
-  a="--edge ${IIOT_EDGE_ID} --registry ${IIOT_REGISTRY} --ra ${IIOT_RA}"
+  a="--site ${IIOT_SITE:-$IIOT_RA}"
   [ -n "${IIOT_SYNC_INTERVAL:-}" ] && a="$a --sync-interval $IIOT_SYNC_INTERVAL"
   [ -n "${IIOT_HEALTH_INTERVAL:-}" ] && a="$a --health-interval $IIOT_HEALTH_INTERVAL"
   [ -n "${IIOT_CERT_CHECK_INTERVAL:-}" ] && a="$a --cert-check-interval $IIOT_CERT_CHECK_INTERVAL"
@@ -57,19 +57,19 @@ enroll_args() {
 }
 
 if [ "${IIOT_AUTO_ENROLL:-false}" = "true" ] && [ ! -f /etc/iiot/agent.yaml ]; then
-  TOKEN=${IIOT_ENROLL_TOKEN:-}
-  [ -z "$TOKEN" ] && [ -n "${IIOT_ENROLL_TOKEN_FILE:-}" ] && TOKEN=$(cat "$IIOT_ENROLL_TOKEN_FILE")
-  if [ -z "${IIOT_EDGE_ID:-}" ] || [ -z "${IIOT_REGISTRY:-}" ] || [ -z "${IIOT_RA:-}" ] || [ -z "$TOKEN" ]; then
-    echo "[edge-host] 자동 등록에 필요한 값이 없다 (IIOT_EDGE_ID, IIOT_REGISTRY, IIOT_RA, IIOT_ENROLL_TOKEN)" >&2
+  CODE=${IIOT_ENROLL_CODE:-}
+  [ -z "$CODE" ] && [ -n "${IIOT_ENROLL_CODE_FILE:-}" ] && CODE=$(cat "$IIOT_ENROLL_CODE_FILE")
+  if [ -z "${IIOT_SITE:-${IIOT_RA:-}}" ] || [ -z "$CODE" ]; then
+    echo "[edge-host] 자동 등록에 필요한 값이 없다 (IIOT_SITE 또는 IIOT_RA, IIOT_ENROLL_CODE)" >&2
   else
     echo "[edge-host] 자동 등록: $(enroll_args)"
     rc=0
-    # 토큰은 인자가 아니라 표준 입력으로 준다
+    # 등록 코드는 인자가 아니라 표준 입력으로 준다
     # shellcheck disable=SC2046
-    printf '%s\n' "$TOKEN" | iiot-agent enroll $(enroll_args) 2>&1 | tee -a "$IIOT_AGENT_LOG" || rc=$?
+    printf '%s\n' "$CODE" | iiot-agent enroll $(enroll_args) 2>&1 | tee -a "$IIOT_AGENT_LOG" || rc=$?
     echo "[edge-host] enroll 종료 (0 이 아니면 위 메시지를 본다. 등록 뒤에는 데몬이 계속 동기화한다)"
   fi
-  unset TOKEN IIOT_ENROLL_TOKEN
+  unset CODE IIOT_ENROLL_CODE
 fi
 
 # 에이전트 로그를 컨테이너 로그로도 내보낸다 (diag 는 파일을 읽는다)

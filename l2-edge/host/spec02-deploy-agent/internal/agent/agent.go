@@ -86,7 +86,7 @@ type Agent struct {
 	RemoteProbe RemoteProbe
 	// Progress 가 있으면 동기화 단계를 알린다 (sync 출력, ui 단계 목록).
 	Progress func(step, status, detail string)
-	// Stdin 은 확인 문구·꾸러미를 읽는 곳이다 (시험에서 바꾼다). nil 이면 os.Stdin.
+	// Stdin 은 확인 문구를 읽는 곳이다 (시험에서 바꾼다). nil 이면 os.Stdin.
 	Stdin *os.File
 
 	mu        sync.Mutex

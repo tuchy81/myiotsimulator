@@ -209,7 +209,7 @@ var enText = map[string]string{
 	"저널·업링크 상세":                             "journal / uplink detail",
 	"명령 화면 (로컬 명령 스위치, 처리 현황, 명령 링크)":       "command screen (local switch, handling counters, command links)",
 	"에이전트(데몬) 로그":                           "agent (daemon) log",
-	"진단 파일 만들기 (꾸러미·토큰·키는 넣지 않는다)":          "create a diagnostics file (no pack, token or key inside)",
+	"진단 파일 만들기 (토큰·키는 넣지 않는다)":              "create a diagnostics file (no token or key inside)",
 	"한국어 / English 전환":                      "switch 한국어 / English",
 	"직전 릴리스로 롤백 (y/N 확인)":                   "roll back to the previous release (y/N)",
 	"선택한 컨테이너 재시작 (이름 입력. cmd 는 경고를 한 번 더)": "restart the selected container (type its name; cmd warns once more)",

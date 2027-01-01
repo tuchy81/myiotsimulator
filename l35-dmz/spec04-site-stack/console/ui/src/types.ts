@@ -54,7 +54,6 @@ export interface EdgeDetail extends EdgeRow {
   publishes: Publish[]
   certs: Cert[]
 }
-export interface IssuedToken { id: number | string; token: string; expiresAt: Ts }
 // 검증 오류를 장치·경로별로 나눈 것 (S4-26). scope: devices[X] | drivers[X] | commandLinks[X] | config
 export interface ConfigIssue { scope: string; path: string; message: string }
 export interface Validation { valid: boolean; errors: string[]; needsMigration?: boolean; issues?: ConfigIssue[] }
@@ -185,13 +184,11 @@ export interface KafkaPackage {
 
 export const VALUE_TYPES = ['Boolean', 'Int32', 'Int64', 'Float', 'Double', 'String']
 
-// v2.2 등록 꾸러미 (B14 (2), 계약 EnrollPack)
-export interface EnrollPack {
-  v: number; edgeNodeId: string; groupId: string; registry: string; ra: string; raCaSha256: string
-  hosts?: Record<string, string>; token: string; expiresAt: number
-}
 // 등록 코드 (짧은 임시 번호): 엣지에서 iiot-agent enroll --site {site} 에 code 를 넣는다
-export interface EnrollCode { id: number | string; edgeNodeId: string; code: string; site: string; command: string; expiresAt: number }
+export interface EnrollCode {
+  id: number | string; edgeNodeId: string; code: string; site: string; command: string; reenrollCommand?: string; expiresAt: number
+  revoked?: string[]
+}
 export interface EnrollCodeRow {
   id: number | string; status: string; createdAt: Ts; createdBy?: string | null; expiresAt: Ts; usedAt?: Ts
   redeemCount: number; lastRedeemAt?: Ts; lastRedeemAddr?: string | null

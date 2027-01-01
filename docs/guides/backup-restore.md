@@ -211,8 +211,8 @@ rm -rf shared/dev-pki/out && tar xzf "$BK/dev-pki-out.tgz" -C shared/dev-pki
 | 컨테이너만 지워졌다 (볼륨은 있음) | `integration/edges.sh up EDGE` — 볼륨의 등록 정보를 보고 다시 등록하지 않는다 |
 | 볼륨을 스냅숏으로 되살린다 (같은 엣지 ID, 같은 사이트 묶음 시점) | `integration/edges.sh down EDGE` → `restore iiot-edge-host-{slug}-etc` 등 3개 → `integration/edges.sh up EDGE` |
 | 볼륨이 없다, 또는 사이트 묶음이 엣지 스냅숏과 다른 시점이다 | 되살리지 않는다. `integration/edges.sh down EDGE -v` → `up EDGE` (새로 등록) |
-| 엣지는 살아 있는데 콘솔 DB를 되돌려 등록이 사라졌다 | 콘솔에서 같은 ID를 다시 등록 → `재발급` → `등록 코드` → 엣지에서 `iiot-agent reenroll --site 주소` (또는 재발급 꾸러미로 `reenroll --pack -`. 저널·릴리스 유지) |
-| 엣지를 `unenroll --purge`했다 | 되살릴 것이 없다 (`--purge`는 `iiot-edge` 볼륨·저널·계정 보관소까지 지운다). 새 꾸러미로 등록한다 |
+| 엣지는 살아 있는데 콘솔 DB를 되돌려 등록이 사라졌다 | 콘솔에서 같은 ID를 다시 등록 → `재발급`(새 등록 코드) → 엣지에서 `iiot-agent reenroll --site 주소` (저널·릴리스 유지) |
+| 엣지를 `unenroll --purge`했다 | 되살릴 것이 없다 (`--purge`는 `iiot-edge` 볼륨·저널·계정 보관소까지 지운다). 콘솔에서 `재발급`으로 새 등록 코드를 받아 `enroll --site 주소`로 등록한다 |
 | 엣지 PC의 설정만 잃었다 | 콘솔 D4에 설정이 있으면 `게시`만 다시, 없으면 §3.4의 파일로 `iiot-site edge config put` → `publish` |
 
 ---
@@ -235,12 +235,12 @@ rm -rf shared/dev-pki/out && tar xzf "$BK/dev-pki-out.tgz" -C shared/dev-pki
 | Kafka 콘솔 DB + `sites.yaml` | 그 클러스터의 토픽·ACL | 다른 클러스터에 넣으면 없는 사이트를 있다고 표시한다 → 카탈로그 차이. 사이트는 `iiot-kafka onboard`로 다시 만든다 |
 | 허브 DB (`hub-db`)의 `c11` | 사이트 콘솔과 같은 엣지 등록 (이중 원본 위험, X25) | 콘솔 DB와 다른 시점의 `c11`을 원본처럼 쓰지 않는다 |
 | 접속 패키지 (`bridge-conn.json`) | 사이트, Kafka 클러스터의 CA, 계약 주 버전 | 다른 사이트·다른 계약 버전의 스택에 넣으면 콘솔 마법사가 거부한다 |
-| 등록 꾸러미 (`*.pack.json`) | 엣지 ID, 1회용 토큰(24시간) | 백업 대상이 아니다. 남아 있으면 지운다 |
+| 예전 등록 꾸러미 파일 (`*.pack.json`, 꾸러미 방식은 2027-01-02에 없앰) | 엣지 ID, 1회용 토큰(24시간) | 백업 대상이 아니다. 남아 있으면 지운다 |
 | 운영 `secretsFile` | 그 사이트 스택 | 개발 환경에 복사하지 않는다. 개발 값을 운영에 쓰면 설치가 거부된다 (아키텍처 §11.7) |
 
 정리하면
 
-- **엣지를 복제하지 않는다.** 엣지를 늘리는 방법은 새 엣지 ID 등록뿐이다 (`edges.sh up 새ID`, 운영은 꾸러미).
+- **엣지를 복제하지 않는다.** 엣지를 늘리는 방법은 새 엣지 ID 등록뿐이다 (`edges.sh up 새ID`, 운영은 콘솔 등록 + 등록 코드).
 - **한 묶음(§1.4)은 같은 시점으로** 되돌린다.
 - **CA가 다르면 아무것도 옮기지 않는다.** 옮길 수 있는 것은 엣지 설정 파일(§3.4)과 `site.yaml`·`kafka-area.yaml` 같은 원본 설정뿐이다.
 

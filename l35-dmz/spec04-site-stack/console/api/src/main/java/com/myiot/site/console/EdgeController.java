@@ -53,12 +53,6 @@ public class EdgeController {
 
     record RevokeBody(String reason) {}
 
-    /** 등록 꾸러미 (operator, B14 (2)): 새 토큰을 담은 EnrollPack JSON 그 자체가 본문이다 (iiot-agent enroll --pack - 에 그대로 넣는다). */
-    @PostMapping("/edges/{edge}/pack")
-    public ResponseEntity<Map<String, Object>> pack(@PathVariable String edge, Authentication auth) {
-        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store").body(edges.pack(edge, auth.getName()));
-    }
-
     /**
      * 등록 코드 (operator): 짧은 임시 번호. 엣지에서 iiot-agent enroll 에 사이트 주소와 이 코드만 넣으면 등록된다.
      * 본문: id, edgeNodeId, code("K7QF-2M9P"), site(엣지에서 넣을 주소), command, expiresAt. 코드 원문은 이 응답에서만 나간다.
@@ -74,12 +68,14 @@ public class EdgeController {
         return Map.of("ok", true);
     }
 
-    /** 재발급 (operator): 현재 유효 인증서 폐기 + 새 꾸러미. 본문은 꾸러미, 폐기한 일련번호는 X-Revoked-Serials 헤더. */
+    /** 재발급 (operator): 현재 유효 인증서 폐기 + 새 등록 코드. 본문은 등록 코드 응답에 revoked(폐기한 일련번호)를 더한 것이고, 같은 값이 X-Revoked-Serials 헤더로도 나간다. */
     @PostMapping("/edges/{edge}/reissue")
     public ResponseEntity<Map<String, Object>> reissue(@PathVariable String edge, Authentication auth) {
         EdgeService.Reissue r = edges.reissue(edge, auth.getName());
+        Map<String, Object> body = new java.util.LinkedHashMap<>(r.code());
+        body.put("revoked", r.revoked());
         return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store")
-                .header("X-Revoked-Serials", String.join(",", r.revoked())).body(r.pack());
+                .header("X-Revoked-Serials", String.join(",", r.revoked())).body(body);
     }
 
     /** 엣지 단위 폐기 (operator): 인증서 전부 폐기 + 세션 종료 + 접속 금지. 등록은 남는다. */
@@ -87,9 +83,6 @@ public class EdgeController {
     public Map<String, Object> revokeEdge(@PathVariable String edge, @RequestBody(required = false) RevokeBody b, Authentication auth) {
         return edges.revokeEdge(edge, b == null ? null : b.reason(), auth.getName());
     }
-
-    @PostMapping("/edges/{edge}/tokens")
-    public Map<String, Object> issueToken(@PathVariable String edge, Authentication auth) { return edges.issueToken(edge, auth.getName()); }
 
     @DeleteMapping({"/edges/{edge}/tokens/{id}", "/tokens/{id}"})
     public Map<String, Object> revokeToken(@PathVariable long id) {

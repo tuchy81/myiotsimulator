@@ -144,7 +144,11 @@ api "$A" GET /broker/clients | python3 -c 'import sys,json; [print("  client:", 
 echo "== 5. 등록 → 토큰 → EST (S4-11), 갱신·폐기 (S4-12)"
 E=WELD-EDGE-777
 api "$O" POST /edges "{\"edgeNodeId\":\"$E\",\"ring\":\"ring-25\",\"org\":\"용접1팀\"}" | cut -c1-160 | sed 's/^/  /'; echo
-TOKEN="$(api "$O" POST "/edges/$E/tokens" | jqv 'd["token"]')"
+# 엣지가 하는 것과 같다: 콘솔이 낸 등록 코드를 C20 에 내고 1회용 토큰을 받는다
+newcode() { api "$O" POST "/edges/$E/code" | jqv 'd["code"]'; }
+redeem() { "${ESTC[@]}" -o "$W/code.json" -w '%{http_code}' -H 'Content-Type: application/json' -d "{\"code\":\"$1\"}" "${EST%/est}/iiot/enroll-pack"; }
+expect "등록 코드 교환" "$(redeem "$(newcode)")" '^200$'
+TOKEN="$(jqv 'd["token"]' < "$W/code.json")"; rm -f "$W/code.json"
 openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$W/e.key" 2>/dev/null
 openssl req -new -key "$W/e.key" -subj "/CN=$E" -outform DER 2>/dev/null | base64 > "$W/e.csr.b64"
 openssl req -new -key "$W/e.key" -subj "/CN=WELD-EDGE-778" -outform DER 2>/dev/null | base64 > "$W/other.csr.b64"
@@ -157,10 +161,10 @@ base64 -d "$W/out.p7" | openssl pkcs7 -inform DER -print_certs -out "$W/e.crt" 2
 openssl x509 -in "$W/e.crt" -noout -subject -ext subjectAltName,extendedKeyUsage -enddate 2>/dev/null | sed 's/^/  /'
 expect "발급 인증서 검증" "$(openssl verify -CAfile "$PKI/ca.crt" "$W/e.crt" 2>&1 | tail -1)" 'OK$'
 expect "사용한 토큰 재사용" "$(enroll "$TOKEN" "$W/e.csr.b64")" '^401$'
-T2="$(api "$O" POST "/edges/$E/tokens" | jqv 'd["token"]')"
-expect "유효한 인증서가 있는데 최초 발급" "$(enroll "$T2" "$W/e.csr.b64")" '^409$'
-"${DC[@]}" exec -T postgres psql -q -U site -d site_console -c "update enroll_token set expires_at = 1 where used_at is null and revoked_at is null" >/dev/null
-expect "만료 토큰" "$(enroll "$T2" "$W/e.csr.b64")" '^401$'
+C2="$(newcode)"
+expect "유효한 인증서가 있는데 코드 교환" "$(redeem "$C2")" '^409$'
+"${DC[@]}" exec -T postgres psql -q -U site -d site_console -c "update enroll_code set expires_at = 1 where used_at is null and revoked_at is null" >/dev/null
+expect "만료 코드" "$(redeem "$C2")" '^401$'
 reenroll() { "${ESTC[@]}" -o "$W/re.p7" -w '%{http_code}' --cert "$W/e.crt" --key "$W/e.key" -H 'Content-Type: application/pkcs10' --data-binary "@$W/e.csr.b64" "$EST/simplereenroll"; }
 expect "갱신 (기존 인증서 mTLS)" "$(reenroll)" '^200$'
 expect "인증서 없이 갱신" "$("${ESTC[@]}" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/pkcs10' --data-binary "@$W/e.csr.b64" "$EST/simplereenroll")" '^401$'
@@ -189,7 +193,7 @@ expect "JSON 내보내기" "$(api "$O" GET /registry/export | jqv 'd["kind"], le
 
 echo "== 7. 역할과 감사 (S4-16)"
 expect "viewer 엣지 등록" "$(code "$V" POST /edges '{"edgeNodeId":"WELD-EDGE-001","ring":"ring-25"}')" '^403$'
-expect "viewer 토큰 발급" "$(code "$V" POST "/edges/$E/tokens")" '^403$'
+expect "viewer 등록 코드 발급" "$(code "$V" POST "/edges/$E/code")" '^403$'
 expect "viewer 브로커 재적용" "$(code "$V" POST /broker/apply)" '^403$'
 expect "operator 브로커 재적용" "$(code "$O" POST /broker/apply)" '^403$'
 expect "viewer 조회" "$(code "$V" GET /edges)" '^200$'

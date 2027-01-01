@@ -17,7 +17,7 @@ Dockerfile                   빌드 컨텍스트 = 저장소 루트. target: tes
 cmd/iiot-agent/              에이전트 CLI·데몬. dev_allowed.go / dev_prod.go (빌드 태그 prod 는 --dev 거부)
 cmd/bundlectl/               번들 도구 (CONVENTIONS §8)
 internal/
-  agent/                     enroll(꾸러미), preflight, sync·apply·rollback(--check, --retry-failed), renew(--if-due, --rekey),
+  agent/                     enroll(등록 코드), preflight, sync·apply·rollback(--check, --retry-failed), renew(--if-due, --rekey),
                              팩 공통(packs.go), 수집 드라이버(drivers.go), 명령 링크(cmdlinks.go), 로컬 버스 SIGHUP(localbus.go), 잠금·감사(audit.go), endpoint·cmd-switch·unenroll·reenroll(onboard.go),
                              health·metrics, status·diag, cert·config·logs(inspect.go), run 루프
   driverpack/                driver.yaml v2 검사 (Java DriverManifestValidator 와 같은 규칙·문구), 팩 스키마 필수(D-4), 거부 목록
@@ -81,13 +81,12 @@ flock /tmp/iiot-docker.lock l2-edge/host/spec02-deploy-agent/packaging/build-deb
 ```
 iiot-agent [--root DIR] [--dev] <명령>
 등록
-  enroll [--site 주소] [--code 코드]   등록 코드로 등록. 비우면 묻는다 (주소는 /etc/iiot/site 가 있으면 생략)
-                                      0 / 10 코드 오류 / 11 / 12 사이트 불가·인증서·409 / 20 / 21 / 24 오답 횟수 제한 / 30
-  preflight [--pack -|FILE] [--registry H --ra URL] [--json]     30 = FAIL 항목 있음
-  enroll --pack -|FILE [--plain-http] [--sync-interval 5m] [--health-interval 20s] [--cert-check-interval 24h]
-         [--health-gate 120|240s] [--keep-releases 3] [--no-sync]   0 / 10 토큰 / 11 ID 불일치 / 12 PKI 불가 / 20 번들 / 21 첫 적용 실패 / 30 사전 점검
-  enroll --edge <id> --registry <host[:port]> --ra <https://…> [--token <t>] …   예전 방식 (토큰은 표준 입력)
-  reenroll --pack -|FILE | --site 주소 [--code 코드]   같은 ID 로 새 키·새 인증서 (저널·릴리스 유지)   10 / 11 / 12
+  enroll [--site 주소] [--code 코드]   등록 코드로 등록 (유일한 등록 방법). 비우면 묻는다 (주소는 /etc/iiot/site 가 있으면 생략)
+         [--plain-http] [--sync-interval 5m] [--health-interval 20s] [--cert-check-interval 24h]
+         [--health-gate 120|240s] [--keep-releases 3] [--no-sync]
+                                      0 / 10 코드 오류 / 11 ID 불일치 / 12 사이트 불가·인증서·409 / 20 번들 / 21 첫 적용 실패 / 24 오답 횟수 제한 / 30 사전 점검
+  reenroll [--site 주소] [--code 코드]   콘솔 재발급으로 받은 새 코드로, 같은 ID 의 새 키·새 인증서 (저널·릴리스 유지)   10 / 11 / 12 / 24
+  preflight [--json]            단독 진단용 (enroll 이 같은 점검을 스스로 한다). 30 = FAIL 항목 있음
   unenroll [--purge] [--yes]    컨테이너 중지, 인증서·키·상태 삭제   33 확인 문구 불일치
                                 --purge: 저널·릴리스·엣지 설정·드라이버 팩·명령 링크 팩·C04 상태·로컬 버스 계정까지 지우고 명령 스위치를 disabled 로
 조회
@@ -111,19 +110,21 @@ iiot-agent [--root DIR] [--dev] <명령>
   version
 ```
 
-- 꾸러미(`EnrollPack` JSON)는 표준 입력 또는 파일로만 받는다. 파일이면 인증서를 받은 직후 지운다. 토큰은 디스크·로그·감사 기록에 남기지 않는다
-  (감사 기록은 `--token` 값을 `***` 로 바꾼다).
+- 등록 방법은 등록 코드 하나다. `enroll --pack`·`reenroll --pack`·`preflight --pack`(등록 꾸러미 파일), `enroll --edge … --registry … --ra … [--token]`(토큰 직접 입력),
+  `preflight --registry/--ra` 는 2027-01-02 에 없앴다 (주면 사용법 오류 2). 코드·토큰은 디스크·로그·감사 기록에 남기지 않는다.
 - 등록 코드 (`enroll --site 주소`, `internal/agent/code.go`): 사이트 콘솔이 낸 8자 코드를 C20 의 `POST /.well-known/iiot/enroll-pack`
-  (`{"code":"…"}`)에 내고 `EnrollPack` 을 받아 아래 `enroll --pack` 과 같은 길로 간다. 꾸러미는 메모리에서만 쓴다. 이때는 `hosts` 가 아직 없어
+  (`{"code":"…"}`)에 내고 등록 정보(`EnrollPack` JSON)를 받아 아래 순서로 간다. 등록 정보는 메모리에서만 쓰고 사람 손을 거치지 않는다. 이때는 `hosts` 가 아직 없어
   IP 로 붙는 일이 많으므로 서버 이름 대신 ① TLS 연결에서 서버 인증서가 `ca-roots.pem` 으로 이어지는 serverAuth 인증서인지 보고(아니면 코드를
-  보내지 않는다) ② 받은 꾸러미의 RA 이름이 그 인증서와 맞는지 본다. 실제 발급은 RA 이름으로 다시 붙어 평소대로 검증한다.
+  보내지 않는다) ② 받은 등록 정보의 RA 이름이 그 인증서와 맞는지 본다. 실제 발급은 RA 이름으로 다시 붙어 평소대로 검증한다.
   401·403 → 10, 409·불통·인증서 → 12, 429 → 24. 감사 기록은 `--code` 값을 `***` 로 바꾼다. 모의 EST(`estmock.AddCode`)가 같은 경로를 낸다.
-- `enroll --pack` 순서: 꾸러미 형식·만료(10) → `raCaSha256` 를 `/etc/iiot/trust/ca-roots.pem` 의 CA 인증서 DER SHA-256 과 비교(불일치 30, **토큰을 쓰기 전**)
-  → `hosts` 를 `/etc/hosts` 관리 구역(`# BEGIN iiot-agent` … `# END iiot-agent`)에 → `preflight` → 예전 `enroll` 과 같은 흐름.
-  엣지·레지스트리·RA·토큰은 꾸러미에서, `--dev`·`--plain-http`·간격·`--health-gate` 는 명령 인자에서 온다. 이미 등록된 PC 면 꾸러미를 쓰지 않고 상태만 보인다.
+- 등록 정보를 받은 뒤의 순서: 형식·만료(10) → `raCaSha256` 를 `/etc/iiot/trust/ca-roots.pem` 의 CA 인증서 DER SHA-256 과 비교(불일치 30, **토큰을 쓰기 전**)
+  → `hosts` 를 `/etc/hosts` 관리 구역(`# BEGIN iiot-agent` … `# END iiot-agent`)에 → 사전 점검(FAIL 이면 30) → 키 생성·CSR → 인증서(EST) → 첫 동기화·적용.
+  엣지·레지스트리·RA·토큰은 등록 정보에서, `--dev`·`--plain-http`·간격·`--health-gate` 는 명령 인자에서 온다. 이미 등록된 PC 면 코드를 묻지 않고 상태만 보인다.
 - `--health-gate` 는 `240` 과 `240s`(기간) 를 모두 받는다.
-- `preflight` 항목: `tpm`, `docker`(24 이상), `compose`(v2.20 이상), `buffer`(여유 20GiB 권장, 1GiB 미만은 실패), `trust`(cosign.pub, ca-roots.pem,
-  꾸러미면 raCaSha256), `dns`(꾸러미의 hosts 에 있으면 통과), `ra`(cacerts 를 신뢰 앵커로 검증), `clock`(RA 응답 Date 대비, 60초 넘으면 실패, 2초 넘으면 WARN),
+- 사전 점검은 `enroll` 이 인증서를 받기 직전에 스스로 한다. 등록 전에 `preflight` 를 따로 실행할 필요는 없다. 단독 `preflight [--json]` 은 진단용이고,
+  등록 전에는 사이트 주소를 모르므로 `dns`·`ra`·`clock`·`registry` 가 SKIP, 등록 뒤에는 `agent.yaml` 의 주소로 본다.
+- 사전 점검 항목: `tpm`, `docker`(24 이상), `compose`(v2.20 이상), `buffer`(여유 20GiB 권장, 1GiB 미만은 실패), `trust`(cosign.pub, ca-roots.pem,
+  등록할 때는 등록 정보의 raCaSha256), `dns`(등록 정보의 hosts 에 있으면 통과), `ra`(cacerts 를 신뢰 앵커로 검증), `clock`(RA 응답 Date 대비, 60초 넘으면 실패, 2초 넘으면 WARN),
   `registry`(`/v2/` 200·401), `nic`(IPv4 NIC 2개 이상), `inbound`(nftables input policy drop, 아니면 외부 주소 LISTEN 포트).
   **`--dev` 에서는** `tpm` 은 SKIP, `nic`·`inbound`·`buffer`(1GiB 이상) 는 FAIL 대신 WARN 이다 (DinD 엣지 호스트에서 등록이 막히지 않게).
 - 잠금: 동기화·적용·롤백·갱신·endpoint·reenroll·unenroll·driver rollback 은 `/run/iiot/agent.lock`(flock) 을 데몬과 같이 쓴다.
@@ -390,13 +391,13 @@ docker compose -f shared/dev-pki/compose.yaml run --rm pki-init
 
 KIT=l2-edge/host/spec02-deploy-agent/testkit
 flock /tmp/iiot-docker.lock $KIT/kit.sh up          # 이미지 빌드, registry + mock-est + edge-host 기동, hello 이미지·번들·설정 게시
-echo dev-token-012 | docker exec -i iiot-agent-kit-edge-host-1 \
-  iiot-agent enroll --edge WELD-EDGE-012 --registry harbor.p03.local:5000 --ra https://est.p03.local:8443 --plain-http
+$KIT/kit.sh code K7QF-2M9P                          # 모의 EST 에 등록 코드 추가 (사이트 콘솔의 코드 발급 흉내)
+echo K7QF-2M9P | docker exec -i iiot-agent-kit-edge-host-1 iiot-agent enroll --site est.p03.local --plain-http
 $KIT/kit.sh edge iiot-agent status
 $KIT/kit.sh edge docker ps                          # 안쪽 docker 의 iiot-edge 컨테이너
 $KIT/kit.sh push hello-v2 && $KIT/kit.sh edge iiot-agent sync
 $KIT/kit.sh push bad-ports && $KIT/kit.sh edge iiot-agent sync     # 종료 코드 20
-$KIT/kit.sh token my-token WELD-EDGE-012 600 365    # 모의 EST 에 1회용 토큰 추가 (ttl 초, 인증서 유효일수)
+$KIT/kit.sh code XPRD-2222 WELD-EDGE-012 600 365    # kit.sh code <코드> [엣지] [ttl초] [유효일수] [등록 정보의 엣지 ID]
 $KIT/kit.sh down
 
 # 수용 시험 전체 (올리기 → 확인 → down -v)
@@ -435,7 +436,8 @@ KIT_TAG=kit flock /tmp/iiot-docker.lock $KIT/tests/acceptance.sh
 | `POST /admin/pki?available=false` 뒤 | 503 |
 | 엣지당 1시간 `simplereenroll` 이 `EST_REENROLL_LIMIT`(기본 3) 회를 넘음 | 429 + `Retry-After` |
 
-시험용 관리 API (인증 없음, 개발 전용): `POST /admin/tokens?token=&edge=&ttl=&validDays=`, `/admin/edges?edge=&group=`, `/admin/reset?edge=`, `/admin/pki?available=`,
+시험용 관리 API (인증 없음, 개발 전용): `POST /admin/codes?code=&edge=&registry=&ra=&raCaSha256=[&groupId=][&ttl=][&validDays=][&packEdge=][&hosts=이름=IP,…]`(등록 코드),
+`/admin/tokens?token=&edge=&ttl=&validDays=`, `/admin/edges?edge=&group=`, `/admin/reset?edge=`, `/admin/pki?available=`,
 `/admin/ratelimit?limit=N&reset=EDGE`, `GET /admin/state`.
 
 ### 5.2 엣지 호스트 컨테이너 (`iiot/edge-host:dev`) — 통합에서 다시 쓰는 법
@@ -457,7 +459,7 @@ KIT_TAG=kit flock /tmp/iiot-docker.lock $KIT/tests/acceptance.sh
 | `IIOT_REGISTRY_PLAIN_HTTP` | `true`(기본)면 평문 HTTP | `true` |
 | `IIOT_RA` | 등록 프록시 URL | `https://est.p03.local:8443` |
 | `IIOT_EDGE_ID` | 엣지 ID | `WELD-EDGE-012` |
-| `IIOT_ENROLL_TOKEN` / `IIOT_ENROLL_TOKEN_FILE` | 1회용 토큰 | C20 이 발급한 값 |
+| `IIOT_ENROLL_CODE` / `IIOT_ENROLL_CODE_FILE` | 등록 코드 (자동 등록용. 사이트 주소는 `IIOT_SITE`, 없으면 `IIOT_RA`) | |
 | `IIOT_AUTO_ENROLL` | `true` 면 시작할 때 `enroll` 실행 (기본 `false`) | `true` 또는 수동 |
 | `IIOT_SYNC_INTERVAL`, `IIOT_HEALTH_INTERVAL`, `IIOT_CERT_CHECK_INTERVAL`, `IIOT_HEALTH_GATE` | `agent.yaml` 값 (enroll 때 기록). 비우면 5m / 20s / 24h / 120 | `30s`, `30s`, `1h`, `120` |
 | `IIOT_INSECURE_REGISTRIES` | 추가 insecure-registry (공백 구분) | |
@@ -484,15 +486,14 @@ KIT_TAG=kit flock /tmp/iiot-docker.lock $KIT/tests/acceptance.sh
 수동 등록과 확인
 
 ```bash
-echo "$TOKEN" | docker exec -i <edge-host> iiot-agent enroll --edge WELD-EDGE-012 \
-  --registry harbor.p03.local:5000 --ra https://est.p03.local:8443 --plain-http
+echo "$CODE" | docker exec -i <edge-host> iiot-agent enroll --site est.p03.local --plain-http   # CODE = 콘솔 POST /api/edges/{edge}/code 의 code
 docker exec <edge-host> iiot-agent status          # 0 = RUNNING
 docker exec <edge-host> docker ps                  # iiot-edge-* 컨테이너
 docker exec <edge-host> cat /run/iiot/host-metrics.json
 docker exec <edge-host> tail -f /var/log/iiot-agent.log
 ```
 
-자동 등록은 `IIOT_AUTO_ENROLL=true` 와 `IIOT_ENROLL_TOKEN` 을 준다. 등록에 실패해도 컨테이너는 떠 있고, 원인을 고친 뒤 위의 수동 명령을 다시 실행하면 된다.
+자동 등록(`IIOT_AUTO_ENROLL=true` + `IIOT_ENROLL_CODE`)은 컨테이너가 뜰 때 `iiot-agent enroll --site …`에 코드를 표준 입력으로 넣는다. 등록에 실패해도 컨테이너는 떠 있고, 원인을 고친 뒤 수동 명령을 다시 실행하면 된다.
 `/etc/iiot`, `/opt/iiot` 는 컨테이너 파일시스템에 있다. 컨테이너를 지우면 등록이 사라지므로(C20 쪽은 409) 유지하려면 볼륨을 붙인다.
 
 번들과 설정 게시 (통합에서도 같은 도구)
@@ -547,8 +548,8 @@ docker run --rm --network <…> -v $PWD:/w -v $PWD/shared/dev-pki/out/cosign:/ke
 | # | 시험 | 구현 | 확인 | 근거 (acceptance.sh, 단위 시험) |
 |---|---|---|---|---|
 | S2-01 | 새 PC에서 `enroll` 1회 | 예 | 확인 | 종료 0, RUNNING, 인증서 CN, 컨테이너 2개 healthy, 8초 (hello 번들 기준). `.env` 키·커넥터 파일·재실행·토큰 미저장도 확인 |
-| S2-02 | 만료·재사용 토큰 | 예 | 확인 | 없는·만료·재사용 토큰 모두 종료 10, 인증서 없음 |
-| S2-03 | 등록값과 다른 ID | 예 | 확인 | 종료 11, 인증서 없음 (PKI 가 다른 CN 을 돌려주는 경우는 단위 시험) |
+| S2-02 | 만료·없는 등록 코드 | 예 | 확인 | 없는·만료 코드 모두 종료 10, 인증서 없음 (예전에는 토큰으로 봤다. 토큰 직접 입력은 2027-01-02에 없앰) |
+| S2-03 | 등록값과 다른 ID | 예 | 확인 | 등록 정보의 엣지 ID 가 사이트 등록값과 다르면 종료 11, 인증서 없음 (PKI 가 다른 CN 을 돌려주는 경우는 단위 시험) |
 | S2-04 | 서명 없는 번들 | 예 | 확인 | 종료 20, 릴리스 유지, 디스크에 풀지 않음 |
 | S2-05 | 포트 게시 번들 | 예 | 확인 | 종료 20, `R2 … ports is forbidden`. 다른 레지스트리 이미지는 `R1` |
 | S2-06 | 헬스 미통과 번들 | 예 | 확인 (게이트 30초) | 종료 21, ROLLED_BACK, 직전 릴리스 healthy, 같은 다이제스트 재시도 안 함. 120초 게이트로는 돌리지 않음 |
@@ -565,11 +566,11 @@ docker run --rm --network <…> -v $PWD:/w -v $PWD/shared/dev-pki/out/cosign:/ke
 
 | # | 시험 | 구현 | 확인 | 근거 (acceptance.sh, 단위 시험) |
 |---|---|---|---|---|
-| S2-15 | 골든 이미지 실제 PC 에서 preflight → enroll --pack | 예 (dev 경로) | 미확인 | 골든 이미지·TPM 없음. DinD 에서 `preflight`(TPM SKIP)·`enroll --pack 파일`(꾸러미 삭제, hosts 관리 구역, `--health-gate 240s`) 확인 |
+| S2-15 | 골든 이미지 실제 PC 에서 등록 코드로 enroll (사전 점검 포함) | 예 (dev 경로) | 미확인 | 골든 이미지·TPM 없음. DinD 에서 `preflight`(TPM SKIP)·등록 코드 `enroll --site`(hosts 관리 구역, `--health-gate 240s`)를 본다. 없앤 인자(`enroll --pack`, `--edge/--token`, `preflight --pack`)는 2 (꾸러미 방식은 2027-01-02에 없앰) |
 | S2-16 | TPM 이 없는 PC | 예 | 단위 시험 | 운영 모드 `preflight` → `FAIL tpm`, 30 (`TestPreflight`) |
 | S2-17 | 시각 오차 5분 | 예 | 단위 시험 | RA 응답 `Date` 대비 60초 초과 → `FAIL clock`, 30 (`TestPreflight`) |
-| S2-18 | 꾸러미 `raCaSha256` 변조 | 예 | 확인 | 30, 모의 EST 발급 기록 없음(토큰 미소모), 같은 토큰으로 정상 꾸러미 등록 성공 (`TestEnrollWithPack`) |
-| S2-19 | 토큰 검색 0건 | 예 | 확인 (디스크·로그) | 프로세스 목록은 표준 입력이라 인자에 없음. 감사 기록은 `--token` 값을 `***` 로 |
+| S2-18 | 등록 정보 `raCaSha256` 변조 | 예 | 확인 | 변조한 지문을 등록 코드로 받게 하면 30, 모의 EST 발급 기록 없음(토큰 미사용). 같은 토큰으로 정상 등록 성공은 내부 함수 단위 시험 (`TestEnrollWithPack`) |
+| S2-19 | 코드·토큰 검색 0건 | 예 | 확인 (디스크·로그) | 코드를 표준 입력으로 주면 프로세스 목록의 인자에 없음. 감사 기록은 `--code` 값을 `***` 로 |
 | S2-20 | 디스크 교체 뒤 reissue → enroll | 예 (`reenroll`) | 단위 시험 | 409 면 12 + 키·인증서 복구, reissue(모의 `Reset`) 뒤 새 키·새 일련번호, 릴리스 유지 (`TestReenroll`). 브로커 접속 거부는 P4 |
 | S2-21 | `unenroll --purge` | 예 | 확인 + 단위 시험 | 불일치 33·아무것도 안 지움(키트), purge 로 인증서·키·저널·릴리스 삭제·컨테이너 0 (`TestUnenroll`, 다른 루트에서 키트). 삭제 범위는 아래 B-04 |
 | S2-22 | 원격 SSH 세션 cmd-switch on | 예 | 확인 + 단위 시험 | `SSH_CONNECTION` 있으면 32, 스위치 그대로. SSH_* 없이 부모 프로세스가 `sshd` 여도 32 (키트: 이름이 `sshd` 인 스크립트 아래에서 `env -i` 로 실행). logind 원격 세션·audit 세션 ID·자기 이름 제외는 `TestRemoteSessionSignals`. 실제 SSH 로그인으로는 돌려 보지 않았다 |
