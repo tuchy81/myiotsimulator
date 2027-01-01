@@ -8,7 +8,7 @@
 #   kit.sh push-driver <이름> <버전> [signed|unsigned|bundlekey|broken|native|noschema|spi1]   수집 드라이버 팩 게시 (ring-25 태그도 옮긴다)
 #   kit.sh push-cmdlink <이름> <버전> [signed|bundlekey|broken|reviewers1|noschema]           명령 링크 팩 게시 (B16-4)
 #   kit.sh est-admin <경로?질의>  모의 EST 관리 API (예: ratelimit?reset=WELD-EDGE-012)
-#   kit.sh token <토큰> [엣지] [ttl초] [유효일수]   모의 EST 에 1회용 토큰 추가
+#   kit.sh code <코드> [엣지] [ttl초] [유효일수] [등록 정보의 엣지 ID]   모의 EST 에 등록 코드 추가 (사이트 콘솔의 코드 발급 흉내)
 #   kit.sh edge <명령…>         엣지 호스트 안에서 실행 (예: kit.sh edge iiot-agent status)
 #   kit.sh bundlectl <인자…>    iiot/bundlectl:$KIT_TAG 를 키트 네트워크에서 실행
 #   kit.sh down                 모두 내리고 볼륨 삭제
@@ -192,14 +192,17 @@ case ${1:-} in
     push hello
     push_config edge-config.yaml
     echo "[kit] 준비됨. 등록 예:"
-    echo "  echo dev-token-012 | docker exec -i $EDGE_CT iiot-agent enroll --edge $EDGE_ID --registry $REG --ra https://est.p03.local:8443 --plain-http"
+    echo "  testkit/kit.sh code K7QF-2M9P"
+    echo "  echo K7QF-2M9P | docker exec -i $EDGE_CT iiot-agent enroll --site est.p03.local --plain-http"
     ;;
   push) shift; push "$@" ;;
   push-config) shift; push_config "$@" ;;
   push-driver) shift; push_driver "$@" ;;
   push-cmdlink) shift; push_cmdlink "$@" ;;
   push-image) push_image ;;
-  token) est_admin "tokens?token=$2&edge=${3:-$EDGE_ID}&ttl=${4:-3600}&validDays=${5:-365}" ;;
+  code)
+    casha=$(edge sh -c "openssl x509 -in /etc/iiot/trust/ca-roots.pem -outform DER | sha256sum | cut -d' ' -f1")
+    est_admin "codes?code=$2&edge=${3:-$EDGE_ID}&groupId=HHI-D01-P03&registry=$REG&ra=https://est.p03.local:8443&raCaSha256=$casha&ttl=${4:-3600}&validDays=${5:-365}${6:+&packEdge=$6}" ;;
   est-admin) est_admin "$2" ;;
   edge) shift; edge "$@" ;;
   bundlectl) shift; bundlectl "$@" ;;

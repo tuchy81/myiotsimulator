@@ -22,11 +22,22 @@
 
 ## Unreleased — 점검 반영 (계약 2.0, 번들 3.1.0, 에이전트 2.1.0)
 
+### 제거 — 등록 꾸러미·토큰 직접 입력 (2027-01-02)
+
+- **엣지 등록 방법은 등록 코드 하나다.** 에이전트에서 `enroll --pack -|FILE`, `enroll --edge ID --registry H --ra URL [--token T]`(토큰 직접 입력), `reenroll --pack`, `preflight --pack`, `preflight --registry/--ra`를 없앴다 (주면 사용법 오류 2). 남은 것은 `enroll [--site 주소] [--code 코드]`와 `reenroll [--site 주소] [--code 코드]`뿐이다.
+- **사이트 콘솔**: D4의 `등록 꾸러미`·`토큰만` 버튼, `POST /api/edges/{edge}/pack`, `POST /api/edges/{edge}/tokens`, `iiot-site edge pack`을 없앴다. 토큰은 엣지가 등록 코드를 낼 때 C20이 만든다 (사후 점검 스텁은 내부에서 만든다). 토큰 이력·무효화(`GET /api/tokens`, `DELETE …/tokens/{id}`, D7 토큰 탭)와 등록 코드 발급·무효화는 그대로다.
+- **재발급이 새 등록 코드를 낸다**: D4 `재발급`(= `iiot-site edge reissue EDGE`, `POST /api/edges/{edge}/reissue`)은 유효 인증서를 폐기하고 꾸러미 대신 새 등록 코드를 준다 (본문 = `/code` 응답 + `revoked`, 헤더 `X-Revoked-Serials`는 그대로. CLI의 `-o` 옵션은 없앰). 엣지는 그 코드로 `sudo iiot-agent reenroll --site 주소`(로컬 등록이 없으면 `enroll`)를 실행한다.
+- **`preflight`는 단독 진단용**이다 (옵션은 `--json`뿐). `enroll`이 인증서를 받기 직전에 같은 점검을 스스로 하므로 등록 전에 따로 실행할 단계가 아니다. 등록 전에는 사이트 주소를 모르므로 `dns`·`ra`·`clock`·`registry`가 SKIP, 등록 뒤에는 `agent.yaml`의 주소로 본다.
+- 엣지가 코드를 내고 C20(`POST /.well-known/iiot/enroll-pack`)에서 받는 JSON은 그대로 계약 `EnrollPack`(`enroll-pack.schema.json`)이다. 문서에서는 **등록 정보**라고 부른다. 에이전트가 메모리에서만 쓰고 사람 손을 거치지 않는다.
+- 시험 도구: `testkit/kit.sh token` → `kit.sh code <코드> [엣지] [ttl초] [유효일수] [등록 정보의 엣지 ID]`, 모의 EST `/admin/codes`에 `packEdge`·`hosts`. C15 수용 시험(`acceptance.sh`)은 코드로 본다 (없는·만료 코드 10, ID 불일치 11, `raCaSha256` 변조 30·발급 기록 없음, `hosts` 관리 구역, 헬스 게이트 240, 없앤 인자 2). 사이트 e2e(`e2e.sh`)는 `/pack`·`/tokens` 404·405와 `edge pack` 종료 2를 본다. `integration/edges.sh`·`up-agent.sh`는 코드로만 등록한다 (`IIOT_ENROLL=pack` 없앰).
+- 시험 키트 엣지 호스트의 자동 등록(`IIOT_AUTO_ENROLL=true`)은 `IIOT_ENROLL_TOKEN` 대신 `IIOT_ENROLL_CODE`(+ `IIOT_SITE`, 없으면 `IIOT_RA`)를 받는다. `integration/edges.sh`의 `IIOT_ENROLL=pack`과 꾸러미·토큰 대체 경로도 없앴다.
+- **문서**: 엣지·사이트 브로커 매뉴얼, 아키텍처 §5.1·§5.3, 구현 사양서 B14, 용어집(등록 꾸러미 → 등록 정보), 문제 해결 색인, 백업·전환 안내서, 각 README.
+
 ### 추가 — 등록 코드 (2027-01-01)
 
-- **등록 코드로 엣지 등록**: 사이트 콘솔 D4 `등록 코드`(= `iiot-site edge code EDGE`, `POST /api/edges/{edge}/code`)가 8자 임시 번호를 낸다. 엣지에서는 `sudo iiot-agent enroll --site 주소`를 실행하고 코드만 넣으면 된다 — 에이전트가 C20의 `POST /.well-known/iiot/enroll-pack`에서 등록 꾸러미(주소·RA CA 지문·`hosts`·새 1회용 토큰)를 받아 기존 꾸러미 등록과 같은 길로 간다. 꾸러미 JSON을 사람이 옮길 필요가 없다. `reenroll --site`도 같다.
+- **등록 코드로 엣지 등록**: 사이트 콘솔 D4 `등록 코드`(= `iiot-site edge code EDGE`, `POST /api/edges/{edge}/code`)가 8자 임시 번호를 낸다. 엣지에서는 `sudo iiot-agent enroll --site 주소`를 실행하고 코드만 넣으면 된다 — 에이전트가 C20의 `POST /.well-known/iiot/enroll-pack`에서 등록 정보(주소·RA CA 지문·`hosts`·새 1회용 토큰)를 받아 그대로 등록한다. 이 JSON을 사람이 옮길 필요가 없다. `reenroll --site`도 같다.
 - 코드는 해시만 저장하고, 인증서가 발급되면 닫힌다 (그 전에는 5번까지 다시 사용). C20은 틀린 코드를 출발지 주소별로 10분에 10번까지만 받는다 (429, 에이전트 종료 24). 콘솔 DB 마이그레이션 V3(`enroll_code`).
-- 엣지에 `/etc/iiot/site`(주소 한 줄)가 있으면 주소도 묻지 않는다. 기존 `enroll --pack`·`--edge` 방식은 그대로다. `integration/edges.sh up`은 등록 코드로 등록한다 (`IIOT_ENROLL=pack`이면 꾸러미).
+- 엣지에 `/etc/iiot/site`(주소 한 줄)가 있으면 주소도 묻지 않는다. 기존 `enroll --pack`·`--edge` 방식은 이때는 남겼으나 2027-01-02에 없앴다 (위 "제거"). `integration/edges.sh up`은 등록 코드로 등록한다.
 - 시험: C15 수용 시험(`acceptance.sh`)에 등록 코드 8건(틀린 코드 10, 닿지 않는 주소 12, 표준 입력 코드로 등록, `--code` 감사 기록 가림, 등록 뒤 같은 코드 409 → 12), 사이트 e2e(`e2e.sh`)에 7건(`edge code`, 틀린 코드 401, 교환 200, `enroll_code`에 해시만·토큰 없음, `cert_event` 기록, 인증서 발급 뒤 401)을 더했다. 모의 EST에 `/.well-known/iiot/enroll-pack`과 `/admin/codes`.
 - 확인 (2027-01-01): C15 수용 시험 PASS 211 / FAIL 0, 사이트 격리 e2e PASS 59 / FAIL 0, 단위 시험(C15, C20, 콘솔 API). 통합 스택의 엣지 쌍 `WELD-EDGE-014`에서 ① `edges.sh up`(코드 발급 → `enroll --site` → RUNNING) ② 해제 뒤 터미널에서 코드를 직접 쳐 넣어 등록(틀린 코드 10 → 맞는 코드 0, 매뉴얼 화면 `cli-enroll-code.png`) ③ 콘솔 `재발급` → 새 코드 → `reenroll --site`(새 인증서, 접속 금지 해제, 브로커 재접속). 콘솔 화면(등록 코드 창, 이력의 등록 코드 표)은 매뉴얼 캡처로 확인했다.
 - **문서**: 엣지·사이트 브로커 매뉴얼(본문, 화면, PDF), 아키텍처 §5.1·§5.3, 구현 사양서 §2.6, 용어집, 문제 해결 색인, 백업·전환 안내서. D4 이력 창 제목을 "등록 코드·토큰·설정 번들 이력"으로.
@@ -46,7 +57,7 @@
 ### 보안
 
 - **로컬 버스 계정을 엣지마다 만든다** (A-02). 공통 배포 번들 **3.1.0**(`minAgentVer: 2.1.0`), C15 **2.1.0**. 번들에서 `config/localbus/credentials/`를 없애고 고정 계정 `c01`을 지웠다. C15가 `c03`·`c04`·`c05`·`c01-{이름}`의 비밀번호를 엣지마다 무작위로 만들어 `/var/lib/iiot/agent/localbus/`(0600)에 보관하고 `render/localbus/credentials/`로 쓴다. **올리는 순서: 에이전트 2.1.0 → 번들 3.1.0** (2.0.0 에이전트는 3.1.0 번들을 종료 20으로 거부. 3.0.0 번들은 2.1.0 에이전트에서도 돈다). 수용 기준 S3-41. 아키텍처 §11.5.
-- **접속 금지 규칙** (A-03). 접속 금지 중인 엣지의 `simplereenroll`을 403으로 거부하고(`cert_event`에 `BANNED`), 금지는 토큰 등록(`simpleenroll`, 재발급 꾸러미)으로 새 인증서가 발급될 때만 풀린다. 예전에는 같은 엣지의 다른 유효 인증서로 갱신하면 금지가 풀렸다. 인증서 한 장 폐기(D7)도 전처럼 엣지에 금지를 걸며, 폐기 창이 재발급 필요를 알려 준다. 아키텍처 §11.6.
+- **접속 금지 규칙** (A-03). 접속 금지 중인 엣지의 `simplereenroll`을 403으로 거부하고(`cert_event`에 `BANNED`), 금지는 토큰 등록(`simpleenroll`, 재발급으로 받은 등록 코드)으로 새 인증서가 발급될 때만 풀린다. 예전에는 같은 엣지의 다른 유효 인증서로 갱신하면 금지가 풀렸다. 인증서 한 장 폐기(D7)도 전처럼 엣지에 금지를 걸며, 폐기 창이 재발급 필요를 알려 준다. 아키텍처 §11.6.
 - **운영 설치 거부 규칙** (A-04). `iiot-site install`·`render`를 `--dev` 없이 실행하면 개발 기본 비밀값, 개발 계정(`admin:admin` 등), `ca.key` 마운트, 18083·8884 호스트 게시를 거부한다 (사유를 항목별로 출력, 종료 코드 2). 비밀값 5개는 `site.yaml`의 `secretsFile`(0600) 또는 환경변수로, 콘솔 사용자는 `secretsFile`의 `CONSOLE_USERS`에 `{bcrypt}` 해시로 받는다. `--stubs`도 거부한다. 개발 전용 구성은 `compose/compose.dev.yaml`로 분리했다. **(호환 깨짐: `--dev` 없이 개발 스택을 띄우던 스크립트는 `--dev`를 붙여야 한다.)** 아키텍처 §11.7.
 - 운영 설치물(deb `postinst`, 골든 이미지 스크립트)이 로컬 명령 스위치를 `disabled`로 만든다. 이미 있는 파일은 건드리지 않는다 (A-01).
 - 명령 핸드셰이크 (A-05): 앞 요청의 ACK·NAK·DONE이 정리 시간 안에 내려가지 않으면 새 요청을 쓰지 않고 `E_PLC_TIMEOUT`(PLC 미실행 확정). `finally`의 `CMD_REQ` 내림 예외가 DONE 결과를 덮지 않는다.

@@ -2,13 +2,11 @@ package agent
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
-	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -34,9 +32,10 @@ import (
 	"github.com/myiot/iiot-agent/internal/state"
 )
 
-// ---- 등록 꾸러미 (B14 (2), 계약 payload.EnrollPack) ----
+// ---- 등록 정보 (계약 payload.EnrollPack) ----
 
-// EnrollPack 은 사이트 콘솔이 토큰과 함께 발급하는 JSON 이다. 토큰은 메모리에서만 쓰고 출력·디스크·로그에 남기지 않는다.
+// EnrollPack 은 등록 코드를 내면 사이트(C20)가 돌려주는 등록 정보다: 주소, RA CA 지문, hosts, 그때 만든 1회용 토큰.
+// 사람 손을 거치지 않는다 (파일·표준 입력으로 받는 길은 없다). 토큰은 메모리에서만 쓰고 출력·디스크·로그에 남기지 않는다.
 type EnrollPack struct {
 	V          int               `json:"v"`
 	EdgeNodeID string            `json:"edgeNodeId"`
@@ -64,45 +63,21 @@ func firstN(s string, n int) string {
 
 var hexRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-// ReadPack 은 꾸러미를 표준 입력("-") 또는 파일에서 읽는다 (명령 인자·환경변수 금지, B14 (2) MUST).
-func ReadPack(src string, stdin io.Reader) (*EnrollPack, error) {
-	var r io.Reader
-	if src == "-" || src == "" {
-		r = stdin
-	} else {
-		f, err := os.Open(src)
-		if err != nil {
-			return nil, exitErr(ExitToken, "꾸러미 파일: %v", err)
-		}
-		defer f.Close()
-		r = f
-	}
-	b, err := io.ReadAll(io.LimitReader(r, 64<<10))
-	if err != nil {
-		return nil, exitErr(ExitToken, "꾸러미를 읽지 못했다: %v", err)
-	}
-	var p EnrollPack
-	if err := json.Unmarshal(bytes.TrimSpace(b), &p); err != nil {
-		return nil, exitErr(ExitToken, "꾸러미가 JSON 이 아니다")
-	}
-	return &p, nil
-}
-
-// Validate 는 꾸러미 형식과 유효기간을 본다. 만료면 10 (토큰을 쓰지 않는다).
+// Validate 는 등록 정보의 형식과 유효기간을 본다. 만료면 10 (토큰을 쓰지 않는다).
 func (p *EnrollPack) Validate(now time.Time) error {
 	switch {
 	case p.V != 1:
-		return exitErr(ExitToken, "꾸러미 버전 %d 를 모른다 (1)", p.V)
+		return exitErr(ExitToken, "등록 정보 버전 %d 를 모른다 (1)", p.V)
 	case !nodeIDRe.MatchString(p.EdgeNodeID):
-		return exitErr(ExitIDMismatch, "꾸러미의 edgeNodeId 형식이 맞지 않는다")
+		return exitErr(ExitIDMismatch, "등록 정보의 edgeNodeId 형식이 맞지 않는다")
 	case p.Registry == "" || !strings.HasPrefix(p.RA, "https://"):
-		return exitErr(ExitPKI, "꾸러미에 registry 와 https:// ra 가 있어야 한다")
+		return exitErr(ExitPKI, "등록 정보에 registry 와 https:// ra 가 있어야 한다")
 	case !hexRe.MatchString(strings.ToLower(p.RaCaSha256)):
-		return exitErr(ExitPreflight, "꾸러미의 raCaSha256 형식이 맞지 않는다 (SHA-256 hex)")
+		return exitErr(ExitPreflight, "등록 정보의 raCaSha256 형식이 맞지 않는다 (SHA-256 hex)")
 	case strings.TrimSpace(p.Token) == "":
-		return exitErr(ExitToken, "꾸러미에 토큰이 없다")
+		return exitErr(ExitToken, "등록 정보에 토큰이 없다")
 	case p.ExpiresAt > 0 && now.UnixMilli() > p.ExpiresAt:
-		return exitErr(ExitToken, "꾸러미가 만료됐다 (%s). 사이트에서 새 꾸러미를 받는다", time.UnixMilli(p.ExpiresAt).UTC().Format(time.RFC3339))
+		return exitErr(ExitToken, "등록 코드가 만료됐다 (%s). 사이트에서 새 코드를 받는다", time.UnixMilli(p.ExpiresAt).UTC().Format(time.RFC3339))
 	}
 	return nil
 }
@@ -126,7 +101,7 @@ func (a *Agent) CheckPackTrust(p *EnrollPack) error {
 			return nil
 		}
 	}
-	return exitErr(ExitPreflight, "꾸러미의 raCaSha256 가 이 PC 의 신뢰 앵커(ca-roots.pem)와 맞지 않는다. 토큰을 쓰지 않고 중단한다")
+	return exitErr(ExitPreflight, "사이트가 알려 준 RA CA 지문(raCaSha256)이 이 PC 의 신뢰 앵커(ca-roots.pem)와 맞지 않는다. 토큰을 쓰지 않고 중단한다")
 }
 
 // ---- /etc/hosts 관리 구역 ----
@@ -193,7 +168,7 @@ type Check struct {
 	Detail string `json:"detail"`
 }
 
-// PreflightOpts: 꾸러미가 있으면 그 값을, 없으면 인자 또는 agent.yaml 의 주소를 본다.
+// PreflightOpts: 등록 정보(Pack)가 있으면 그 값을, 없으면 agent.yaml 의 주소를 본다 (등록 전이면 주소 항목은 SKIP).
 type PreflightOpts struct {
 	Pack      *EnrollPack
 	Registry  string
@@ -301,7 +276,7 @@ func (a *Agent) Preflight(ctx context.Context, o PreflightOpts) ([]Check, error)
 
 	// 5. 이름 해석
 	if ra == "" && registry == "" {
-		add("dns", Skip, "주소가 없다 (--pack 또는 등록 뒤)")
+		add("dns", Skip, "주소가 없다 (등록 전. enroll 이 등록 정보를 받은 뒤 본다)")
 	} else {
 		var bad, ok []string
 		for _, h := range []string{hostOf(ra), hostOnly(registry)} {
@@ -592,11 +567,11 @@ func listeningPorts() []string {
 	return out
 }
 
-// ---- enroll --pack ----
+// ---- enroll ----
 
-// EnrollWithPack 은 꾸러미로 등록한다 (B14 (3)): 꾸러미 검사 → raCaSha256 확인(토큰 쓰기 전) → hosts → preflight → enroll.
-// src 가 파일이면 등록 성공 직후 지운다. o 의 PlainHTTP·간격·헬스 게이트 값은 그대로 쓰고 엣지·주소·토큰은 꾸러미에서 온다.
-func (a *Agent) EnrollWithPack(ctx context.Context, p *EnrollPack, src string, o EnrollOpts) (already bool, checks []Check, err error) {
+// EnrollWithPack 은 등록 코드로 받은 등록 정보로 등록한다 (B14 (3)): 형식 검사 → raCaSha256 확인(토큰 쓰기 전) → hosts → preflight → enroll.
+// o 의 PlainHTTP·간격·헬스 게이트 값은 그대로 쓰고 엣지·주소·토큰은 등록 정보에서 온다.
+func (a *Agent) EnrollWithPack(ctx context.Context, p *EnrollPack, o EnrollOpts) (already bool, checks []Check, err error) {
 	if err := p.Validate(a.Now()); err != nil {
 		return false, nil, err
 	}
@@ -622,26 +597,20 @@ func (a *Agent) EnrollWithPack(ctx context.Context, p *EnrollPack, src string, o
 	if err != nil {
 		return false, checks, err
 	}
-	o.Edge, o.Registry, o.RA, o.Token, o.TokenSource = p.EdgeNodeID, p.Registry, p.RA, p.Token, nil
+	o.Edge, o.Registry, o.RA, o.Token = p.EdgeNodeID, p.Registry, p.RA, p.Token
 	already, err = a.Enroll(ctx, o)
 	if err != nil && CodeOf(err) != ExitBundle {
 		return already, checks, err
 	}
-	// 인증서를 받았으면 (첫 동기화 실패 20 이어도) 토큰은 쓰였다: 꾸러미 파일을 지운다
-	if src != "" && src != "-" {
-		if rerr := os.Remove(src); rerr == nil {
-			a.logf("꾸러미 파일 %s 를 지웠다", src)
-		}
-	}
 	if c, cerr := a.LoadCert(); cerr == nil && p.GroupID != "" {
 		if g, _ := est.CheckIdentity(c, p.EdgeNodeID); g != "" && g != p.GroupID {
-			a.logf("주의: 인증서의 그룹 %s 가 꾸러미의 groupId %s 와 다르다", g, p.GroupID)
+			a.logf("주의: 인증서의 그룹 %s 가 등록 정보의 groupId %s 와 다르다", g, p.GroupID)
 		}
 	}
 	return already, checks, err
 }
 
-// ---- reenroll --pack ----
+// ---- reenroll ----
 
 // Reenroll 은 같은 ID 로 인증서를 다시 받는다 (디스크 교체·만료·키 유출 의심, B14 (5)). 로컬 키·인증서를 새로 만들고
 // 저널과 릴리스는 둔다. 실패하면 이전 키·인증서로 되돌린다. 사이트에서 edge reissue(옛 인증서 폐기)가 먼저다.
@@ -651,10 +620,10 @@ func (a *Agent) Reenroll(ctx context.Context, p *EnrollPack) error {
 	}
 	cfg, err := config.Load(a.P.AgentYAML())
 	if err != nil {
-		return exitErr(ExitPKI, "등록되지 않은 PC 다. enroll --pack 을 쓴다")
+		return exitErr(ExitPKI, "등록되지 않은 PC 다. enroll 을 쓴다")
 	}
 	if cfg.EdgeNodeID != p.EdgeNodeID {
-		return exitErr(ExitIDMismatch, "이 PC 는 %s 다. 꾸러미는 %s", cfg.EdgeNodeID, p.EdgeNodeID)
+		return exitErr(ExitIDMismatch, "이 PC 는 %s 다. 이 코드는 %s 의 것이다", cfg.EdgeNodeID, p.EdgeNodeID)
 	}
 	if err := a.CheckPackTrust(p); err != nil {
 		return &ExitError{Code: ExitPKI, Err: err}
@@ -707,7 +676,7 @@ func (a *Agent) Reenroll(ctx context.Context, p *EnrollPack) error {
 		restore()
 		var ee *est.Error
 		if errors.As(err, &ee) && ee.Status == http.StatusConflict {
-			return exitErr(ExitPKI, "RA 에 유효한 인증서가 아직 있다 (HTTP 409). 사이트에서 edge reissue 로 옛 인증서를 폐기한 뒤 새 꾸러미를 받는다")
+			return exitErr(ExitPKI, "RA 에 유효한 인증서가 아직 있다 (HTTP 409). 사이트에서 재발급(edge reissue)으로 옛 인증서를 폐기하고 새 코드를 받는다")
 		}
 		return estExit(err)
 	}

@@ -147,14 +147,14 @@ class EnrollPackAndDriverTest {
     }
 
     @Test
-    void reissueRevokesValidCertsBansBrokerThenIssuesNewPack(@TempDir Path dir) throws Exception {
+    void reissueRevokesValidCertsBansBrokerThenIssuesNewCode(@TempDir Path dir) throws Exception {
         Path caFile = dir.resolve("ca.crt");
         Files.writeString(caFile, pem(selfSignedCa(ec())));
         Db db = mock(Db.class);
         EmqxClient emqx = mock(EmqxClient.class);
         Map<String, Object> edgeRow = new HashMap<>(Map.of("edgeNodeId", EDGE, "groupId", SITE, "ring", "ring-25", "status", "ENROLLED"));
         when(db.row(startsWith("select * from edge"), any())).thenReturn(edgeRow);
-        when(db.row(startsWith("select id from enroll_token"), any())).thenReturn(new HashMap<>(Map.of("id", 7L)));
+        when(db.row(startsWith("select id from enroll_code"), any())).thenReturn(new HashMap<>(Map.of("id", 7L)));
         when(db.rows(startsWith("select serial from cert"), any())).thenReturn(List.of(new HashMap<>(Map.of("serial", "AA")), new HashMap<>(Map.of("serial", "BB"))));
         when(db.row(startsWith("select edge_node_id, not_after from cert"), any())).thenReturn(new HashMap<>(Map.of("edgeNodeId", EDGE, "notAfter", 5L)));
         when(db.update(startsWith("update cert set revoked_at"), any(), any(), any())).thenReturn(1);
@@ -163,9 +163,11 @@ class EnrollPackAndDriverTest {
 
         EdgeService.Reissue r = svc.reissue(EDGE, "operator");
         assertEquals(List.of("AA", "BB"), r.revoked());
-        assertEquals(EDGE, r.pack().get("edgeNodeId"));
-        assertEquals("harbor.p03.local:5000", r.pack().get("registry"));
-        assertNotNull(r.pack().get("token"));
+        assertEquals(EDGE, r.code().get("edgeNodeId"));
+        assertTrue(((String) r.code().get("code")).matches("^[A-Z2-9]{4}-[A-Z2-9]{4}$"));
+        assertEquals("est.p03.local", r.code().get("site"));
+        assertEquals("sudo iiot-agent reenroll --site est.p03.local", r.code().get("reenrollCommand"));
+        assertFalse(r.code().containsKey("token")); // 토큰은 엣지가 코드를 낼 때 C20 이 만든다
 
         InOrder o = inOrder(db, emqx);
         o.verify(db).update(startsWith("update cert set revoked_at"), any(), any(), eq("AA"));
@@ -173,7 +175,7 @@ class EnrollPackAndDriverTest {
         o.verify(emqx).post(eq("/banned"), argThat((Map<String, Object> m) -> "clientid".equals(m.get("as")) && ("edge-" + EDGE).equals(m.get("who"))));
         o.verify(emqx).post(eq("/banned"), argThat((Map<String, Object> m) -> "username".equals(m.get("as")) && EDGE.equals(m.get("who"))));
         o.verify(emqx).delete("/clients/{id}", "edge-" + EDGE);
-        o.verify(db).update(startsWith("insert into enroll_token"), any(), any(), any(), any(), any()); // 새 토큰은 폐기 뒤
+        o.verify(db).update(startsWith("insert into enroll_code"), any(), any(), any(), any(), any(), any()); // 새 코드는 폐기 뒤
     }
 
     @Test

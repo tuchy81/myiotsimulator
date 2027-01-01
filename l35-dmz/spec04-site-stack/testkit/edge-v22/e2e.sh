@@ -222,6 +222,7 @@ import json,sys; c=json.loads(sys.argv[1]); assert c['needsMigration'] is False 
 chk "변환한 설정 게시" "${CLI[@]}" publish $E
 
 # ---- 등록 코드 → C20 교환 (엣지의 iiot-agent enroll --site 가 하는 일을 curl 로) ----
+CASHA=$(openssl x509 -in "$S/pki/ca.crt" -outform DER | sha256sum | cut -d' ' -f1)
 out=$("${CLI[@]}" code $E 2>/dev/null)
 ECODE=$(sed -n 's/^등록 코드  *\([A-Z0-9-]*\).*/\1/p' <<<"$out")
 chk "edge code: 8자 코드 + 엣지에서 실행할 명령 ($ECODE)" bash -c "[[ '$ECODE' =~ ^[A-Z2-9]{4}-[A-Z2-9]{4}\$ ]] && grep -q 'iiot-agent enroll --site est.p03.local' <<<'$out'"
@@ -229,29 +230,24 @@ redeem() { curl -s -o "$S/w/code.json" -w '%{http_code}' --cacert "$S/pki/ca.crt
 chk "틀린 코드 → 401" [ "$(redeem ZZZZ-9999)" = 401 ]
 chk "edge list: 등록 대기 PENDING (코드만 발급한 상태)" bash -c "\"\${@}\" list | grep $E | grep -q PENDING" _ "${CLI[@]}"
 c=$(redeem "$(tr 'A-Z-' 'a-z ' <<<"$ECODE")")
-chk "코드 교환 200 ($c): 꾸러미(registry·ra·raCaSha256) + 새 1회용 토큰" python3 -c "
+chk "코드 교환 200 ($c): 등록 정보(registry·ra: site.yaml edgeEndpoints, raCaSha256=개발 CA DER SHA-256) + 새 1회용 토큰" python3 -c "
 import json; p=json.load(open('$S/w/code.json'))
 assert '$c'=='200' and p['v']==1 and p['edgeNodeId']=='$E' and p['groupId']=='HHI-D01-P03', p
 assert p['registry']=='harbor.p03.local:5000' and p['ra']=='https://est.p03.local:8443' and len(p['raCaSha256'])==64, p
+assert p['raCaSha256']=='$CASHA' and 'hosts' not in p, p
 assert len(p['token'])>20 and p['expiresAt']>0, p"
 row=$(psql "select redeem_count, used_at is null, length(code_hash), position('token' in pack_json) from enroll_code where edge_node_id='$E'")
 chk "enroll_code: 교환 1회, 열려 있음, 해시만 저장, 저장된 꾸러미에 토큰 없음 ($row)" [ "$row" = "1|t|64|0" ]
 chk "cert_event 에 코드 교환 기록" [ "$(psql "select count(*) from cert_event where edge_node_id='$E' and action='code' and result='OK'")" = 1 ]
+TOKEN=$(python3 -c "import json;print(json.load(open('$S/w/code.json'))['token'])")
 rm -f "$S/w/code.json"
+chk "꾸러미·토큰 수동 발급 API 는 없다 (POST /pack, /tokens → 404·405)" bash -c "[[ '$(api_post "/api/edges/$E/pack")' =~ ^40[45]\$ ]] && [[ '$(api_post "/api/edges/$E/tokens")' =~ ^40[45]\$ ]]"
+"${CLI[@]}" pack $E >/dev/null 2>&1; rc=$?
+chk "iiot-site edge pack 은 없는 명령 (rc=$rc)" [ $rc = 2 ]
 
-# ---- 등록 꾸러미 → EST ----
-chk "edge pack -o" "${CLI[@]}" pack $E -o "$S/w/pack.json"
-CASHA=$(openssl x509 -in "$S/pki/ca.crt" -outform DER | sha256sum | cut -d' ' -f1)
-chk "꾸러미 내용: registry·ra(site.yaml edgeEndpoints), raCaSha256=개발 CA DER SHA-256, 권한 600" python3 -c "
-import json,os,stat,sys; p=json.load(open('$S/w/pack.json'))
-assert p['v']==1 and p['edgeNodeId']=='$E' and p['groupId']=='HHI-D01-P03', p
-assert p['registry']=='harbor.p03.local:5000' and p['ra']=='https://est.p03.local:8443', p
-assert p['raCaSha256']=='$CASHA' and 'hosts' not in p and len(p['token'])>20, p
-assert stat.S_IMODE(os.stat('$S/w/pack.json').st_mode)==0o600"
-chk "edge list: 등록 대기 PENDING" bash -c "\"\${@}\" list | grep $E | grep -q PENDING" _ "${CLI[@]}"
-TOKEN=$(python3 -c "import json;print(json.load(open('$S/w/pack.json'))['token'])")
+# ---- 코드로 받은 토큰 → EST ----
 newkey "$S/w/c1"; code=$(enroll "$S/w/c1" "$TOKEN"); tocert "$S/w/c1"
-chk "꾸러미 토큰으로 simpleenroll 200 ($code)" [ "$code" = 200 ]
+chk "코드로 받은 토큰으로 simpleenroll 200 ($code)" [ "$code" = 200 ]
 chk "인증서가 발급되면 등록 코드는 닫힌다 → 401" [ "$(redeem "$ECODE")" = 401 ]
 FP=$(openssl pkey -in "$S/w/c1/k.pem" -pubout -outform DER 2>/dev/null | sha256sum | cut -d' ' -f1)
 row=$(psql "select token_id is not null, key_fp, remote_addr from cert_event where edge_node_id='$E' and action='enroll' and result='OK'")
@@ -292,10 +288,14 @@ v=$(psql "select count(*) from cert where edge_node_id='$E' and revoked_at is nu
 chk "살아 있는 인증서 0 ($v)" [ "$v" = 0 ]
 
 # ---- 재발급 → 409 없이 등록 → 접속 금지 자동 해제 ----
-chk "edge reissue -o" "${CLI[@]}" reissue $E -o "$S/w/pack2.json"
-TOKEN2=$(python3 -c "import json;print(json.load(open('$S/w/pack2.json'))['token'])")
+out=$("${CLI[@]}" reissue $E 2>/dev/null)
+ECODE2=$(sed -n 's/^등록 코드  *\([A-Z0-9-]*\).*/\1/p' <<<"$out")
+chk "edge reissue: 새 등록 코드 + reenroll 명령 ($ECODE2)" bash -c "[[ '$ECODE2' =~ ^[A-Z2-9]{4}-[A-Z2-9]{4}\$ ]] && grep -q 'iiot-agent reenroll --site est.p03.local' <<<'$out'"
+c=$(redeem "$ECODE2")
+TOKEN2=$(python3 -c "import json;print(json.load(open('$S/w/code.json')).get('token',''))"); rm -f "$S/w/code.json"
+chk "재발급 코드 교환 200 ($c)" [ "$c" = 200 ]
 newkey "$S/w/r1"; code=$(enroll "$S/w/r1" "$TOKEN2"); tocert "$S/w/r1"
-chk "재발급 꾸러미로 simpleenroll 200, 409 아님 ($code)" [ "$code" = 200 ]
+chk "재발급 코드로 받은 토큰으로 simpleenroll 200, 409 아님 ($code)" [ "$code" = 200 ]
 for i in $(seq 1 20); do [ "$(emqx_api "/banned" | python3 -c "import json,sys; print(len(json.load(sys.stdin)['data']))")" = 0 ] && break; sleep 1; done
 chk "새 인증서 발급 뒤 ${i}초 안에 접속 금지 해제" [ "$(psql "select count(*) from edge_ban")" = 0 ]
 chk "재발급 인증서로 8883 접속" mqtt "$S/w/r1"
@@ -310,7 +310,7 @@ chk "삭제가 인증서 폐기 (살아 있는 인증서 $v)" [ "$v" = 0 ]
 mqtt "$S/w/r1"; rc=$?
 chk "삭제 뒤 재접속 거부 (rc=$rc)" [ $rc != 0 ]
 a=$(psql "select string_agg(distinct action, ',') from audit where target='$E' or action like '%$E%'")
-chk "감사 기록 (code·pack·reissue·revoke·publish·migrate·DELETE)" bash -c "for k in /code /pack /reissue /revoke /config/publish /config/migrate DELETE; do grep -q \"\$k\" <<<'$a' || exit 1; done"
+chk "감사 기록 (code·reissue·revoke·publish·migrate·DELETE)" bash -c "for k in /code /reissue /revoke /config/publish /config/migrate DELETE; do grep -q \"\$k\" <<<'$a' || exit 1; done"
 code=$(api_post "/api/auth/logout")
 n=$(psql "select count(*) from audit where action='LOGOUT' and actor='admin' and result='OK'")
 chk "점검 B-20 로그아웃이 감사 기록에 남음 ($code, LOGOUT $n건)" bash -c "[ $code = 200 ] && [ $n = 1 ]"

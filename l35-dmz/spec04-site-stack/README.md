@@ -7,7 +7,7 @@ v1.1에서 더한 것 (브로커 관리 보강): 설정의 원본과 어긋남 �
 브리지의 메시지 흐름 추적(§5.3, §8.2.2), retained 조회·삭제와 세션 큐 비우기(§8.2.1), 콘솔 API 10개(§8.4), 수용 시험 S4-17–23.
 아래 4장의 "v1.1" 절과 6장의 표에 정리했다.
 
-v2.2에서 더한 것 (사이트 쪽, 구현 사양서 B14 (4)(6)·B05·B04 일부, `docs/specs-v2.2/INTERFACES-v2.2.md` §5): 등록 꾸러미(`POST /api/edges/{edge}/pack`),
+v2.2에서 더한 것 (사이트 쪽, 구현 사양서 B14 (4)(6)·B05·B04 일부, `docs/specs-v2.2/INTERFACES-v2.2.md` §5): 등록 꾸러미(`POST /api/edges/{edge}/pack`. 2027-01-02에 없앰 — 등록은 등록 코드로만 한다),
 재발급·엣지 단위 폐기, 폐기의 브로커 반영(세션 종료 + EMQX `banned`, 개발 대체), 엣지 삭제의 인증서 폐기(I-22), 등록 대기 표시,
 C20의 갱신 횟수 제한(1시간 3회 → 429)·토큰 사용 기록·대체 인증서 표시, 드라이버 카탈로그 D11과 게시 검사(S4-25), `iiot-site edge` 명령(S4-24).
 4장의 "v2.2" 절과 6장의 S4-24·S4-25에 정리했다.
@@ -145,7 +145,7 @@ flock /tmp/iiot-docker.lock bash l35-dmz/spec04-site-stack/testkit/smoke/ha-smok
 |---|---|
 | bridge | `RoutingTest`(라우팅 표, key, 헤더, lifecycle·health JSON, 하향 대상·다른 사이트 버림), `EdgeSessionsTest`(seq 순환, 누락 시 Rebirth, 엣지별 60초 제한, 세션 큐를 비운 뒤의 강제 Rebirth), `MessageTraceTest`(v1.1: 최근 200건, 최대 5대·6번째 거부, 30분 뒤 자동 중지, 머리 정보 항목만, is_historical 판정), `KafkaHealthRuleTest`(5초 offline, 10초 회복), `KafkaConnectionTest`(접속 패키지 검증, mTLS PEM 설정, 프로듀서 설정), v2.2: `DataAckAggregatorTest`(범위 병합, 1초·1,000건, 조각 jid는 전 조각 성공 + 병합 창 뒤에만, poison, 발행 실패 버림), `BackfillGovernorTest`(동시 10대, 256KB/s·1MB/s, 실시간 p95 ≥ 1초 신규 허가 중단, 허가 회수), `BirthlessDdataTest`(jid·tier 헤더, Kafka 성공 뒤 ack, BIRTH 없는 DDATA 버림·재정렬 대기 5초 뒤 Rebirth, N-1 jid 없음), `KafkaGroupLeaderElectorTest`(MockConsumer: 배정·회수·분실, 하트비트 지연 강등, failover 탈퇴·재참여, B03 컨슈머 설정) — 64개 |
 | est-proxy | `EnrollServiceTest`(정상 발급과 프로파일, 401·403·409·503, 토큰 1회용, 갱신과 폐기, PKCS#7, 개발 모드 잠금, v2.2: 토큰 사용 기록(토큰 ID·IP·CSR 공개키 지문), 대체 인증서 표시, 4번째 갱신 429 + Retry-After와 창이 지난 뒤 회복, 구르는 창 규칙, 점검 A-03: 접속 금지 중 갱신 403·`BANNED` 기록·토큰 등록은 허용) |
-| console:api | 점검 `AuditFixesTest`(A-04 개발·운영 콘솔 사용자 규칙, B-17 ext 소스: 검사 먼저·중지 시 계정 금지와 세션 종료·재개 시 해제, B-18 빌드 정보 버전, B-19 중복 등록 409, B-20 CSV 올리기·로그아웃 감사 기록), B16 `B16ConsoleTest`(카탈로그 스키마 읽기·스키마 없음·스키마 표, 명령 링크 탭: 드라이버 키 서명·리뷰 1인 거부·종류 불일치 3종(명령 링크 저장소의 드라이버 팩, 드라이버 저장소의 명령 링크 layer, `kind` 불일치)·번들 키 거부, S4-26 장치·경로별 오류와 스키마 없는 팩·종류 불일치 링크 거부, 게시 거부가 레지스트리 전에 멈춤, S4-27 v1 행 로드·게시 거부, 계약 벡터 `migrate/001`·`002`로 변환 미리보기·저장·변환 실패 시 저장 거부), v2.2 `EnrollPackAndDriverTest`(꾸러미 조립·site.yaml `edgeEndpoints`·raCaSha256, 등록 대기 상태, 재발급 순서(폐기 → banned 2건 → 세션 종료 → 새 토큰), 삭제가 인증서 폐기, ban 해제, 점검 A-03: 토큰 등록 발급만 ban 해제 조건, 가짜 미러로 드라이버 카탈로그(버전·ring·driver.yaml v2·서명: 드라이버 키 통과·번들 키 거부·무서명·native 거부), tar 읽기, S4-25 검사 6종(ring 태그로 풀기 포함)), `RegistryRulesTest`(토큰 수명 주기, 엣지 ID, 설정 검증(v2 템플릿, 1.x 필드 필드별 거부)·CSV v2, 게시 아티팩트와 서명 형식, ACL 생성, 접속 패키지 검증), `BrokerOpsRulesTest`(v1.1: 설치 템플릿에서 기대 설정 읽기, 어긋남 세 종류, ACL 규칙 비교, site.yaml 편집, 한도 값 검증, retained 허용 범위, 라이선스 경보 기준, 발행 API 차단) |
+| console:api | 점검 `AuditFixesTest`(A-04 개발·운영 콘솔 사용자 규칙, B-17 ext 소스: 검사 먼저·중지 시 계정 금지와 세션 종료·재개 시 해제, B-18 빌드 정보 버전, B-19 중복 등록 409, B-20 CSV 올리기·로그아웃 감사 기록), B16 `B16ConsoleTest`(카탈로그 스키마 읽기·스키마 없음·스키마 표, 명령 링크 탭: 드라이버 키 서명·리뷰 1인 거부·종류 불일치 3종(명령 링크 저장소의 드라이버 팩, 드라이버 저장소의 명령 링크 layer, `kind` 불일치)·번들 키 거부, S4-26 장치·경로별 오류와 스키마 없는 팩·종류 불일치 링크 거부, 게시 거부가 레지스트리 전에 멈춤, S4-27 v1 행 로드·게시 거부, 계약 벡터 `migrate/001`·`002`로 변환 미리보기·저장·변환 실패 시 저장 거부), v2.2 `EnrollPackAndDriverTest`(등록 정보 조립·site.yaml `edgeEndpoints`·raCaSha256, 등록 대기 상태, 재발급 순서(폐기 → banned 2건 → 세션 종료 → 새 등록 코드), 삭제가 인증서 폐기, ban 해제, 점검 A-03: 토큰 등록 발급만 ban 해제 조건, 가짜 미러로 드라이버 카탈로그(버전·ring·driver.yaml v2·서명: 드라이버 키 통과·번들 키 거부·무서명·native 거부), tar 읽기, S4-25 검사 6종(ring 태그로 풀기 포함)), `RegistryRulesTest`(토큰 수명 주기, 엣지 ID, 설정 검증(v2 템플릿, 1.x 필드 필드별 거부)·CSV v2, 게시 아티팩트와 서명 형식, ACL 생성, 접속 패키지 검증), `BrokerOpsRulesTest`(v1.1: 설치 템플릿에서 기대 설정 읽기, 어긋남 세 종류, ACL 규칙 비교, site.yaml 편집, 한도 값 검증, retained 허용 범위, 라이선스 경보 기준, 발행 API 차단) |
 | ext-adapter | `MapperTest`, `VirtualEdgeTest`, `SpoolTest` |
 | install (python) | `install/tests/test_render_rules.py`: 운영 설치 거부 규칙 12건(비밀값 없음·개발 기본값·평문 사용자·secretsFile 권한·`ra.mode: dev`·`--stubs`, 통과 시 `.env` 0600, 개발 설치는 그대로) + `iiot-site render` 종료 코드 4건 |
 | edge-stub | `EdgeCoreTest`, `DevCaIssuerTest`, v2.2 `EdgeCoreJidTest`(jid 단조 증가·tier live/backfill, data/ack로 미확인 정리, N-1 모드) |
@@ -267,7 +267,7 @@ B02 스텁의 한계: 저널이 없어 ack를 받아도 지우는 것은 메모�
 - 요청 본문은 base64 DER PKCS#10(`application/pkcs10`; PEM·DER도 받는다), 응답은 base64 PKCS#7 certs-only(`application/pkcs7-mime; smime-type=certs-only`)에 발급된 인증서 1장.
 - 검사: 토큰(존재·미사용·미만료·미폐기 → 아니면 401) → CSR의 CN이 토큰의 엣지와 같은지(403) → 이미 유효한 인증서(409) → 발급. CSR에 OU·SAN URI가 있으면 등록값과 같아야 하고(403), 없으면 등록값으로 채운다 (C15는 CN만 넣는다). 키는 ECDSA P-256(아니면 400). PKI에 닿지 않으면 503(`Retry-After: 300`)이고 토큰은 태우지 않는다.
 - 갱신: 인증서 없음 401, 폐기된 인증서·등록 해제·ID 불일치 403.
-- 점검 A-03: 접속 금지(`edge_ban`)가 걸린 엣지의 갱신은 **403**으로 거부하고 `cert_event`에 `action=reenroll, result=BANNED`로 남긴다. 그 엣지의 다른 유효 인증서로도 새 인증서를 받을 수 없다. 금지 중에도 토큰 등록(`simpleenroll`)은 된다 — 재발급 꾸러미로 등록하는 길이다.
+- 점검 A-03: 접속 금지(`edge_ban`)가 걸린 엣지의 갱신은 **403**으로 거부하고 `cert_event`에 `action=reenroll, result=BANNED`로 남긴다. 그 엣지의 다른 유효 인증서로도 새 인증서를 받을 수 없다. 금지 중에도 토큰 등록(`simpleenroll`)은 된다 — 재발급으로 받은 등록 코드로 등록하는 길이다.
 - 등록값·토큰·기록의 출처는 **콘솔 DB를 직접 읽고 쓴다** (`edge`, `enroll_token`, `cert`, `cert_event` 테이블. `Registry` 인터페이스 뒤에 있어 2차에 C11로 바꿀 수 있다).
 - `ra.mode: dev` → `shared/dev-pki/out/ca.{crt,key}`로 서명 (Subject `OU={G}, CN={E}` 순서로 인코딩 = dev-pki와 같음, SAN URI, clientAuth, 365일. `EST_VALIDITY_OVERRIDE=PT10M`처럼 줄일 수 있다).
 - `ra.mode: pki` → `POST {pkiUrl}/certificates` 로 넘긴다. 사내 PKI의 실제 API가 없어 `PkiIssuer` 주석의 작은 REST 계약을 가정했고 검증하지 못했다.
@@ -286,7 +286,7 @@ B02 스텁의 한계: 저널이 없어 ack를 받아도 지우는 것은 메모�
 - 감사: `/api/**`의 GET이 아닌 요청을 필터가 모두 기록한다 (거부된 시도도 FAIL로). 로그인(`LOGIN`)과 로그아웃(`LOGOUT`, 점검 B-20)은 `AuthController`가 기록한다. CSV 올리기(`…/config/import-csv`)는 저장하지 않지만 기록한다(점검 B-20). 기록하지 않는 것은 `POST …/config/validate` 하나다 — 상태를 바꾸지 않는 검사다.
 - 구성요소 버전(D1·D2, 점검 B-18): 콘솔은 자기 jar의 빌드 정보(`META-INF/build-info.properties`), 브리지·C20·예외 어댑터는 각자의 `/actuator/info`의 `build.version`에서 읽는다(5분 캐시). P4 모듈 버전은 `build.gradle.kts`의 `version = "2.0.0"` 한 곳이다. 빌드 정보가 없는 옛 이미지는 `-`로 보인다. 브로커·DB 버전은 전처럼 제품이 알려 주는 값이다.
 - 엣지 등록 `POST /api/edges`: 이미 등록된 ID면 **409**(점검 B-19, 전에는 400). 형식 오류는 400 그대로다.
-- 간이 레지스트리: 엣지 등록(`{부서}-EDGE-{3자리}`), 토큰(1회용·24시간, SHA-256 해시만 저장, 원문은 발급 응답에서 한 번), 엣지 설정 편집·검증(`EdgeConfigValidator` + 사이트·엣지 일치)·CSV 올리기, 게시(CONVENTIONS §8 형식을 Java로: `iiot/edge-config/{엣지 소문자}:current` + `sha256-<hex>.sig`), JSON 내보내기.
+- 간이 레지스트리: 엣지 등록(`{부서}-EDGE-{3자리}`), 토큰(1회용·24시간, SHA-256 해시만 저장, 원문은 엣지가 등록 코드를 낼 때 C20이 등록 정보에 넣어 한 번만 준다), 엣지 설정 편집·검증(`EdgeConfigValidator` + 사이트·엣지 일치)·CSV 올리기, 게시(CONVENTIONS §8 형식을 Java로: `iiot/edge-config/{엣지 소문자}:current` + `sha256-<hex>.sig`), JSON 내보내기.
 - 마법사 6단계는 단계별 결과와 항목별 원인을 DB에 남기고, 단계별 재실행과 "실패 단계부터" 실행을 한다. 사후 점검은 콘솔 안의 스텁 엣지 1대(`CHECK-EDGE-999`)가 등록 → 토큰 → EST 발급 → 8883 접속 → STATE 확인 → BIRTH·DATA → 브리지의 Kafka ack 확인까지 한다.
 - 경보: 브리지 세션 큐 50% 초과, 큐 드롭, 인증 실패 분당 10회 초과, ACL 거부(엣지별), STATE offline, 브리지 불통, 인증서 만료 30일 이내. v1.1: 설정 어긋남 1건 이상(`CONFIG_DRIFT`), 라이선스 만료 30일 전부터(`LICENSE_EXPIRY`), 접속 수가 라이선스 한도의 80% 초과(`CONN_LIMIT`).
 
@@ -325,14 +325,13 @@ B02 스텁의 한계: 저널이 없어 ack를 받아도 지우는 것은 메모�
 | GET | `/api/edges`, `/api/edges/{edge}`, `/api/edges/{edge}/config`, `/api/tokens` | viewer |
 | POST · PUT | `/api/edges`, `/api/edges/{edge}` | operator |
 | DELETE | `/api/edges/{edge}` (v2.2: 살아 있는 인증서 폐기 + 접속 금지 뒤 삭제) | admin |
-| POST · DELETE | `/api/edges/{edge}/tokens`, `/api/edges/{edge}/tokens/{id}`, `/api/tokens/{id}` | operator |
+| DELETE | `/api/edges/{edge}/tokens/{id}`, `/api/tokens/{id}` — 토큰 무효화 (토큰 수동 발급 `POST /api/edges/{edge}/tokens`는 2027-01-02에 없앰. 토큰은 엣지가 등록 코드를 낼 때 C20이 만든다) | operator |
 | PUT | `/api/edges/{edge}/config` | operator |
 | POST | `/api/edges/{edge}/config/validate`, `/config/import-csv`, `/config/publish` | operator |
 | POST | **B16** `/api/edges/{edge}/config/migrate[?apply=true]` (본문 `{yaml}` 선택) — iiot/v1 → v2 미리보기·저장 | operator |
 | POST | `/api/edges/{edge}/rebirth`, `/api/edges/{edge}/disconnect` | operator |
-| POST | **v2.2** `/api/edges/{edge}/pack` — 등록 꾸러미(EnrollPack JSON 본문) | operator |
-| POST · DELETE | `/api/edges/{edge}/code` — 등록 코드(8자 임시 번호) 발급: `{id, edgeNodeId, code, site, command, expiresAt}`. `/api/edges/{edge}/codes/{id}` — 무효화. 이력은 `GET /api/edges/{edge}`의 `codes` | operator |
-| POST | **v2.2** `/api/edges/{edge}/reissue` — 유효 인증서 폐기 + 새 꾸러미 (`X-Revoked-Serials`) | operator |
+| POST · DELETE | `/api/edges/{edge}/code` — 등록 코드(8자 임시 번호) 발급: `{id, edgeNodeId, code, site, command, reenrollCommand, expiresAt}`. `/api/edges/{edge}/codes/{id}` — 무효화. 이력은 `GET /api/edges/{edge}`의 `codes` | operator |
+| POST | **v2.2** `/api/edges/{edge}/reissue` — 유효 인증서 폐기 + 새 등록 코드 (본문 = `/code` 응답 + `revoked`, 헤더 `X-Revoked-Serials`) | operator |
 | POST | **v2.2** `/api/edges/{edge}/revoke` `{reason}` — 엣지의 인증서 전부 폐기 + 세션 종료·접속 금지 | operator |
 | GET | **v2.2** `/api/drivers[?refresh=true]`, `/api/drivers/{name}` — D11 수집 드라이버 (B16: 스키마 표·종류 검사) | viewer |
 | GET | **B16** `/api/cmdlinks[?refresh=true]`, `/api/cmdlinks/{name}` — D11 명령 링크 | viewer |
@@ -365,12 +364,12 @@ B02 스텁의 한계: 저널이 없어 ack를 받아도 지우는 것은 메모�
 
 | 기능 | 구현 |
 |---|---|
-| 등록 코드 `POST /api/edges/{edge}/code` (operator) → C20 `POST /.well-known/iiot/enroll-pack` | 콘솔이 8자 코드(글자 31종, 0·O·1·I·L 제외)를 내고 `enroll_code`(V3)에 코드 해시와 **토큰이 빠진 꾸러미**를 저장한다 (엣지당 유효 1개, 유효기간 = 토큰과 같음). 엣지가 C20에 `{"code":"…"}`를 내면 C20(`EnrollCodes`)이 1회용 토큰을 새로 만들어(이전 미사용 토큰 무효) 꾸러미에 넣어 준다. 코드는 인증서가 발급되면 닫히고(`EnrollService` → `closeCodes`) 그 전에는 5번까지 다시 낼 수 있다. 401 틀림·만료·사용됨·무효·상한, 403 엣지 없음·비활성, 409 이미 유효한 인증서, 429 틀린 코드 10분에 10번(출발지 주소별, 인스턴스 메모리). 교환은 `cert_event`에 `action=code`로 남는다. 응답의 `site`는 RA 이름(또는 `edgeEndpoints.hosts`의 그 IP) |
-| 등록 꾸러미 `POST /api/edges/{edge}/pack` (operator) | 새 토큰을 발급해(이전 미사용 토큰은 무효) 계약 `EnrollPack` JSON **그 자체**를 본문으로 준다 (`Cache-Control: no-store`). `registry`·`ra`는 `site.yaml`의 최상위 `edgeEndpoints.registry`·`edgeEndpoints.ra`(개발 기본 `harbor.p03.local:5000`, `https://est.p03.local:8443`), 없으면 `REGISTRY_REF_HOST`·`EST_URL`. `hosts`는 `edgeEndpoints.hosts`가 있을 때만 넣는다. `raCaSha256` = `CONSOLE_RA_CA_CERT`(기본 `/certs/ca.crt` = C20 서버 인증서를 발급한 개발 CA) DER의 SHA-256 hex. `site`가 문자열이라 사양의 `site.hosts`를 그대로 둘 수 없어 `edgeEndpoints` 아래에 뒀다 |
-| 재발급 `POST /api/edges/{edge}/reissue` (operator) | 폐기되지 않은 인증서 전부 폐기 → 브로커 반영(아래) → 새 꾸러미. 본문은 꾸러미, 폐기한 일련번호는 `X-Revoked-Serials` 헤더. 그래서 로컬 인증서가 없는 엣지도 409 없이 받는다. 꾸러미를 못 만들 상황(CA 파일 없음)이면 폐기 전에 멈춘다 |
+| 등록 코드 `POST /api/edges/{edge}/code` (operator) → C20 `POST /.well-known/iiot/enroll-pack` | 콘솔이 8자 코드(글자 31종, 0·O·1·I·L 제외)를 내고 `enroll_code`(V3)에 코드 해시와 **토큰이 빠진 등록 정보**를 저장한다 (엣지당 유효 1개, 유효기간 = 토큰과 같음). 엣지가 C20에 `{"code":"…"}`를 내면 C20(`EnrollCodes`)이 1회용 토큰을 새로 만들어(이전 미사용 토큰 무효) 등록 정보(계약 `EnrollPack` JSON)에 넣어 준다. 이 JSON은 에이전트가 메모리에서만 쓰고 사람 손을 거치지 않는다. 엣지 등록 방법은 이것 하나다. 코드는 인증서가 발급되면 닫히고(`EnrollService` → `closeCodes`) 그 전에는 5번까지 다시 낼 수 있다. 401 틀림·만료·사용됨·무효·상한, 403 엣지 없음·비활성, 409 이미 유효한 인증서, 429 틀린 코드 10분에 10번(출발지 주소별, 인스턴스 메모리). 교환은 `cert_event`에 `action=code`로 남는다. 응답의 `site`는 RA 이름(또는 `edgeEndpoints.hosts`의 그 IP) |
+| 등록 정보의 값 (엣지가 코드를 내고 받는 `EnrollPack`) | 사람이 받아 옮기던 등록 꾸러미 `POST /api/edges/{edge}/pack`과 토큰 수동 발급 `POST /api/edges/{edge}/tokens`는 2027-01-02에 없앴다. `registry`·`ra`는 `site.yaml`의 최상위 `edgeEndpoints.registry`·`edgeEndpoints.ra`(개발 기본 `harbor.p03.local:5000`, `https://est.p03.local:8443`), 없으면 `REGISTRY_REF_HOST`·`EST_URL`. `hosts`는 `edgeEndpoints.hosts`가 있을 때만 넣는다. `raCaSha256` = `CONSOLE_RA_CA_CERT`(기본 `/certs/ca.crt` = C20 서버 인증서를 발급한 개발 CA) DER의 SHA-256 hex. `site`가 문자열이라 사양의 `site.hosts`를 그대로 둘 수 없어 `edgeEndpoints` 아래에 뒀다 |
+| 재발급 `POST /api/edges/{edge}/reissue` (operator) | 폐기되지 않은 인증서 전부 폐기 → 브로커 반영(아래) → 새 등록 코드. 본문은 등록 코드 응답(`id`·`edgeNodeId`·`code`·`site`·`command`·`reenrollCommand`·`expiresAt`)에 `revoked`를 더한 것, 폐기한 일련번호는 `X-Revoked-Serials` 헤더로도 나간다. 엣지는 그 코드로 `sudo iiot-agent reenroll --site 주소`(로컬 등록이 없으면 `enroll`)를 실행한다. 그래서 로컬 인증서가 없는 엣지도 409 없이 받는다. 등록 정보를 못 만들 상황(CA 파일 없음)이면 폐기 전에 멈춘다 |
 | 엣지 폐기 `POST /api/edges/{edge}/revoke` `{reason}` (operator) | 사양 표의 `POST /api/certs/{serial}/revoke`를 엣지 단위로 묶은 것 (`iiot-site edge revoke`가 쓴다). 등록은 남는다 |
 | 삭제 `DELETE /api/edges/{edge}` (admin) | **I-22 답: 이제 삭제가 인증서를 폐기한다.** 살아 있는 인증서 폐기 + 브로커 반영 뒤 등록 삭제. 같은 ID로 다시 등록하면 409 없이 발급된다 |
-| 폐기의 브로커 반영 (개발 대체, B04) | 모든 폐기 경로(인증서 단위·엣지 단위·재발급·삭제)가 ① EMQX `DELETE /clients/edge-{E}` ② `POST /banned`에 clientid `edge-{E}`와 username `{E}`(인증서 CN = `peer_cert_as_username`) ③ 콘솔 DB `edge_ban`에 표시. 점검 A-03: ban 이후 그 엣지 ID로 **토큰 등록(`simpleenroll`, `cert_event.action = enroll`)**으로 발급된 인증서가 있고 그 인증서가 살아 있을 때만 콘솔이 3초 주기(`console.unban-interval-ms`)로 ban을 푼다. 갱신(`reenroll`) 발급은 해제 조건이 아니고, C20이 금지 중인 엣지의 갱신을 403(`BANNED`)으로 거부한다. 즉 금지는 운영자의 재발급(새 꾸러미)으로만 풀린다. 인증서 한 장 폐기(D7)도 지금처럼 엣지 금지를 건다 — 그 뒤에는 재발급이 필요하다 |
+| 폐기의 브로커 반영 (개발 대체, B04) | 모든 폐기 경로(인증서 단위·엣지 단위·재발급·삭제)가 ① EMQX `DELETE /clients/edge-{E}` ② `POST /banned`에 clientid `edge-{E}`와 username `{E}`(인증서 CN = `peer_cert_as_username`) ③ 콘솔 DB `edge_ban`에 표시. 점검 A-03: ban 이후 그 엣지 ID로 **토큰 등록(`simpleenroll`, `cert_event.action = enroll`)**으로 발급된 인증서가 있고 그 인증서가 살아 있을 때만 콘솔이 3초 주기(`console.unban-interval-ms`)로 ban을 푼다. 갱신(`reenroll`) 발급은 해제 조건이 아니고, C20이 금지 중인 엣지의 갱신을 403(`BANNED`)으로 거부한다. 즉 금지는 운영자의 재발급(새 등록 코드)으로만 풀린다. 인증서 한 장 폐기(D7)도 지금처럼 엣지 금지를 건다 — 그 뒤에는 재발급이 필요하다 |
 | 등록 대기 (B14 (6)) | `GET /api/edges` 행에 `enrollState`(`NONE`·`PENDING`·`EXPIRING`(4시간 이내 만료)·`USED`·`EXPIRED`·`REVOKED`), `tokenExpiresAt`, `tokenUsedAt`, `brokerBanned`. D4 목록의 "등록 대기" 열 |
 | C20 갱신 횟수 제한 | 엣지당 `simplereenroll` **성공**이 최근 1시간(구르는 창)에 3회면 4번째는 429 + `Retry-After`(가장 오래된 성공이 창에서 빠질 때까지 초). 횟수는 `cert_event`(reenroll OK)에서 세므로 재시작해도 이어지고, 거부된 요청은 세지 않는다. 검사는 인증서·폐기·ID 확인 뒤, 발급 전 |
 | C20 토큰 사용 기록 | `cert_event`에 `token_id`, `key_fp`(CSR 공개키 SubjectPublicKeyInfo DER의 SHA-256 hex), 기존 `remote_addr`(출발지 IP), 시각. 거부된 시도도 토큰·CSR을 읽은 데까지 남긴다 |
@@ -409,15 +408,14 @@ export IIOT_SITE_USER=operator IIOT_SITE_PASSWORD=operator      # 또는 ~/.conf
 ./iiot-site edge config migrate WELD-EDGE-012 --apply           # 변환 실패가 없을 때 저장 (게시는 따로)
 ./iiot-site cmdlink list | show xgt [--json]                    # B16: 명령 링크 카탈로그 (= edge cmdlink …). 수집 드라이버는 edge driver list|show
 ./iiot-site edge code WELD-EDGE-012                             # 등록 코드(8자) + 엣지에서 실행할 명령 (sudo iiot-agent enroll --site …)
-./iiot-site edge pack WELD-EDGE-012 [-o pack.json]              # 파일은 권한 600. 없으면 표준 출력 (→ iiot-agent enroll --pack -)
 ./iiot-site edge list | show WELD-EDGE-012 [--json]
 ./iiot-site edge revoke WELD-EDGE-012 [--reason …]
-./iiot-site edge reissue WELD-EDGE-012 [-o pack.json]
+./iiot-site edge reissue WELD-EDGE-012                          # 폐기 + 새 등록 코드 → 엣지에서 sudo iiot-agent reenroll --site 주소
 ./iiot-site edge login --user admin; ./iiot-site edge remove WELD-EDGE-012 [--yes]
 ```
 
 - 콘솔 REST(`IIOT_SITE_CONSOLE`, 기본 `http://localhost:3001` = 화면의 `/api` 프록시)를 부른다. 로그인 세션 쿠키는 `~/.config/iiot-site/session.cookies`(600)에 두고, 401이면 설정된 사용자로 다시 로그인한다. 역할은 콘솔이 판정한다(변경 operator, remove admin) — 403이면 종료 3과 필요한 역할을 알려 준다. 감사 기록은 콘솔 필터가 남긴다.
-- `--qr`(사양 표)과 운영 OIDC 장치 코드 흐름은 하지 않았다.
+- `--qr`(사양 표)과 운영 OIDC 장치 코드 흐름은 하지 않았다. `edge pack`과 `reissue -o`는 2027-01-02에 없앴다.
 
 ## 5. 다른 파트가 기대는 접점
 
@@ -426,7 +424,7 @@ export IIOT_SITE_USER=operator IIOT_SITE_PASSWORD=operator      # 또는 ~/.conf
 | 엣지 (P2, P3) | 브로커 `mqtts://mqtt.p03.local:8883` (mTLS, 인증서 `CN={E}, OU={G}`). STATE `spBv1.0/STATE/bridge-{G}` QoS 1 retain `{"online":true,"timestamp":…}`. ACL은 위 "C06" 절. 거부된 QoS 1 발행은 PUBACK 135, 거부된 구독은 SUBACK 135 (`deny_action = ignore`, 연결은 유지) |
 | 엣지 (P2) | EST `https://est.p03.local:8443/.well-known/est/…` (서버 인증서 `shared/dev-pki/out/est`, 개발 CA) |
 | 엣지 (P2) | 레지스트리 `harbor.p03.local:5000` (평문 HTTP): `iiot/edge-config/{엣지 소문자}:current`와 서명 태그. 공통 번들 `iiot/edge-bundle:{ring}`은 P3 CI나 `bundlectl`이 올린다 |
-| 엣지 (P2), 통합 (`integration/edges.sh`) | v2.2 등록 꾸러미 `POST /api/edges/{edge}/pack` (operator 이상, 세션 쿠키) → 200, 본문 = 계약 `EnrollPack` JSON (`hosts`는 있을 때만). `registry`는 포트 포함(`harbor.p03.local:5000`), `ra` = `https://est.p03.local:8443`, `raCaSha256` = 개발 CA DER SHA-256. C20 `simplereenroll` 4번째(1시간 안) → 429 + `Retry-After`. 엣지 삭제·재발급·폐기 → 브로커 세션 종료 + `banned`, 새 인증서 발급 뒤 3초 안에 해제 |
+| 엣지 (P2), 통합 (`integration/edges.sh`) | 등록 코드 `POST /api/edges/{edge}/code` (operator 이상, 세션 쿠키) → 200, `code`·`site`. 엣지가 C20 `POST /.well-known/iiot/enroll-pack`에 코드를 내면 본문 = 계약 `EnrollPack` JSON (`hosts`는 있을 때만). `registry`는 포트 포함(`harbor.p03.local:5000`), `ra` = `https://est.p03.local:8443`, `raCaSha256` = 개발 CA DER SHA-256. C20 `simplereenroll` 4번째(1시간 안) → 429 + `Retry-After`. 엣지 삭제·재발급·폐기 → 브로커 세션 종료 + `banned`, 새 인증서 발급 뒤 3초 안에 해제 |
 | Kafka (P5) | 접속 패키지 JSON을 콘솔 D1의 3단계(`POST /api/kafka/package`)로 가져온다. 브리지 주체는 `bridge-{site}`(인증서 CN), 컨슈머 그룹 `bridge-{site}`, 토픽은 미리 만들어져 있어야 한다 (브리지는 토픽을 만들지 않고 describe로 기다린다) |
 | Kafka (P5), v2.2 | `iiot.raw.{site}` DDATA에 헤더 `jid`·`tier`. 이중화(kafka 모드)에는 토픽 `iiot.bridge.leader.{site}`(파티션 1)와 `bridge-{site}`의 그 토픽 Read·Write·Describe, 그룹 `bridge-{site}-leader` Read, 그리고 스탠바이 BIRTH 캐시용으로 `iiot.device.birth.{site}` **Read** (그룹 없이 assign으로 읽는다) |
 | 엣지 (P3), v2.2 | DDATA의 MQTT 5 User Property `jid`·`tier`, `iiot/v1/{G}/{E}/data/ack` 구독 (ACL 허용됨) |
@@ -462,13 +460,13 @@ export IIOT_SITE_USER=operator IIOT_SITE_PASSWORD=operator      # 또는 ~/.conf
 | S4-21 | 세션 큐 비우기 | 예 | 확인. ① 브리지를 멈추고 잘못된 메시지 5건을 큐에 넣은 상태: 버려질 건수 표시(5건) → 확인 토큰으로 다시 확인 → 세션과 큐가 사라짐 ② 떠 있는 브리지 세션: 건수 표시(0건) → 다시 확인 → 실행 → 브리지가 새 세션으로 다시 붙고 온라인 엣지 3대(스텁 2 + 가상 엣지 1) 전부에 Rebirth. 틀린 토큰·재사용·사유 없음·다른 세션은 400. 한계는 8장 |
 | S4-22 | 메시지 흐름 추적 | 예 | 확인. 응답 항목이 머리 정보 8개뿐(이름·값 없음), 5대까지 켜지고 6번째는 409, 중지하면 자리가 남. 자동 중지는 60초로 줄여 확인했고(운영 30분으로는 돌려 보지 않았다), 30분 규칙 자체는 단위 시험으로 확인 |
 | S4-23 | 라이선스 만료 30일 전, 접속 수 80% | 대체값으로 | 확인(개발용 대체값: 만료 20일 뒤, 접속 한도 4): `LICENSE_EXPIRY`, `CONN_LIMIT` 경보, D1·D5에 만료일. 30일·80% 경계는 단위 시험. 실제 EMQX Enterprise 라이선스(`GET /license`)로는 확인하지 못했다 |
-| S4-24 | `iiot-site edge` 명령만으로 신규 등록, 감사 기록 | 예 (사이트 쪽) | 확인 (2026-12-31, `testkit/edge-v22/e2e.sh`, 격리 스택: EMQX·PostgreSQL·registry:2·콘솔 API·C20. B16 반영 후 다시 돌림: PASS 46 / FAIL 0, 기동 포함 68초): `add` → `config put`·`validate`·`publish` → `pack -o`(권한 600, registry·ra·raCaSha256 확인) → 꾸러미 토큰으로 EST 200 → 8883 접속 → `list` 등록 대기 PENDING→USED → `revoke`(EMQX banned 2건, 재접속 거부) → `reissue`(409 없이 발급, 3초 안에 ban 해제, 재접속) → operator `remove` 거부(종료 3) → admin `remove`(인증서 폐기, 재접속 거부), 감사 기록에 pack·reissue·revoke·publish·DELETE. EST 단계는 openssl·curl로 대신했고 실제 `iiot-agent enroll --pack -`(P2)와는 붙여 보지 않았다. 콘솔 화면(3001) 경유가 아니라 API 포트에 직접 붙였다 |
+| S4-24 | `iiot-site edge` 명령만으로 신규 등록, 감사 기록 | 예 (사이트 쪽) | 확인 (2026-12-31, `testkit/edge-v22/e2e.sh`, 격리 스택: EMQX·PostgreSQL·registry:2·콘솔 API·C20. B16 반영 후 다시 돌림: PASS 46 / FAIL 0, 기동 포함 68초): `add` → `config put`·`validate`·`publish` → `pack -o`(권한 600, registry·ra·raCaSha256 확인) → 꾸러미 토큰으로 EST 200 → 8883 접속 → `list` 등록 대기 PENDING→USED → `revoke`(EMQX banned 2건, 재접속 거부) → `reissue`(409 없이 발급, 3초 안에 ban 해제, 재접속) → operator `remove` 거부(종료 3) → admin `remove`(인증서 폐기, 재접속 거부), 감사 기록에 pack·reissue·revoke·publish·DELETE. EST 단계는 openssl·curl로 대신했고 실제 `iiot-agent enroll --pack -`(P2)와는 붙여 보지 않았다. 콘솔 화면(3001) 경유가 아니라 API 포트에 직접 붙였다. (꾸러미 방식은 2027-01-02에 없앰. `e2e.sh`는 지금 `pack -o` 대신 `code` → C20 코드 교환 → 그 토큰으로 EST, `reissue`의 새 등록 코드로 다시 등록, `POST /pack`·`/tokens`가 404·405이고 `edge pack`이 종료 2인 것을 본다. 위 PASS 건수는 바꾸기 전 것이다) |
 | S4-25 | `drivers`에 없는 `connector`를 쓴 설정 게시 | 예 | 확인 (같은 e2e + 단위 시험, v2 설정): drivers에 없는 connector 게시 거부, 미러에 없는 드라이버 거부, 번들 키로만 서명된 팩은 거부, 드라이버 키로 서명된 팩을 올린 뒤 통과. D11 카탈로그가 1.1.0 서명 검증(`driver-sign-2027`)·스키마 있음·1.0.0 무서명·ring-25→1.1.0·쓰는 엣지 1을 보여 줌. 실제 `bundlectl push-driver`(P2)가 만든 팩이 아니라 같은 형식을 흉내 낸 시험 스크립트(`push_driver.py`, 계약 2.0 매니페스트)로 올렸다 |
 | S4-26 | 스키마 위반 설정을 콘솔에서 게시 | 예 | 확인 (같은 e2e + `B16ConsoleTest`): 드라이버 스키마 위반(`params.unitId` 범위, 모르는 `params.speed`, `tags[…].addr` 패턴)과 명령 링크 스키마 위반(`command.base`) 게시 거부, `validate`가 `devices[PLC-07]` 아래 경로별로 사유 표시. 스키마 없는 팩(D-4)·종류가 어긋난 명령 링크 팩을 쓴 설정도 거부. 통과 설정(드라이버 + `command.link`)은 게시됨. 팩은 시험 스크립트로 만든 것이고 P3 공식 팩 2.0.0의 실제 스키마로는 돌려 보지 않았다 |
 | S4-27 | 콘솔 "2.0으로 변환" | 예 (API·CLI) | 확인 (같은 e2e + `B16ConsoleTest`, 계약 벡터 `migrate/001`·`002` 입력): DB에 넣은 v1 행이 그대로 읽히고 `needsMigration`, 게시·검증 거부(변환 안내), `config migrate` 미리보기는 저장하지 않음, 변환 실패(명령 링크를 정할 수 없는 connector)가 있으면 `--apply` 거부, `--apply` 뒤 v2·검증 통과·게시, 감사 기록에 `/config/migrate`. 화면 버튼·미리보기 대화상자는 `vue-tsc`·`vite build`까지만 |
 | (B14 (6)·(9)) | C20 갱신 제한·토큰 사용 기록·대체 표시, 폐기 반영 | 예 | 확인 (같은 e2e): 3회 200 뒤 4번째 429 + `Retry-After`, `cert_event`에 토큰 ID·CSR 공개키 지문·출발지 IP, 대체 3건. 폐기 → EMQX banned·재접속 거부("Banned"), 새 인증서 발급 뒤 해제 |
 
-화면(D1–D11)은 이미지 빌드와 타입 검사까지만 했다 (v2.2: D4의 꾸러미·재발급·폐기·등록 대기, D11, 설정 편집기의 드라이버 표도, B16: D11 탭·스키마 표, 편집기의 명령 링크 표·`command.link`·변환 대화상자·경로별 오류 표도 `vue-tsc`·`vite build` 통과까지). 사람이 브라우저에서 직접 눌러 보며 확인하지는 않았다. 다만 매뉴얼(`docs/manuals/site-broker-manual.md`)의 화면 그림은 캡처 스크립트(`docs/manuals/capture/capture-site.js`, 헤드리스 브라우저)가 실제 통합 스택에 로그인해 화면을 열고 찍은 것이다 — 화면이 뜨고 그려지는 것까지는 그 스크립트로 확인됐고, 모든 버튼·대화상자의 동작을 손으로 검증한 것은 아니다 (v1.1에서 더한 D1·D3·D5 부분도 같다. API는 위 표대로 스모크 시험으로 확인했다).
+화면(D1–D11)은 이미지 빌드와 타입 검사까지만 했다 (v2.2: D4의 꾸러미(2027-01-02에 없앰)·재발급·폐기·등록 대기, D11, 설정 편집기의 드라이버 표도, B16: D11 탭·스키마 표, 편집기의 명령 링크 표·`command.link`·변환 대화상자·경로별 오류 표도 `vue-tsc`·`vite build` 통과까지). 사람이 브라우저에서 직접 눌러 보며 확인하지는 않았다. 다만 매뉴얼(`docs/manuals/site-broker-manual.md`)의 화면 그림은 캡처 스크립트(`docs/manuals/capture/capture-site.js`, 헤드리스 브라우저)가 실제 통합 스택에 로그인해 화면을 열고 찍은 것이다 — 화면이 뜨고 그려지는 것까지는 그 스크립트로 확인됐고, 모든 버튼·대화상자의 동작을 손으로 검증한 것은 아니다 (v1.1에서 더한 D1·D3·D5 부분도 같다. API는 위 표대로 스모크 시험으로 확인했다).
 
 ## 7. 개발 환경에서 대신한 것
 
@@ -489,8 +487,8 @@ export IIOT_SITE_USER=operator IIOT_SITE_PASSWORD=operator      # 또는 ~/.conf
 - v2.2 이중화에서 사이트 콘솔은 아직 `bridge:8081` 하나만 본다(콘솔 쪽 변경 필요). 이중화 상태의 전체 `smoke.sh`는 돌리지 않았다.
 - NTP(chrony)와 로그 수집기(Loki 게이트웨이): Compose에 넣지 않았다. 운영 설치에서는 DMZ에 chrony 2대와 Loki 게이트웨이 1대를 두고, 각 컨테이너의 표준 출력을 수집기로 보낸다. 사전 점검의 "시각 동기"는 레지스트리 응답의 Date 헤더와 초 단위로 비교하는 정도다.
 - 사내 PKI 연동(`ra.mode: pki`)은 가정한 REST 계약으로 구현만 했다. 폐기 요청을 PKI로 넘기는 것도 없다 (콘솔 DB에 폐기를 기록해 C20이 갱신을 거부하고, 브로커 접속을 끊는 데까지).
-- 브로커는 인증서 폐기(CRL·OCSP)를 보지 않는다. v2.2의 개발 대체: 폐기 즉시 세션을 끊고 EMQX `banned`(clientid `edge-{E}`, username `{E}`)로 재접속을 막는다. 한계 ① ban은 인증서가 아니라 엣지 ID 단위라, 갱신으로 받은 다른 유효 인증서도 같이 막힌다(인증서 하나만 폐기해도 그 엣지 전체가 막히고, 금지 중에는 갱신도 403이라 **재발급 꾸러미로 다시 등록해야** 풀린다 — 점검 A-03. 전에는 다른 유효 인증서로 갱신하면 풀렸다) ② 재발급으로 새 인증서가 발급돼 ban이 풀리면 폐기된 옛 인증서도 만료 전까지 다시 붙을 수 있다 ③ ban 등록이 EMQX 장애로 실패하면 다시 시도하지 않는다(응답의 `banned=false`로만 알린다) ④ EMQX `banned`의 기본 만료(`until` 미지정)를 따른다. 운영은 B04 CRL/OCSP. PKI로 폐기 전달도 아직 없다.
-- v2.2에서 하지 않은 것: `iiot-site edge pack --qr`, 운영 OIDC 장치 코드 흐름, 꾸러미 `hosts`를 콘솔 화면에서 편집(`site.yaml`의 `edgeEndpoints.hosts`를 손으로 쓴다), D11에서 드라이버 거부 목록(`driver-denylist.yaml`) 표시, 갱신 횟수 제한의 다중 인스턴스 경합(같은 순간 동시 요청은 4번째가 통과할 수 있다).
+- 브로커는 인증서 폐기(CRL·OCSP)를 보지 않는다. v2.2의 개발 대체: 폐기 즉시 세션을 끊고 EMQX `banned`(clientid `edge-{E}`, username `{E}`)로 재접속을 막는다. 한계 ① ban은 인증서가 아니라 엣지 ID 단위라, 갱신으로 받은 다른 유효 인증서도 같이 막힌다(인증서 하나만 폐기해도 그 엣지 전체가 막히고, 금지 중에는 갱신도 403이라 **재발급으로 받은 등록 코드로 다시 등록해야** 풀린다 — 점검 A-03. 전에는 다른 유효 인증서로 갱신하면 풀렸다) ② 재발급으로 새 인증서가 발급돼 ban이 풀리면 폐기된 옛 인증서도 만료 전까지 다시 붙을 수 있다 ③ ban 등록이 EMQX 장애로 실패하면 다시 시도하지 않는다(응답의 `banned=false`로만 알린다) ④ EMQX `banned`의 기본 만료(`until` 미지정)를 따른다. 운영은 B04 CRL/OCSP. PKI로 폐기 전달도 아직 없다.
+- v2.2에서 하지 않은 것: 등록 코드 QR 출력(`--qr`), 운영 OIDC 장치 코드 흐름, 등록 정보의 `hosts`를 콘솔 화면에서 편집(`site.yaml`의 `edgeEndpoints.hosts`를 손으로 쓴다), D11에서 드라이버 거부 목록(`driver-denylist.yaml`) 표시, 갱신 횟수 제한의 다중 인스턴스 경합(같은 순간 동시 요청은 4번째가 통과할 수 있다).
 - B16에서 하지 않은 것·한계: ① 화면은 타입 검사·빌드와 매뉴얼 캡처 스크립트(`capture-site.js`가 화면을 열어 찍음)까지다. 사람이 손으로 눌러 가며 확인하지는 않았다 ② 통합 스택(`iiot-site`)의 콘솔 DB에 있는 실제 v1 설정은 변환하지 않았다 — 통합 전환(B16-11 3단계)에서 리드가 `iiot-site edge config migrate`로 바꾼다 ③ P3 공식 팩 2.0.0이 미러에 올라오기 전에는 opcua·modbus·lora를 쓰는 설정이 "미러에 팩이 없습니다"로 게시 거부된다(내장 드라이버 허용을 없앴다) ④ 명령 링크 팩 C15 쪽 검사·적용(P2)과 콘솔이 같은 결과를 내는지는 실제 `bundlectl push-cmdlink` 팩으로 맞춰 보지 않았다 ⑤ 스키마 표는 `properties`·`items`·`anyOf`/`oneOf`를 펼치고 `not`은 한 줄 요약만 한다 ⑥ 접속 패키지 `contractVer`는 주 버전 비교라 계약 1.x로 만든 Kafka 접속 패키지(`contractVer: 1.0`)는 마법사에서 "호환 안 됨"이 된다(D-1a, P5가 2.0으로 다시 내야 한다).
 - C20은 콘솔 DB에 기록이 없는 인증서(예: dev-pki 스크립트가 만든 `WELD-EDGE-012`)의 갱신을, 엣지가 등록되어 있으면 받아 준다.
 - 마법사 3단계의 "쓰기·읽기 권한 확인"은 브리지가 패키지의 토픽을 describe 하는 것까지다. 실제 쓰기는 6단계에서 확인된다. mTLS Kafka(P5)와는 붙여 보지 않았다 (`auth: mtls` 설정은 단위 시험만).
@@ -519,7 +517,7 @@ v1.1에서 스펙과 다르거나 다 하지 못한 것
 
 ## 9. 계약 라이브러리에 올릴 후보
 
-- OCI 미디어 타입과 서명 형식 상수, simple signing payload 생성·검증 (`console/api/.../OciPublisher`). v2.2: 드라이버 팩 읽기(tar.gz에서 `driver.yaml`, `DriverCatalog`)와 등록 꾸러미 조립(`EnrollPacks`, 특히 `hosts`가 없을 때 키를 빼는 규칙 — 계약 레코드는 null을 그대로 쓰면 스키마 위반).
+- OCI 미디어 타입과 서명 형식 상수, simple signing payload 생성·검증 (`console/api/.../OciPublisher`). v2.2: 드라이버 팩 읽기(tar.gz에서 `driver.yaml`, `DriverCatalog`)와 등록 정보 조립(`EnrollPacks`, 특히 `hosts`가 없을 때 키를 빼는 규칙 — 계약 레코드는 null을 그대로 쓰면 스키마 위반).
 - `ext/v1/` 네임스페이스 토픽 도우미 (`ext-adapter/.../ExtTopics`).
 - 접속 패키지 검증 (`bridge/.../KafkaConnection.validate`, 콘솔 `WizardService.validatePackage`에 같은 규칙이 두 번 있다).
 - `_sys/*` → health JSON 변환 (`bridge/.../Routing.health`), 등록 토큰 해시 규칙(SHA-256 hex), `edge_node_id` 형식 정규식(`{부서}-EDGE-{3자리}`).

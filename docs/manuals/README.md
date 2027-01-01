@@ -4,8 +4,8 @@
 
 | 매뉴얼 | 대상 | 다루는 것 | 문서 | PDF |
 |---|---|---|---|---|
-| 엣지 운영 매뉴얼 | 현장 설치 담당, 엣지 운영자, 플랫폼 운영자 | C15 `iiot-agent`(preflight, 등록 코드·꾸러미 등록, status, 관리 화면 `ui`, sync·renew, 드라이버·명령 링크, 명령 스위치, 인증서, 문제 해결), DinD 개발 엣지 쌍 | [edge-manual.md](edge-manual.md) | [pdf/edge-manual.pdf](pdf/edge-manual.pdf) |
-| 사이트 브로커 운영 매뉴얼 | 사이트 운영자·관리자 (viewer·operator·admin) | 사이트 콘솔 D1–D11(엣지 온보딩, 스키마 검증, 2.0 변환, 등록 코드·등록 꾸러미, 인증서 폐기·재발급, 브로커, 브리지, 배포, 드라이버·명령 링크 카탈로그, 경보·감사), EMQX, `iiot-site` CLI | [site-broker-manual.md](site-broker-manual.md) | [pdf/site-broker-manual.pdf](pdf/site-broker-manual.pdf) |
+| 엣지 운영 매뉴얼 | 현장 설치 담당, 엣지 운영자, 플랫폼 운영자 | C15 `iiot-agent`(등록 코드로 등록, 사전 점검, status, 관리 화면 `ui`, sync·renew, 드라이버·명령 링크, 명령 스위치, 인증서, 문제 해결), DinD 개발 엣지 쌍 | [edge-manual.md](edge-manual.md) | [pdf/edge-manual.pdf](pdf/edge-manual.pdf) |
+| 사이트 브로커 운영 매뉴얼 | 사이트 운영자·관리자 (viewer·operator·admin) | 사이트 콘솔 D1–D11(엣지 온보딩, 스키마 검증, 2.0 변환, 등록 코드, 인증서 폐기·재발급, 브로커, 브리지, 배포, 드라이버·명령 링크 카탈로그, 경보·감사), EMQX, `iiot-site` CLI | [site-broker-manual.md](site-broker-manual.md) | [pdf/site-broker-manual.pdf](pdf/site-broker-manual.pdf) |
 | Kafka 영역 운영 매뉴얼 | Kafka·플랫폼 운영자·관리자 (viewer·operator·admin) | Kafka 콘솔 K1–K10(카탈로그, 사이트 온보딩, ACL, 컨슈머 그룹, 레코드 조회·jid, DLQ·미매핑, 스키마, 경보), 허브 서비스 C09–C14, `iiot-kafka` CLI, 유실 대조(`jid-check`) | [kafka-manual.md](kafka-manual.md) | [pdf/kafka-manual.pdf](pdf/kafka-manual.pdf) |
 
 - 개발 환경 계정: `viewer/viewer`, `operator/operator`, `admin/admin` (운영은 사내 SSO의 역할). 각 매뉴얼에 역할별로 할 수 있는 것을 표로 적었다.

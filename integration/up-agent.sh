@@ -33,14 +33,14 @@ fi
 step "3/6 공통 배포 번들 게시 (스펙 03 CI → 레지스트리, ring-25)"
 ( cd "$ROOT/l2-edge/containers/spec03-edge-runtime" && REGISTRY=localhost:5000 RING=ring-25 bundle/ci/build-bundle.sh ) 2>&1 | tail -4
 
-step "4/6 사이트 콘솔: 엣지 설정 저장·게시, 등록 토큰 발급"
+step "4/6 사이트 콘솔: 엣지 설정 저장·게시, 등록 코드 발급"
 jar="$RUN/site.jar"; api=http://localhost:3001/api
 curl -fsS -c "$jar" -H 'Content-Type: application/json' -d '{"username":"admin","password":"admin"}' $api/auth/login >/dev/null
 curl -sS -b "$jar" -H 'Content-Type: application/json' -d "{\"edgeNodeId\":\"$EDGE\",\"ring\":\"ring-25\",\"org\":\"용접기술부\"}" -o /dev/null $api/edges || true
 python3 -c 'import json,sys; print(json.dumps({"yaml": open(sys.argv[1]).read()}))' "$HERE/edge-config.yaml" > "$RUN/config-body.json"
 curl -fsS -b "$jar" -X PUT -H 'Content-Type: application/json' --data-binary @"$RUN/config-body.json" $api/edges/$EDGE/config -o /dev/null
 curl -fsS -b "$jar" -X POST $api/edges/$EDGE/config/publish | head -c 300; echo
-TOKEN="$(curl -fsS -b "$jar" -X POST $api/edges/$EDGE/tokens | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
+CODE="$(curl -fsS -b "$jar" -X POST $api/edges/$EDGE/code | python3 -c 'import json,sys; print(json.load(sys.stdin)["code"])')"
 
 step "5/6 엣지 호스트 기동과 등록 (iiot-agent enroll)"
 docker rm -f iiot-edge-host >/dev/null 2>&1 || true
@@ -52,8 +52,7 @@ docker network connect edge-ot iiot-edge-host
 until docker exec iiot-edge-host docker info >/dev/null 2>&1; do sleep 2; done
 docker exec iiot-edge-host sh -c 'mkdir -p /etc/iiot/local && echo enabled > /etc/iiot/local/cmd-switch'
 set +e
-echo "$TOKEN" | docker exec -i iiot-edge-host iiot-agent enroll --dev --edge $EDGE \
-  --registry harbor.p03.local:5000 --ra https://est.p03.local:8443 --plain-http
+echo "$CODE" | docker exec -i iiot-edge-host iiot-agent enroll --dev --site est.p03.local --plain-http
 echo "enroll 종료 코드: $?"
 set -e
 

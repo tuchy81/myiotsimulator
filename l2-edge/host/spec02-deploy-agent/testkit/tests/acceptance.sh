@@ -31,9 +31,9 @@ rc_of() { "$@" >/tmp/s2-out.txt 2>&1; echo $?; }
 sync_rc() { rc_of agent sync; }
 cid() { E docker ps -aq --no-trunc --filter "label=com.docker.compose.project=iiot-edge" --filter "label=com.docker.compose.service=$1"; }
 started() { E docker inspect --format '{{.State.StartedAt}}' "$(cid "$1")" 2>/dev/null; }
-enroll() { # enroll <edge> <token> [추가 인자…]  (토큰은 표준 입력)
-  local e=$1 t=$2; shift 2
-  printf '%s\n' "$t" | E iiot-agent "$@" enroll --edge "$e" --registry "$REG" --ra "$RA" --plain-http \
+enroll() { # enroll <등록 코드> [추가 인자…]  (코드는 표준 입력. 엣지 ID·주소는 코드로 받은 등록 정보에서 온다)
+  local c=$1; shift
+  printf '%s\n' "$c" | E iiot-agent "$@" enroll --site est.p03.local --plain-http \
     --sync-interval 1h --health-interval 5s --cert-check-interval 15s --health-gate 30 >/tmp/s2-out.txt 2>&1
   echo $?
 }
@@ -47,20 +47,21 @@ echo "== 준비: 키트 기동 =="
 "$KIT" down >/dev/null 2>&1
 "$KIT" up || { echo "키트 기동 실패"; exit 1; }
 
-echo "== S2-02 만료·없는 토큰 → 10, 인증서 없음 =="
-"$KIT" token tok-expired "$EDGE" 0
-check "S2-02 없는 토큰 → 종료 코드 10" eq "$(enroll $EDGE no-such-token)" 10
-check "S2-02 만료 토큰 → 종료 코드 10" eq "$(enroll $EDGE tok-expired)" 10
+echo "== S2-02 만료·없는 등록 코드 → 10, 인증서 없음 =="
+"$KIT" code XPRD-2222 "$EDGE" 0
+check "S2-02 없는 코드 → 종료 코드 10" eq "$(enroll ZZZZ-9999)" 10
+check "S2-02 만료 코드 → 종료 코드 10" eq "$(enroll XPRD-2222)" 10
 check "S2-02 인증서 없음" eq "$(E sh -c 'ls /etc/iiot/certs/edge.crt 2>/dev/null | wc -l')" 0
 
 echo "== S2-03 등록값과 다른 ID → 11 =="
-"$KIT" token tok-main "$EDGE" 3600 20      # 20일짜리 인증서를 발급한다 (S2-12 용)
-check "S2-03 다른 ID → 종료 코드 11" eq "$(enroll WELD-EDGE-099 tok-main)" 11
+"$KIT" code WRNG-2222 "$EDGE" 3600 365 WELD-EDGE-099   # 등록 정보의 엣지 ID 가 사이트 등록값(토큰의 엣지)과 다르다
+check "S2-03 다른 ID → 종료 코드 11" eq "$(enroll WRNG-2222)" 11
 check "S2-03 인증서 없음" eq "$(E sh -c 'ls /etc/iiot/certs/edge.crt 2>/dev/null | wc -l')" 0
+"$KIT" code MAJN-2222 "$EDGE" 3600 20      # 20일짜리 인증서를 발급한다 (S2-12 용)
 
 echo "== S2-01 enroll 1회 → 인증서, hello 번들, RUNNING, 5분 이내 =="
 T0=$(date +%s)
-RC=$(enroll $EDGE tok-main)
+RC=$(enroll MAJN-2222)
 T1=$(date +%s)
 cp /tmp/s2-out.txt /tmp/s2-enroll.txt
 sed 's/^/    /' /tmp/s2-enroll.txt
@@ -75,15 +76,15 @@ check "B-05 journal.commitMs 기본값 → IIOT_JOURNAL_COMMIT_MS=1000" E grep -
 check "B-01 에이전트 버전 = 코드의 버전 상수 = 2.1.0 (build-deb.sh 기본값이 읽는 줄)" eq "$(E iiot-agent version) $(sed -n 's/^var Version = "\(.*\)"$/\1/p' "$HERE/../../internal/version/version.go")" "2.1.0 2.1.0"
 check "S2-01 커넥터 파일" eq "$(E sh -c 'ls /opt/iiot/current/render/connectors')" "PLC-03.yaml"
 check "S2-01 컨테이너가 커넥터 파일을 본다" eq "$(E docker exec iiot-edge-uplink-1 ls /connectors)" "PLC-03.yaml"
-check "S2-01 enroll 재실행은 상태만 보여준다 (0)" eq "$(enroll $EDGE whatever)" 0
-check "S2-01 토큰이 디스크에 없다" eq "$(E sh -c 'grep -rl tok-main /etc/iiot /opt/iiot /var/lib/iiot /run/iiot /var/log 2>/dev/null | wc -l')" 0
+check "S2-01 enroll 재실행은 상태만 보여준다 (0)" eq "$(enroll WHAT-EVER)" 0
+check "S2-01 코드·토큰이 디스크에 없다" eq "$(E sh -c 'grep -rliE "majn-?2222" /etc/iiot /opt/iiot /var/lib/iiot /run/iiot /var/log 2>/dev/null | wc -l')" 0
 E sh -c 'mkdir -p /tmp/fresh/etc/iiot/trust && cp /etc/iiot/trust/* /tmp/fresh/etc/iiot/trust/'
-check "S2-02 재사용 토큰 → 종료 코드 10" eq "$(enroll $EDGE tok-main --root /tmp/fresh)" 10
+check "S2-02 인증서가 나간 뒤 같은 코드 재사용 → 종료 코드 12 (409)" eq "$(enroll MAJN-2222 --root /tmp/fresh)" 12
 check "S2-02 재사용: 인증서 없음" eq "$(E sh -c 'ls /tmp/fresh/etc/iiot/certs/edge.crt 2>/dev/null | wc -l')" 0
 V1=$(st 'd["deployRev"]'); C1=$(st 'd["configRev"]')
 
 echo "== S2-12 잔여 30일 이하 인증서 → 자동 갱신, uplink 재시작 =="
-# tok-main 은 20일짜리 인증서를 줬다. 데몬의 인증서 확인(15초 간격)이 simplereenroll 로 갱신해야 한다
+# MAJN-2222 는 20일짜리 인증서를 줬다. 데몬의 인증서 확인(15초 간격)이 simplereenroll 로 갱신해야 한다
 D0=$(sed -n 's/^certificate *\([0-9-]*\) days left.*/\1/p' /tmp/s2-enroll.txt)
 check "S2-12 처음 인증서는 잔여 30일 이하였다 (${D0}일)" test "${D0:-999}" -le 30
 check "S2-12 자동 갱신 (잔여 300일 초과로 바뀜)" wait_for 60 '[ "$(st "d[\"certDaysLeft\"]")" -gt 300 ]'
@@ -288,24 +289,23 @@ check "preflight TPM SKIP" grep -q "^SKIP  tpm" /tmp/s2-out.txt
 check "S2-21 unenroll 확인 문구 불일치 → 33" eq "$(rc_of sh -c "echo WRONG-ID | docker exec -i $CT iiot-agent unenroll --purge")" 33
 check "S2-21 불일치면 아무것도 지우지 않는다" eq "$(E sh -c 'ls /etc/iiot/certs/edge.crt | wc -l') $(rc_of agent status)" "1 0"
 
-echo "== B14 (2)(3) 등록 꾸러미 (다른 루트, 첫 동기화 없이) =="
+echo "== B14 (2)(3) 등록 정보 검증 (다른 루트, 첫 동기화 없이) =="
 CASHA=$(E sh -c "openssl x509 -in /etc/iiot/trust/ca-roots.pem -outform DER | sha256sum | cut -d' ' -f1")
-"$KIT" token pack-tok-13 WELD-EDGE-013 3600 365
-pack() { printf '{"v":1,"edgeNodeId":"WELD-EDGE-013","groupId":"HHI-D01-P03","registry":"%s","ra":"%s","raCaSha256":"%s","hosts":{"mqtt.p03.local":"10.30.1.10"},"token":"pack-tok-13","expiresAt":%s}' "$REG" "$RA" "$1" "$(( $(date +%s) * 1000 + 3600000 ))"; }
+est_admin() { curl -fsS --cacert "$ROOT_PKI/ca.crt" -X POST "https://localhost:8444/admin/$1" >/dev/null; }
 E sh -c 'rm -rf /tmp/p13 && mkdir -p /tmp/p13/etc/iiot/trust && cp /etc/iiot/trust/* /tmp/p13/etc/iiot/trust/ && echo "127.0.0.1 localhost" > /tmp/p13/etc/hosts'
-check "S2-18 raCaSha256 변조 → 30" eq "$(rc_of bash -c "$(declare -f pack); pack $(printf 'f%.0s' $(seq 64)) | docker exec -i $CT iiot-agent --root /tmp/p13 enroll --pack - --plain-http --no-sync")" 30
-check "S2-18 토큰 미소모 (사용 0)" eq "$(curl -fsS --cacert "$ROOT_PKI/ca.crt" https://localhost:8444/admin/state | python3 -c 'import sys,json; print(json.load(sys.stdin)["issued"].get("WELD-EDGE-013","none"))')" none
-pack "$CASHA" | E sh -c 'cat > /tmp/p13/pack.json'
-check "enroll --pack 파일 → 0" eq "$(rc_of docker exec "$CT" iiot-agent --root /tmp/p13 enroll --pack /tmp/p13/pack.json --plain-http --health-gate 240s --no-sync)" 0
-check "꾸러미 파일 삭제" eq "$(E sh -c 'ls /tmp/p13/pack.json 2>/dev/null | wc -l')" 0
+est_admin "codes?code=BADC-2222&edge=WELD-EDGE-013&groupId=HHI-D01-P03&registry=$REG&ra=$RA&raCaSha256=$(printf 'f%.0s' $(seq 64))"
+check "S2-18 raCaSha256 변조 → 30" eq "$(rc_of sh -c "echo BADC-2222 | docker exec -i $CT iiot-agent --root /tmp/p13 enroll --site est.p03.local --plain-http --no-sync")" 30
+check "S2-18 토큰 미사용 (발급 기록 없음)" eq "$(curl -fsS --cacert "$ROOT_PKI/ca.crt" https://localhost:8444/admin/state | python3 -c 'import sys,json; print(json.load(sys.stdin)["issued"].get("WELD-EDGE-013","none"))')" none
+est_admin "codes?code=HSTS-2222&edge=WELD-EDGE-013&groupId=HHI-D01-P03&registry=$REG&ra=$RA&raCaSha256=$CASHA&hosts=mqtt.p03.local=10.30.1.10"
+check "enroll (hosts 가 든 등록 정보) → 0" eq "$(rc_of sh -c "echo HSTS-2222 | docker exec -i $CT iiot-agent --root /tmp/p13 enroll --site est.p03.local --plain-http --health-gate 240s --no-sync")" 0
 check "hosts 관리 구역" E grep -q "10.30.1.10	mqtt.p03.local" /tmp/p13/etc/hosts
 check "헬스 게이트 240s 가 agent.yaml 에 240" E grep -q "healthGateSeconds: 240" /tmp/p13/etc/iiot/agent.yaml
-check "S2-19 꾸러미 토큰이 디스크·로그에 없다" eq "$(E sh -c 'grep -rl pack-tok-13 /tmp/p13 /etc/iiot /var/lib/iiot /var/log 2>/dev/null | wc -l')" 0
+check "S2-19 코드·토큰이 디스크·로그에 없다" eq "$(E sh -c 'grep -rliE "hsts-?2222" /tmp/p13 /etc/iiot /var/lib/iiot /var/log 2>/dev/null | wc -l')" 0
+check "없어진 방식은 받지 않는다 (enroll --pack, --edge/--token, preflight --pack → 2)" eq "$(rc_of docker exec "$CT" iiot-agent --root /tmp/p15 enroll --pack -) $(rc_of docker exec "$CT" iiot-agent --root /tmp/p15 enroll --edge WELD-EDGE-013 --token x) $(rc_of docker exec "$CT" iiot-agent preflight --pack -)" "2 2 2"
 check "unenroll --purge --yes (다른 루트) → 0, 인증서 삭제" eq "$(rc_of docker exec "$CT" iiot-agent --root /tmp/p13 unenroll --purge --yes) $(E sh -c 'ls /tmp/p13/etc/iiot/certs/edge.crt 2>/dev/null | wc -l')" "0 0"
 check "다른 루트 unenroll 이 본 엣지 컨테이너를 건드리지 않는다" agent status
 
 echo "== 등록 코드 (enroll --site + 코드, 다른 루트, 첫 동기화 없이) =="
-est_admin() { curl -fsS --cacert "$ROOT_PKI/ca.crt" -X POST "https://localhost:8444/admin/$1" >/dev/null; }
 est_admin "reset?edge=WELD-EDGE-013"
 est_admin "codes?code=K7QF-2M9P&edge=WELD-EDGE-013&groupId=HHI-D01-P03&registry=$REG&ra=$RA&raCaSha256=$CASHA"
 for d in p14 p15; do E sh -c "rm -rf /tmp/$d && mkdir -p /tmp/$d/etc/iiot/trust && cp /etc/iiot/trust/* /tmp/$d/etc/iiot/trust/ && echo '127.0.0.1 localhost' > /tmp/$d/etc/hosts"; done
@@ -313,7 +313,7 @@ check "틀린 등록 코드 → 10" eq "$(rc_of sh -c "echo ZZZZ-9999 | docker e
 check "틀린 코드로는 아무것도 만들지 않는다" eq "$(E sh -c 'ls /tmp/p14/etc/iiot/agent.yaml /tmp/p14/etc/iiot/certs/edge.crt 2>/dev/null | wc -l')" 0
 check "닿지 않는 사이트 주소 → 12" eq "$(rc_of sh -c "echo K7QF-2M9P | docker exec -i $CT iiot-agent --root /tmp/p14 enroll --site 127.0.0.1:1 --plain-http --no-sync")" 12
 check "등록 코드 (표준 입력, 소문자·줄표 없이) → 0" eq "$(rc_of sh -c "echo k7qf2m9p | docker exec -i $CT iiot-agent --root /tmp/p14 enroll --site est.p03.local --plain-http --health-gate 240s --no-sync")" 0
-check "엣지 ID·주소는 코드로 받은 꾸러미에서 온다" E sh -c "grep -q 'edgeNodeId: WELD-EDGE-013' /tmp/p14/etc/iiot/agent.yaml && grep -q '$RA' /tmp/p14/etc/iiot/agent.yaml && ls /tmp/p14/etc/iiot/certs/edge.crt >/dev/null"
+check "엣지 ID·주소는 코드로 받은 등록 정보에서 온다" E sh -c "grep -q 'edgeNodeId: WELD-EDGE-013' /tmp/p14/etc/iiot/agent.yaml && grep -q '$RA' /tmp/p14/etc/iiot/agent.yaml && ls /tmp/p14/etc/iiot/certs/edge.crt >/dev/null"
 check "--code 인자는 감사 기록에 *** 로 남는다" eq "$(rc_of docker exec "$CT" iiot-agent --root /tmp/p14 enroll --site est.p03.local --code K7QF-2M9P --plain-http --no-sync) $(E sh -c 'grep -rli k7qf /tmp/p14/var/log 2>/dev/null | wc -l')" "0 0"
 check "인증서가 나간 엣지의 코드는 다시 못 쓴다 → 12 (409)" eq "$(rc_of sh -c "echo K7QF-2M9P | docker exec -i $CT iiot-agent --root /tmp/p15 enroll --site est.p03.local --plain-http --no-sync")" 12
 check "unenroll --purge --yes (코드로 등록한 루트) → 0" eq "$(rc_of docker exec "$CT" iiot-agent --root /tmp/p14 unenroll --purge --yes)" 0
@@ -428,7 +428,7 @@ check "diag 종료 코드 0" eq "$(rc_of agent diag --out /tmp/diag.tgz)" 0
 check "diag 내용" eq "$(E tar tzf /tmp/diag.tgz | grep -c -E 'status.json|state.json|agent.yaml|compose-ps.txt|compose-logs.txt|agent-log.txt|host-metrics.json')" 7
 check "diag 에 키·인증서 본문 없음" eq "$(E sh -c 'mkdir -p /tmp/dg && tar xzf /tmp/diag.tgz -C /tmp/dg && grep -rl -e "PRIVATE KEY" -e "BEGIN CERTIFICATE" /tmp/dg | wc -l')" 0
 check "status 종료 코드 0 (RUNNING)" eq "$(rc_of agent status)" 0
-check "로그에 토큰·인증서 본문 없음" eq "$(E sh -c 'grep -c -e tok-main -e "BEGIN CERTIFICATE" -e "PRIVATE KEY" /var/log/iiot-agent.log')" 0
+check "로그에 토큰·인증서 본문 없음" eq "$(E sh -c 'grep -ci -e majn2222 -e majn-2222 -e "BEGIN CERTIFICATE" -e "PRIVATE KEY" /var/log/iiot-agent.log')" 0
 check "운영 모드(--dev 없음)는 dev 등록을 거부" eq "$(E sh -c 'IIOT_DEV=0 iiot-agent sync >/dev/null 2>&1; echo $?')" 20
 
 echo

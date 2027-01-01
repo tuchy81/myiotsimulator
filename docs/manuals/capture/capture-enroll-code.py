@@ -84,7 +84,7 @@ def run_pty(argv, answers, timeout=420):
 
 def main():
     api("POST", "/auth/login", {"username": "operator", "password": "operator"})
-    # 깨끗한 PC 상태로: 로컬 등록 해제 + 사이트에서 옛 인증서 폐기(재발급). 재발급이 내는 꾸러미는 쓰지 않는다
+    # 깨끗한 PC 상태로: 로컬 등록 해제 + 사이트에서 옛 인증서 폐기(재발급). 재발급이 내는 코드는 쓰지 않는다
     subprocess.run(["docker", "exec", CONTAINER, "iiot-agent", "unenroll", "--purge", "--yes"], capture_output=True)
     api("POST", f"/edges/{EDGE}/reissue")
     code = api("POST", f"/edges/{EDGE}/code")["code"]

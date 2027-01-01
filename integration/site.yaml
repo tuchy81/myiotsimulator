@@ -27,7 +27,7 @@ ra:
   tokenTtlHours: 24
 registry:
   upstream: harbor.hd.local
-# 등록 꾸러미(B14 (2))에 넣을 엣지 쪽 주소. 엣지 호스트(DinD)가 iiot-edge-dmz 망에서 보는 이름이다
+# 엣지가 등록 코드를 내고 받는 등록 정보(B14 (2))에 넣을 엣지 쪽 주소. 엣지 호스트(DinD)가 iiot-edge-dmz 망에서 보는 이름이다
 edgeEndpoints:
   registry: harbor.p03.local:5000
   ra: https://est.p03.local:8443

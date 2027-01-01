@@ -45,7 +45,7 @@ type Server struct {
 	// 넘으면 429 + Retry-After (INTERFACES §5, B14 (9)).
 	ReenrollLimit int
 	reenrolls     map[string][]time.Time
-	codes         map[string]*enrollCode // 등록 코드(정규형) → 토큰 없는 꾸러미
+	codes         map[string]*enrollCode // 등록 코드(정규형) → 토큰 없는 등록 정보
 	// Now 는 시험에서 바꿔 끼운다.
 	Now func() time.Time
 	// IssueAs 가 있으면 발급할 때 CN 을 이 값으로 바꾼다 (잘못된 인증서를 돌려주는 PKI 흉내, 시험용).
@@ -58,10 +58,11 @@ func New(ca *x509.Certificate, caKey crypto.Signer, validDays float64) *Server {
 }
 
 type enrollCode struct {
-	Edge    string
-	Pack    map[string]interface{}
-	Expires time.Time
-	Redeems int
+	Edge      string
+	ValidDays float64 // 0 이면 서버 기본값
+	Pack      map[string]interface{}
+	Expires   time.Time
+	Redeems   int
 }
 
 // NormalizeCode: 영숫자만, 대문자 (C20 의 EnrollCodes.normalize 와 같다).
@@ -75,7 +76,7 @@ func NormalizeCode(c string) string {
 	return b.String()
 }
 
-// AddCode 는 등록 코드를 넣는다. pack 은 토큰이 빠진 꾸러미(v, edgeNodeId, groupId, registry, ra, raCaSha256[, hosts])다.
+// AddCode 는 등록 코드를 넣는다. pack 은 토큰이 빠진 등록 정보(v, edgeNodeId, groupId, registry, ra, raCaSha256[, hosts])다.
 func (s *Server) AddCode(code, edge string, pack map[string]interface{}, ttl time.Duration) {
 	if ttl == 0 {
 		ttl = 24 * time.Hour
@@ -88,7 +89,7 @@ func (s *Server) AddCode(code, edge string, pack map[string]interface{}, ttl tim
 	s.codes[NormalizeCode(code)] = &enrollCode{Edge: edge, Pack: pack, Expires: time.Now().Add(ttl)}
 }
 
-// enrollPack: POST /.well-known/iiot/enroll-pack {"code":"…"} → 꾸러미 + 새 1회용 토큰 (C20 과 같은 계약: 401, 403, 409).
+// enrollPack: POST /.well-known/iiot/enroll-pack {"code":"…"} → 등록 정보 + 새 1회용 토큰 (C20 과 같은 계약: 401, 403, 409).
 func (s *Server) enrollPack(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Code string `json:"code"`
@@ -132,7 +133,11 @@ func (s *Server) enrollPack(w http.ResponseWriter, r *http.Request) {
 			delete(s.tokens, k)
 		}
 	}
-	s.tokens[tok] = &token{Edge: c.Edge, Expires: c.Expires, ValidDays: s.validDays}
+	vd := c.ValidDays
+	if vd <= 0 {
+		vd = s.validDays
+	}
+	s.tokens[tok] = &token{Edge: c.Edge, Expires: c.Expires, ValidDays: vd}
 	out := map[string]interface{}{}
 	for k, v := range c.Pack {
 		out[k] = v
@@ -366,7 +371,9 @@ func (s *Server) adminToken(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintln(w, "ok")
 }
 
-// POST /admin/codes?code=C&edge=E&registry=H&ra=URL&raCaSha256=HEX[&groupId=G][&ttl=초] : 등록 코드를 넣는다 (사이트 콘솔의 코드 발급 흉내)
+// POST /admin/codes?code=C&edge=E&registry=H&ra=URL&raCaSha256=HEX[&groupId=G][&ttl=초][&validDays=일][&packEdge=ID][&hosts=이름=IP,…]
+// 등록 코드를 넣는다 (사이트 콘솔의 코드 발급 흉내). ttl=0 은 이미 만료된 코드, validDays 는 그 코드로 나가는 인증서의 유효 일수,
+// packEdge 는 등록 정보에 적을 엣지 ID 를 토큰의 엣지와 다르게 한다 (ID 불일치 403 시험).
 func (s *Server) adminCode(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	for _, k := range []string{"code", "edge", "registry", "ra", "raCaSha256"} {
@@ -378,9 +385,31 @@ func (s *Server) adminCode(w http.ResponseWriter, r *http.Request) {
 	var ttl time.Duration
 	if n, err := strconv.Atoi(q.Get("ttl")); err == nil {
 		ttl = time.Duration(n) * time.Second
+		if n == 0 {
+			ttl = -time.Second
+		}
 	}
-	s.AddCode(q.Get("code"), q.Get("edge"), map[string]interface{}{"v": 1, "edgeNodeId": q.Get("edge"), "groupId": q.Get("groupId"),
-		"registry": q.Get("registry"), "ra": q.Get("ra"), "raCaSha256": q.Get("raCaSha256")}, ttl)
+	packEdge := q.Get("edge")
+	if v := q.Get("packEdge"); v != "" {
+		packEdge = v
+	}
+	pack := map[string]interface{}{"v": 1, "edgeNodeId": packEdge, "groupId": q.Get("groupId"),
+		"registry": q.Get("registry"), "ra": q.Get("ra"), "raCaSha256": q.Get("raCaSha256")}
+	if h := q.Get("hosts"); h != "" {
+		hosts := map[string]string{}
+		for _, kv := range strings.Split(h, ",") {
+			if p := strings.SplitN(kv, "=", 2); len(p) == 2 {
+				hosts[p[0]] = p[1]
+			}
+		}
+		pack["hosts"] = hosts
+	}
+	s.AddCode(q.Get("code"), q.Get("edge"), pack, ttl)
+	if f, err := strconv.ParseFloat(q.Get("validDays"), 64); err == nil {
+		s.mu.Lock()
+		s.codes[NormalizeCode(q.Get("code"))].ValidDays = f
+		s.mu.Unlock()
+	}
 	fmt.Fprintln(w, "ok")
 }
 

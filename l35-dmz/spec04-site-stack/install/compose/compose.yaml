@@ -195,7 +195,7 @@ services:
     volumes:
       - ${IIOT_PKI_DIR}/site-console:/certs:ro
       - ${IIOT_PKI_DIR}/cosign:/signing:ro          # 사이트 전용 번들 서명 키 (아키텍처 O29)
-      # 드라이버 서명 공개키 trust/driver-sign-*.pub (D11 드라이버 카탈로그의 서명 검증, B05). 등록 꾸러미의 raCaSha256은 /certs/ca.crt(C20 서버 인증서를 발급한 개발 CA)
+      # 드라이버 서명 공개키 trust/driver-sign-*.pub (D11 드라이버 카탈로그의 서명 검증, B05). 엣지가 등록 코드로 받는 등록 정보의 raCaSha256은 /certs/ca.crt(C20 서버 인증서를 발급한 개발 CA)
       - ${IIOT_PKI_DIR}/trust:/trust:ro
       # 브로커 설정의 원본 (스펙 04 §4.4). 설치에 준 site.yaml 그 파일이다. 콘솔이 한도 변경 때 먼저 이 파일을 고치므로 쓰기 가능으로 붙인다
       - ${IIOT_SITE_FILE:-/dev/null}:/etc/iiot-site/site.yaml

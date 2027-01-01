@@ -130,7 +130,7 @@ Testcontainers는 쓰지 않는다(빌드 컨테이너 안에 Docker가 없다).
 
 - 전 구간 compose 실행(Kafka + 허브 + 생성기)과 p95 측정은 하지 않았다. 통합 담당이 `integration/`에 넣은 뒤 확인해야 한다.
 - 그룹 원본 → 사업부 읽기 전용 복제(C13), MirrorMaker 2.
-- C20을 C11로 옮기는 작업(O-09). 사이트 스택은 그대로다. 엣지 설정 게시·등록 꾸러미는 사이트 콘솔에 남는다.
+- C20을 C11로 옮기는 작업(O-09). 사이트 스택은 그대로다. 엣지 설정 게시·등록 코드는 사이트 콘솔에 남는다.
 - 화면은 없다 (REST만). 미매핑 재처리는 같은 미매핑을 다시 등록·수정하면 같은 std 레코드를 다시 낸다 (C14 upsert로 행은 늘지 않는다).
 - 여러 인스턴스: C09 raw 소비는 그룹(`c09-ingest`)으로 나뉘고, birth·registry.change는 인스턴스마다 그룹 없이 전부 읽는다(alias 표·바인딩은 인스턴스마다 온전하다). 바인딩 등록 재처리는 인스턴스 수만큼 돈다 (중복만, C14 upsert가 흡수). 늦은 BIRTH 재처리는 `NO_BIRTH`를 낸 인스턴스만 돈다. C13 바인딩 겹침 검사는 인스턴스 하나 기준(동기화)이다.
 - C09·stub C09를 같이 돌리면(`STUB_HUB_SERVICES=false`인 hub-stubs + hub-services) `iiot.std`·`iiot.unmapped`·`iiot.dlq`에 같은 레코드가 두 번 들어가고 Kafka 콘솔의 미매핑·DLQ 비율이 두 배(200%)로 나온다. hub-services를 쓸 때는 stub을 반드시 `STUB_HUB_SERVICES=true`로 띄운다.

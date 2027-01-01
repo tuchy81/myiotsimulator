@@ -151,7 +151,7 @@
 | IF-2 | P3 내부 | 로컬 버스 토픽·페이로드·계정 | 드라이버 계정 `c01-{이름}`, 쓰기 대행 토픽 제거 |
 | IF-3 | P3 ↔ P4 | Sparkplug B, `iiot/v1` 확장 (F1) | `data/ack`, User Property `jid`·`tier`, 헬스 이름 추가 |
 | IF-4 | P4 ↔ P5 ↔ 허브 | Kafka 토픽·키·헤더, 접속 패키지 (F4), `StdRecord` | 헤더 `jid`·`tier`, 리더 토픽, `iiot.std` Protobuf |
-| IF-5 | P2 ↔ P4 | EST 인증서 등록 (F11), 등록 꾸러미, 등록 코드 | 꾸러미, 갱신 횟수 제한, 등록 코드 교환(2027-01-01) |
+| IF-5 | P2 ↔ P4 | EST 인증서 등록 (F11), 등록 코드, 등록 정보 | 갱신 횟수 제한, 등록 코드 교환(2027-01-01). 사람이 옮기는 꾸러미·토큰 직접 입력은 2027-01-02에 없앰 |
 | IF-6 | P2 ↔ P3·P4 | 번들·엣지 설정·팩 2종의 형식·서명 (F3) | 엣지 설정 v2, 드라이버 팩, 명령 링크 팩, 커넥터 스키마 |
 | IF-7 | P2 ↔ P3 | 호스트 ↔ 컨테이너 경로, `.env`, 지표·상태 파일, 렌더링 파일 | `edge-status.json`, `render/*` 추가 |
 | IF-8 | 전 파트 | 운영 지표, 콘솔 인증·감사 | 그대로 |
@@ -352,7 +352,7 @@ message StdRecord {
 
 - Kafka 콘솔이 내보내는 패키지에는 계약 목록(`ConnectionPackage.bridgeTopics`: 쓰기 6, 읽기 2)에 더해 리더 토픽 `iiot.bridge.leader.{site}`(쓰기·읽기)와 스탠바이 BIRTH 캐시용 `iiot.device.birth.{site}`(읽기)가 **들어 있다** (P5 `ConnectionPackages.bridgeTopics`). 브리지와 사이트 콘솔은 이 둘이 없는 옛 패키지를 "쓰기 토픽 없음"·"읽기 토픽 없음"으로 거부한다. 계약 라이브러리의 목록에 올리는 것은 남은 후보다 (2부 B06).
 
-### 2.6 IF-5 인증서 (EST, RFC 7030), 등록 꾸러미, 등록 코드
+### 2.6 IF-5 인증서 (EST, RFC 7030), 등록 정보, 등록 코드
 
 | 항목 | 값 |
 |---|---|
@@ -363,7 +363,7 @@ message StdRecord {
 | 유효기간 | 365일, 만료 30일 전 갱신 시도 |
 | 오류 | 401 토큰, 403 ID 불일치·폐기된 인증서·접속 금지 중인 엣지의 갱신, 409 유효 인증서 있음, 429 갱신 횟수 초과(1시간 3회, `Retry-After`), 503 PKI 불가(`Retry-After: 300`, 토큰 미소모) |
 
-등록 꾸러미 (`EnrollPack`, 스키마 `enroll-pack.schema.json`)
+등록 정보 (`EnrollPack`, 스키마 `enroll-pack.schema.json`) — 엣지가 등록 코드를 내고 C20 `POST /.well-known/iiot/enroll-pack`에서 받는 응답이다. 사람이 이 JSON을 꾸러미 파일로 옮기는 방식과 토큰 직접 입력은 2027-01-02에 없앴고, 등록 코드가 유일한 등록 방법이다.
 
 ```json
 {
@@ -376,11 +376,11 @@ message StdRecord {
 
 | 규칙 | 수준 | 구현 |
 |---|---|---|
-| 꾸러미는 표준 입력 또는 파일로만. 명령 인자·환경변수 금지 | MUST | C15 [구현] |
-| 파일이면 등록 성공 직후 삭제. 토큰은 디스크·로그·감사 기록에 남기지 않음 (`--token` 값은 `***`) | MUST | [구현] |
+| 등록 정보는 C15가 등록 코드를 내고 C20에서만 받는다. 메모리에서만 쓰고, 파일·표준 입력·명령 인자·환경변수로 받는 길은 없다 | MUST | C15 [구현] |
+| 코드·토큰은 디스크·로그·감사 기록에 남기지 않음 (`--code` 값은 `***`) | MUST | [구현] |
 | `raCaSha256`이 `/etc/iiot/trust/ca-roots.pem`의 CA DER SHA-256과 다르면 토큰을 쓰기 전에 중단 (종료 30) | MUST | [구현] |
 | `hosts`는 있을 때만, `/etc/hosts`의 `# BEGIN iiot-agent` … `# END iiot-agent` 구역에만 | MAY | [구현] |
-| 유효기간은 토큰과 같다 (24시간, 1회). 새 꾸러미를 내면 이전 미사용 토큰은 무효 | MUST | 콘솔 [구현] |
+| 토큰은 엣지가 코드를 낼 때 C20이 만든다 (24시간, 1회). 새로 만들면 그 엣지의 이전 미사용 토큰은 무효 | MUST | C20 [구현] |
 
 ### 2.7 IF-6 번들·엣지 설정·팩
 
@@ -640,7 +640,7 @@ devices:
 |---|---|
 | `cmd/iiot-agent` | CLI·데몬. `dev_allowed.go`/`dev_prod.go` (`-tags prod`는 `--dev` 거부) |
 | `cmd/bundlectl` | 번들·설정·팩 게시·검증·변환 도구 |
-| `internal/agent` | enroll(꾸러미), preflight, sync·apply·rollback, renew, 팩 공통(`packs.go`), 수집 드라이버(`drivers.go`), 명령 링크(`cmdlinks.go`), 로컬 버스 SIGHUP(`localbus.go`), 잠금·감사(`audit.go`), endpoint·cmd-switch·unenroll·reenroll(`onboard.go`), status·diag·inspect, run 루프 |
+| `internal/agent` | enroll(등록 코드), preflight, sync·apply·rollback, renew, 팩 공통(`packs.go`), 수집 드라이버(`drivers.go`), 명령 링크(`cmdlinks.go`), 로컬 버스 SIGHUP(`localbus.go`), 잠금·감사(`audit.go`), endpoint·cmd-switch·unenroll·reenroll(`onboard.go`), status·diag·inspect, run 루프 |
 | `internal/driverpack`, `internal/cmdlinkpack` | `driver.yaml` v2·`cmdlink.yaml` 검사 (Java와 같은 규칙·문구) |
 | `internal/connschema` | 커넥터 스키마 프로파일 v1 검증기 |
 | `internal/edgeconfig` | 엣지 설정 v2 구조·공통·팩 스키마 검사, v1 → v2 변환(`migrate.go`) |
@@ -652,30 +652,30 @@ devices:
 
 ### 4.2 CLI
 
-등록 코드 (2027-01-01 추가): 꾸러미를 사람이 옮기지 않게 하는 짧은 임시 번호
+등록 코드 (2027-01-01 추가, 2027-01-02부터 유일한 등록 방법): 사람이 전하는 것은 이 짧은 임시 번호뿐이다
 
 | 항목 | 값 |
 |---|---|
-| 발급 | 콘솔 `POST /api/edges/{edge}/code` (operator) → `{id, edgeNodeId, code:"K7QF-2M9P", site, command, expiresAt}`. 글자 31종(0·O·1·I·L 제외) 8자. 엣지당 유효 1개, 유효기간 = 토큰(24시간). 무효화 `DELETE /api/edges/{edge}/codes/{id}` |
-| 저장 | `enroll_code`(콘솔 DB V3): 정규화한 코드(영숫자만, 대문자)의 SHA-256, **토큰이 빠진 꾸러미**, 교환 횟수·마지막 출발지 |
+| 발급 | 콘솔 `POST /api/edges/{edge}/code` (operator) → `{id, edgeNodeId, code:"K7QF-2M9P", site, command, reenrollCommand, expiresAt}`. 글자 31종(0·O·1·I·L 제외) 8자. 엣지당 유효 1개, 유효기간 = 토큰(24시간). 무효화 `DELETE /api/edges/{edge}/codes/{id}`. 재발급 `POST /api/edges/{edge}/reissue`도 유효 인증서를 폐기한 뒤 같은 응답(+ `revoked`, 헤더 `X-Revoked-Serials`)으로 새 코드를 낸다 |
+| 저장 | `enroll_code`(콘솔 DB V3): 정규화한 코드(영숫자만, 대문자)의 SHA-256, **토큰이 빠진 등록 정보**, 교환 횟수·마지막 출발지 |
 | 교환 | C20 `POST /.well-known/iiot/enroll-pack`, 본문 `{"code":"…"}` → 200 `EnrollPack` (토큰은 이때 새로 만들고 그 엣지의 이전 미사용 토큰은 무효). 클라이언트 인증서 없음 |
 | 오류 | 401 틀림·만료·사용됨·무효·교환 상한(5회), 403 엣지 없음·비활성, 409 유효 인증서 있음, 429 틀린 코드 10분 10회(출발지 주소별, `Retry-After`), 503 콘솔 DB 불가 |
 | 닫힘 | `simpleenroll`로 그 엣지의 인증서가 발급되면 `used_at`. 교환은 `cert_event`에 `action=code` |
-| C15 | `enroll [--site 주소] [--code 코드]`, `reenroll --site 주소 [--code 코드]`. 주소는 `/etc/iiot/site`(한 줄)가 있으면 생략, 코드는 비우면 묻는다. 401·403 → 10, 409·불통·인증서 → 12, 429 → 24 |
+| C15 | `enroll [--site 주소] [--code 코드]`, `reenroll [--site 주소] [--code 코드]`(재발급으로 받은 새 코드). 주소는 `/etc/iiot/site`(한 줄)가 있으면 생략, 코드는 비우면 묻는다. 401·403 → 10, 409·불통·인증서 → 12, 429 → 24 |
 
 | 규칙 | 수준 | 구현 |
 |---|---|---|
-| 코드를 내기 전에 서버 인증서가 `ca-roots.pem`으로 이어지는 serverAuth 인증서인지 TLS 연결에서 확인 (아니면 코드를 보내지 않음). 이름은 받은 꾸러미의 RA 이름으로 확인 (이때는 `hosts`가 없어 IP로 붙는다) | MUST | C15 [구현] |
-| 받은 꾸러미는 메모리에서만 쓰고 이후는 `enroll --pack`과 같은 검사(`raCaSha256`, preflight) | MUST | [구현] |
+| 코드를 내기 전에 서버 인증서가 `ca-roots.pem`으로 이어지는 serverAuth 인증서인지 TLS 연결에서 확인 (아니면 코드를 보내지 않음). 이름은 받은 등록 정보의 RA 이름으로 확인 (이때는 `hosts`가 없어 IP로 붙는다) | MUST | C15 [구현] |
+| 받은 등록 정보는 메모리에서만 쓰고, `raCaSha256` 대조(토큰을 쓰기 전, 30) → `hosts` → 사전 점검(30)을 거친 뒤에 인증서를 요청 | MUST | [구현] |
 | 코드 원문은 저장하지 않음. 감사 기록의 `--code` 값은 `***` | MUST | 콘솔·C15 [구현] |
 
 ```
 iiot-agent [--root DIR] [--dev] <명령>
-등록   enroll [--site 주소] [--code 코드]                        등록 코드로 (비우면 묻는다)   0/10/11/12/20/21/24/30
-       preflight [--pack -|FILE] [--json]                       30 = FAIL 항목 있음
-       enroll --pack -|FILE [--plain-http] [--health-gate 120|240s] [간격 옵션] [--no-sync]   0/10/11/12/20/30
-       enroll --edge <id> --registry <h:p> --ra <url> [--token -]   예전 방식
-       reenroll --pack -|FILE | --site 주소 [--code 코드]   같은 ID, 새 키·새 인증서 (저널·릴리스 유지)
+등록   enroll [--site 주소] [--code 코드] [--plain-http] [--health-gate 120|240s] [간격 옵션] [--keep-releases N] [--no-sync]
+                                     등록 코드로 (유일한 등록 방법. 비우면 묻는다)   0/10/11/12/20/21/24/30
+       reenroll [--site 주소] [--code 코드]   콘솔 재발급의 새 코드로. 같은 ID, 새 키·새 인증서 (저널·릴리스 유지)   10/11/12/24
+       preflight [--json]            단독 진단용 (enroll 이 같은 점검을 스스로 한다)   30 = FAIL 항목 있음
+       (2027-01-02 에 없앰: enroll --pack, enroll --edge … --registry … --ra … [--token], reenroll --pack, preflight --pack, preflight --registry/--ra)
        unenroll [--purge] [--yes]    33 = 확인 문구 불일치. --purge: 인증서·상태·릴리스·저널에 더해 /opt/iiot/drivers·cmdlinks, /var/lib/iiot/cmd, 로컬 버스 계정 보관소, iiot-edge 프로젝트의 이름 있는 볼륨을 지우고 cmd-switch 를 disabled 로
 조회   status [--json] [--watch] | ui [--once] | cert show | config show [--rendered] | logs [서비스] [-f]
        driver ls|show NAME | cmdlink ls|show NAME | diag --out FILE | version
@@ -689,15 +689,16 @@ iiot-agent [--root DIR] [--dev] <명령>
 | 종료 코드 | 뜻 |
 |---|---|
 | 1 | `status`: RUNNING이 아니거나 unhealthy. `sync --check`: 바뀔 것이 있음 |
-| 10 / 11 / 12 | 토큰 / ID 불일치 / PKI 불가 (409이고 로컬 인증서도 없음 포함) |
+| 10 / 11 / 12 | 등록 코드(틀림·만료·사용됨·무효) / ID 불일치 / 사이트 불통·PKI 불가 (409이고 로컬 인증서도 없음 포함) |
 | 20 | 번들·설정·팩 거부 (서명, R1–R13, `minAgentVer`, `contractVer ≠ 2.0`, CONFIG_INVALID, 팩 서명·종류·매니페스트·스키마·거부 목록·`minHostVer`/`minCmdVer`, 이전 실패 조합, pull 실패) |
 | 21 | 헬스 게이트 미통과 → 롤백 (팩만 실패면 그 팩만, `lastApply.result=partial`) |
 | 22 | 롤백 불가 |
 | 23 | 다른 작업 진행 중 (잠금 30초) |
-| 24 | 인증서 갱신 횟수 제한 (EST 429) |
+| 24 | 인증서 갱신 횟수 제한 (EST 429), 틀린 등록 코드 횟수 제한 (C20 429) |
 | 30–33 | 사전 점검 실패(`raCaSha256` 불일치 포함) / endpoint 검증 실패 / 원격 세션 / 확인 문구 불일치 |
 
-- `preflight` 항목: `tpm`, `docker`(24+), `compose`(v2.20+), `buffer`(20GiB 권장, 1GiB 미만 실패), `trust`, `dns`, `ra`, `clock`(RA `Date` 대비 60초 초과 실패, 2초 초과 WARN), `registry`, `nic`(IPv4 NIC 2개+), `inbound`(nftables input drop 또는 LISTEN 포트). `--dev`에서는 `tpm` SKIP, `nic`·`inbound`·`buffer`는 WARN.
+- 사전 점검은 `enroll`이 인증서를 받기 직전에 스스로 한다 (등록 전에 `preflight`를 따로 실행하는 단계는 없다). 단독 `preflight [--json]`은 진단용이고, 등록 전에는 사이트 주소를 모르므로 `dns`·`ra`·`clock`·`registry`가 SKIP, 등록 뒤에는 `agent.yaml`의 주소로 본다.
+- 사전 점검 항목: `tpm`, `docker`(24+), `compose`(v2.20+), `buffer`(20GiB 권장, 1GiB 미만 실패), `trust`, `dns`, `ra`, `clock`(RA `Date` 대비 60초 초과 실패, 2초 초과 WARN), `registry`, `nic`(IPv4 NIC 2개+), `inbound`(nftables input drop 또는 LISTEN 포트). `--dev`에서는 `tpm` SKIP, `nic`·`inbound`·`buffer`는 WARN.
 - 잠금: 동기화·적용·롤백·갱신·endpoint·reenroll·unenroll·팩 롤백은 `/run/iiot/agent.lock`을 데몬과 같이 쓴다. 다음 자동 동기화 = 마지막 동기화(수동 포함) 종료 + 간격.
 - 감사: 모든 변경 명령을 `/var/log/iiot-agent-audit.log`에 남기고(`SUDO_USER` 우선), 마지막 변경 요약을 `host-metrics.json`의 `lastLocalOp`로 → C05 `_sys/last_local_op`.
 
@@ -756,7 +757,7 @@ iiot-agent [--root DIR] [--dev] <명령>
 | # | 시험 | 확인 | 근거 |
 |---|---|---|---|
 | S2-01 | 새 PC에서 `enroll` 1회 | 확인 | 종료 0, RUNNING, 8초 (hello 번들) |
-| S2-02 | 만료·재사용 토큰 | 확인 | 종료 10 |
+| S2-02 | 만료·없는 등록 코드 (예전: 만료·재사용 토큰) | 확인 | 종료 10 |
 | S2-03 | 등록값과 다른 ID | 확인 | 종료 11 |
 | S2-04 | 서명 없는 번들 | 확인 | 종료 20, 디스크에 풀지 않음 |
 | S2-05 | 포트 게시 번들 | 확인 | 종료 20 `R2` |
@@ -769,11 +770,11 @@ iiot-agent [--root DIR] [--dev] <명령>
 | S2-12 | 잔여 30일 인증서 | 부분 | 갱신·uplink 재시작. "데이터 유실 없음"은 hello 번들로 볼 수 없음 |
 | S2-13 | 적용 중 전원 차단 | 부분 | `kill -9`로 대신 |
 | S2-14 | 지표 파일 | 확인 | |
-| S2-15 | 골든 이미지 실제 PC에서 preflight → enroll --pack | 부분 | DinD 개발 경로만. 골든 이미지·TPM 없음 |
+| S2-15 | 골든 이미지 실제 PC에서 등록 코드로 enroll (사전 점검 포함. 예전: preflight → enroll --pack) | 부분 | DinD 개발 경로만. 골든 이미지·TPM 없음 |
 | S2-16 | TPM 없는 PC | 부분 | 단위 (`FAIL tpm`, 30) |
 | S2-17 | 시각 오차 5분 | 부분 | 단위 (`FAIL clock`) |
-| S2-18 | `raCaSha256` 변조 | 확인 | 30, 토큰 미소모 |
-| S2-19 | 토큰 검색 0건 | 확인 | 디스크·로그·감사 |
+| S2-18 | `raCaSha256` 변조 (등록 코드로 받은 등록 정보) | 확인 | 30, 토큰 미소모 (발급 기록 없음) |
+| S2-19 | 코드·토큰 검색 0건 | 확인 | 디스크·로그·감사 |
 | S2-20 | 디스크 교체 뒤 reissue → enroll | 부분 | 단위 (`TestReenroll`). 옛 인증서 접속 거부는 P4 |
 | S2-21 | `unenroll --purge` | 확인 | TPM 키 삭제는 없음 (PEM만) |
 | S2-22 | SSH 세션 cmd-switch on | 확인 | 32 (환경변수로 판별) |
@@ -937,7 +938,7 @@ iiot-agent [--root DIR] [--dev] <명령>
 - `site.yaml`이 설치의 유일한 입력이자 브로커 설정의 원본이다 (`render.py` → `emqx.conf`, `acl.conf`, `.env`). 명령: `install -f site.yaml [--dev] [--stubs] [--no-build]`, `render -f site.yaml [--dev]`(설정만 `.render/`에 만든다), `status`(컨테이너 상태), `logs [서비스]`(최근 200줄), `down [-v]`, `compose …`, `edge …`, `cmdlink …`.
 - **운영 설치 거부 규칙** (`--dev` 없는 `install`·`render`, 아키텍처 §11.7): ① 비밀값 `EMQX_DASHBOARD_PASSWORD`·`EMQX_API_SECRET`·`CONSOLE_DB_PASSWORD`·`CONSOLE_INTERNAL_TOKEN`·`BRIDGE_ADMIN_TOKEN`을 `site.yaml`의 `secretsFile`(권한 0600, `KEY=VALUE`, 상대 경로는 `site.yaml` 기준) 또는 같은 이름의 환경변수로 받는다 (파일이 먼저). 없거나 개발 기본값과 같거나 8–128자 ASCII(공백·따옴표·역슬래시 없음)가 아니면 거부 ② 콘솔 사용자 `CONSOLE_USERS`는 `secretsFile`로만(환경변수 불가) `이름:{bcrypt}해시:역할[,…]`. 평문, 개발 계정(`admin:admin` 등), 모르는 역할, admin 없음은 거부 ③ `ra.mode: dev`와 `--stubs` 거부 ④ `ca.key`를 마운트하지 않고 18083·8884를 호스트에 게시하지 않는다 (둘 다 `compose/compose.dev.yaml`에 있고 `--dev`에서만 덧붙임). 거부 사유를 항목별로 stderr에 쓰고 종료 코드 2, `.render/`를 만들거나 고치지 않는다. 통과하면 `.render/.env`를 0600으로 쓴다. 콘솔도 `IIOT_INSTALL_PROFILE=dev`가 아니면 평문·개발 비밀번호 사용자로 기동하지 않는다. 규칙 시험 16건 (실제 운영 설치 기동은 미실행).
 - 환경변수: `IIOT_PKI_DIR`, `IIOT_REPO_ROOT`, `IIOT_DOCKER_LOCK`, `HOST_PORT_EDGE`·`EXT`·`EST`·`REGISTRY`·`CONSOLE`(+ `--dev`에서 `HOST_PORT_BRIDGE`·`DASHBOARD`), `IIOT_SITE_SUBNET`, `IIOT_SITE_RENDER_DIR`, 시험용 `CONSOLE_DRIFT_INTERVAL_MS`·`BRIDGE_TRACE_TTL_MS`.
-- `bridge.instances: 2` → `BRIDGE_HA_MODE=kafka` + 프로파일 `bridge-ha`(`bridge-b`). `edgeEndpoints.{registry, ra, hosts}` → 등록 꾸러미 값.
+- `bridge.instances: 2` → `BRIDGE_HA_MODE=kafka` + 프로파일 `bridge-ha`(`bridge-b`). `edgeEndpoints.{registry, ra, hosts}` → 엣지가 등록 코드로 받는 등록 정보의 값.
 - 마법사 6단계: 사전 점검 → 브로커 적용 → Kafka 연결(접속 패키지) → PKI 연결 → Harbor 미러 → 사후 점검(콘솔 안 스텁 엣지 `CHECK-EDGE-999`로 등록부터 Kafka ack까지).
 
 ### 6.3 C07 브리지 (`com.myiot.site.bridge`)
@@ -966,7 +967,7 @@ iiot-agent [--root DIR] [--dev] <명령>
 |---|---|
 | 인증·감사 | 설정 파일 사용자·세션 로그인, 역할 3종. `/api/**`의 GET·HEAD·OPTIONS가 아닌 요청을 감사한다 (역할 부족으로 거부된 것도 FAIL로). 로그인·로그아웃은 `LOGIN`·`LOGOUT`으로, CSV 올리기(`config/import-csv`)도 기록한다. 예외: 상태를 바꾸지 않는 `…/config/validate`, 서비스 간 `/api/internal/**` |
 | 간이 레지스트리 | 엣지 등록(`^[A-Z0-9]+(-[A-Z0-9]+)*-EDGE-[0-9]{3}$`, 이미 있는 ID면 409), 토큰(1회용·24시간, 해시만), 엣지 설정 편집·검증·게시(`iiot/edge-config/{소문자}:current` + 서명), CSV 올리기(v2 열), JSON 내보내기 |
-| 등록·폐기 (v2.2) | `POST /api/edges/{edge}/pack`(꾸러미, `Cache-Control: no-store`), `POST …/reissue`(폐기 → 브로커 반영 → 새 꾸러미, `X-Revoked-Serials`), `POST …/revoke`, `DELETE /api/edges/{edge}`(admin, 인증서 폐기 후 삭제), `enrollState`(`NONE`·`PENDING`·`EXPIRING`·`USED`·`EXPIRED`·`REVOKED`) |
+| 등록·폐기 (v2.2) | `POST /api/edges/{edge}/code`(등록 코드, `Cache-Control: no-store`), `POST …/reissue`(폐기 → 브로커 반영 → 새 등록 코드. 본문 = `/code` 응답 + `revoked`, `X-Revoked-Serials`). `POST …/pack`(꾸러미)과 `POST …/tokens`(토큰 수동 발급)는 2027-01-02에 없앰 — 토큰 이력·무효화(`GET /api/tokens`, `DELETE …/tokens/{id}`)는 남음. `POST …/revoke`, `DELETE /api/edges/{edge}`(admin, 인증서 폐기 후 삭제), `enrollState`(`NONE`·`PENDING`·`EXPIRING`·`USED`·`EXPIRED`·`REVOKED`) |
 | 폐기 반영 (개발 대체) | EMQX `DELETE /clients/edge-{E}` + `POST /banned`(clientid·username) + DB `edge_ban`. 3초 주기 점검(sweep)은 금지 뒤에 **토큰 등록(`action = 'enroll'`)으로 발급된** 유효 인증서가 있을 때만 해제한다. 갱신(`reenroll`) 발급은 해제 조건이 아니고, 금지 중에는 C20이 갱신을 403으로 거부한다. 인증서 한 장 폐기(D7, `POST /api/certs/{serial}/revoke`)도 그 엣지에 금지를 건다 (아키텍처 §11.6) |
 | 예외 소스 (ext) | 계정 등록·비밀번호 변경(길이 검사를 DB 갱신보다 먼저)·중지·다시 사용. 중지는 계정을 지우지 않고 EMQX `banned`(username)로 막은 뒤 붙어 있는 세션을 끊고 가상 엣지 규칙을 뺀다. 다시 사용하면 금지를 푼다. 삭제도 세션을 끊고 금지 항목을 지운다 |
 | 구성요소 버전 (D1·D2) | 빌드 정보에서 읽는다 (P4 2.0.0. 빌드 정보가 없는 옛 이미지는 `-`) |
@@ -976,7 +977,7 @@ iiot-agent [--root DIR] [--dev] <명령>
 | 브로커 운영 (v1.1) | 설정 어긋남 검사(5분)·되돌리기, 한도 변경(`site.yaml` 줄 편집), retained 조회·삭제(허용 범위), 세션 큐 비우기, 흐름 추적, 라이선스·접속 수 경보 |
 | 화면 D1–D11 | 설치 점검, 엣지, 브로커, 브리지, 인증서, 배포, 미러, 예외 소스, 경보·감사, 팩 카탈로그 |
 
-- `iiot-site edge login [--user U] [--password-stdin]|logout|whoami|add|config put|config get [-o]|config migrate [--apply] [-f] [-o]|validate [-f]|publish|pack [-o]|list|show|revoke [--reason]|reissue [-o]|remove [--yes]`, `iiot-site cmdlink list|show [--json] [--refresh]`, `edge driver list|show` — 콘솔 REST를 감싼 Python(표준 라이브러리) CLI. 콘솔 주소 `IIOT_SITE_CONSOLE`(기본 `http://localhost:3001`), 계정 `IIOT_SITE_USER`·`IIOT_SITE_PASSWORD` 또는 `~/.config/iiot-site/cli.conf`(600), 쿠키 `~/.config/iiot-site/session.cookies`(600). 종료 코드 0 성공 / 1 콘솔 오류(검증 실패 포함) / 2 사용법 / 3 인증·권한.
+- `iiot-site edge login [--user U] [--password-stdin]|logout|whoami|add|config put|config get [-o]|config migrate [--apply] [-f] [-o]|validate [-f]|publish|code|list|show|revoke [--reason]|reissue|remove [--yes]`, `iiot-site cmdlink list|show [--json] [--refresh]`, `edge driver list|show` — 콘솔 REST를 감싼 Python(표준 라이브러리) CLI. 콘솔 주소 `IIOT_SITE_CONSOLE`(기본 `http://localhost:3001`), 계정 `IIOT_SITE_USER`·`IIOT_SITE_PASSWORD` 또는 `~/.config/iiot-site/cli.conf`(600), 쿠키 `~/.config/iiot-site/session.cookies`(600). 종료 코드 0 성공 / 1 콘솔 오류(검증 실패 포함) / 2 사용법 / 3 인증·권한.
 
 ### 6.7 엣지 스텁 (`testkit/edge-stub`)
 
@@ -1012,7 +1013,7 @@ iiot-agent [--root DIR] [--dev] <명령>
 | S4-27 | "2.0으로 변환" | 확인 | e2e + 통합 |
 | (B14 (6)·(9)) | 갱신 제한·토큰 기록·폐기 반영 | 확인 | e2e |
 
-- 하지 않은 것: Helm, K8s Lease, TCK, 성능(S4-09·10, B02 F12–F18), 콘솔의 이중 브리지 대응(`bridge:8081` 하나만), NTP·로그 수집기, PKI 실연동·폐기 전달, CRL·OCSP, `--qr`, OIDC 장치 코드 흐름, 꾸러미 `hosts` 화면 편집, D11 거부 목록 표시, 갱신 제한 다중 인스턴스 경합, 화면 브라우저 조작.
+- 하지 않은 것: Helm, K8s Lease, TCK, 성능(S4-09·10, B02 F12–F18), 콘솔의 이중 브리지 대응(`bridge:8081` 하나만), NTP·로그 수집기, PKI 실연동·폐기 전달, CRL·OCSP, `--qr`, OIDC 장치 코드 흐름, 등록 정보 `hosts` 화면 편집, D11 거부 목록 표시, 갱신 제한 다중 인스턴스 경합, 화면 브라우저 조작.
 
 ---
 
@@ -1162,7 +1163,7 @@ REST (모두 `/api` 아래. 조회는 `HUB_OPEN_READ=true`면 열림, 변경은 
 
 | 명령 | 동작 |
 |---|---|
-| `up EDGE [--ring] [--org] [--config FILE] [--sim-config PATH] [--no-sim] [--cmd-enabled] [--mem SIZE] [--force-enroll]` | 설비망 `edge-ot-{소문자}`(`10.211.{n}.0/24`) → 설비 호스트(DinD, 시뮬레이터 `.10`, 화면 `8190+n`) → 엣지 호스트(`iiot/edge-host:dev`, `.20`, 볼륨 유지) → 번들·팩이 링에 없으면 번들 CI 실행 → 콘솔 등록·설정(본 `integration/edge-config.yaml`의 ID·링·PLC 주소만 바꿈) 게시 → 꾸러미 → `enroll --dev --plain-http --health-gate 240 --pack -` |
+| `up EDGE [--ring] [--org] [--config FILE] [--sim-config PATH] [--no-sim] [--cmd-enabled] [--mem SIZE] [--force-enroll]` | 설비망 `edge-ot-{소문자}`(`10.211.{n}.0/24`) → 설비 호스트(DinD, 시뮬레이터 `.10`, 화면 `8190+n`) → 엣지 호스트(`iiot/edge-host:dev`, `.20`, 볼륨 유지) → 번들·팩이 링에 없으면 번들 CI 실행 → 콘솔 등록·설정(본 `integration/edge-config.yaml`의 ID·링·PLC 주소만 바꿈) 게시 → 등록 코드 → `enroll --dev --plain-http … --site …` (코드는 표준 입력) |
 | `up-many 부서 시작 끝` | 여러 쌍 차례로 |
 | `ls`, `sh`, `exec -- …`, `ps`, `ui`, `status`, `sync`, `renew`, `cmd-switch on\|off` | 조회·조작 |
 | `stop` / `start` | 전원 차단 흉내 (볼륨 유지) |
@@ -1178,7 +1179,7 @@ REST (모두 `/api` 아래. 조회는 `HUB_OPEN_READ=true`면 열림, 변경은 
 | ID | 시나리오 | 확인 | 결과 |
 |---|---|---|---|
 | — | `check.sh --cmd` | 확인 | 통과 9 / 실패 0. 명령이 C04 `opcua` 명령 링크로 `VERIFIED` |
-| S6-01 | `edges.sh up WELD-EDGE-013` | 확인 | 꾸러미 등록, 번들 3.0.0 + 수집 `opcua` + 링크 `opcua`, `iiot.raw`에 `contractVer 2.0`·`jid` 헤더 |
+| S6-01 | `edges.sh up WELD-EDGE-013` | 확인 | 꾸러미 등록(꾸러미 방식은 2027-01-02에 없앰. 지금은 등록 코드), 번들 3.0.0 + 수집 `opcua` + 링크 `opcua`, `iiot.raw`에 `contractVer 2.0`·`jid` 헤더 |
 | S6-02 | `up-many` 3쌍 | 미확인 | |
 | S6-03 | `stop` → `start` | 부분 | v2.2에서 동작 확인. 저널 유실 0 판정은 안 함 |
 | S6-04 | 한 쌍에만 `disconnect` | 미확인 | 2쌍 이상 필요 |
@@ -1316,11 +1317,11 @@ REST (모두 `/api` 아래. 조회는 `HUB_OPEN_READ=true`면 열림, 변경은 
 
 | 항목 | 사양 | 상태 |
 |---|---|---|
-| 골든 이미지 실기 | B07과 함께. `preflight` → `enroll --pack -` 10분 이내 (S2-15), 전원 재투입 (S2-24) | [설계] |
-| 꾸러미 QR | `iiot-site edge pack --qr`, 콘솔 화면 QR. 시리얼 콘솔 스캐너 입력 | [제안] (O-19) |
+| 골든 이미지 실기 | B07과 함께. 등록 코드로 `enroll --site` 10분 이내 (사전 점검 포함, S2-15), 전원 재투입 (S2-24) | [설계] |
+| 등록 코드 QR | `iiot-site edge code --qr`, 콘솔 화면 QR. 시리얼 콘솔 스캐너 입력 (꾸러미 QR `edge pack --qr` 제안을 대신한다. 꾸러미는 2027-01-02에 없앰) | [제안] (O-19) |
 | OIDC 장치 코드 흐름 | `iiot-site edge login`을 Keycloak 장치 코드 흐름으로 | [설계] (B07) |
 | TPM 키 증명·삭제 | B04 | [설계] |
-| hosts 편집 | 꾸러미 `hosts`를 콘솔 화면에서 편집 (지금은 `site.yaml` `edgeEndpoints.hosts`) | [제안] |
+| hosts 편집 | 등록 정보의 `hosts`를 콘솔 화면에서 편집 (지금은 `site.yaml` `edgeEndpoints.hosts`) | [제안] |
 | D11 거부 목록 | `driver-denylist.yaml` 다이제스트를 D11에 표시하고 거부 목록 편집 → 번들 CI 연결 | [제안] |
 | SSH 세션 판별 | 환경변수 대신 로그인 세션(loginctl·tty) 기준 | [제안] |
 | 거부 목록 롤백 | 거부 목록에 오른 직전 다이제스트로의 `driver rollback`을 막음 | [설계] |
@@ -1449,7 +1450,7 @@ REST (모두 `/api` 아래. 조회는 `HUB_OPEN_READ=true`면 열림, 변경은 
 | I-10 | 태그 그룹·전송 등급 분류 기준, 섀도 `config.uplink` 경로 | B02 | IoT 관리부서, 과제 조직 | 미결 |
 | I-11 | MQTT 5 User Property의 TCK 영향·브로커 보존 | B01 | 플랫폼 개발·운영 조직 | 일부: EMQX 5.8.3이 그대로 전달함을 확인. TCK 미확인 |
 | I-12 | 화면 브라우저 조작 검수 | G7 | 플랫폼 개발·운영 조직 | 미결 |
-| I-13 | 등록 꾸러미 전달 수단과 현장 반입 절차 | G5 | 정보보안 조직, 과제 조직 | 미결 (O-19) |
+| I-13 | 등록 코드 전달 수단과 현장 반입 절차 (꾸러미는 2027-01-02에 없앰) | G5 | 정보보안 조직, 과제 조직 | 미결 (O-19) |
 | I-14 | 골든 이미지 공용 여부 | B07 | 플랫폼 개발·운영 조직 | 미결 |
 | I-15 | TPM 키 증명을 발급 조건으로 둘지 | B04 | 정보보안 조직 | 미결 |
 | I-16 | `renew` 동작과 데몬·CLI 겹침 | B14 | — | 종결: `renew` 즉시, `--if-due`, 잠금 |

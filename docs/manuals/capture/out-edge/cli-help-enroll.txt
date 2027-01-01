@@ -6,8 +6,6 @@ Usage of enroll:
     	등록 코드 (사이트 콘솔이 발급한 8자. 비우면 묻는다)
   -dev
     	개발 모드 (default true)
-  -edge string
-    	엣지 ID (꾸러미 없이)
   -health-gate value
     	agent.yaml healthGateSeconds (기본 120, 240 또는 240s)
   -health-interval duration
@@ -16,20 +14,12 @@ Usage of enroll:
     	agent.yaml keepReleases (기본 3)
   -no-sync
     	첫 동기화를 건너뛴다
-  -pack string
-    	등록 꾸러미: '-' 는 표준 입력, 아니면 파일 (성공하면 지운다)
   -plain-http
     	레지스트리를 평문 HTTP 로 쓴다 (--dev 전용) (default true)
-  -ra string
-    	등록 프록시 주소 (https://host:8443)
-  -registry string
-    	Harbor 미러 주소 (host[:port])
   -root string
     	경로 접두 디렉터리 (시험용)
   -site string
     	사이트 주소 (등록 코드와 같이 쓴다. IP 또는 이름, 포트 기본 8443. 비우면 /etc/iiot/site, 없으면 묻는다)
   -sync-interval duration
     	agent.yaml intervals.sync (기본 5m)
-  -token string
-    	1회용 등록 토큰. 비우거나 '-' 이면 표준 입력에서 읽는다
 [2m(종료 코드 0)[0m

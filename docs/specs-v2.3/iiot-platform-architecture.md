@@ -35,7 +35,7 @@
 
 - 코드 근거 (v2.4): 로컬 저장소 `main`(`ba12698`)의 루트·파트별 `README.md`와 수용 기준 표, `integration/` 스크립트, 계약 라이브러리 `shared/spec00-contract`(계약 2.0), `docs/guides/*.md`, 커밋 이력(1차 v1.0 → `4c34ae3` v2.2 1.5차 + B09 허브 → `ce5ed08` B16 계약 2.0). 상태 표기는 코드 또는 README 수용 기준 표에서 확인한 것만 [구현]으로 적었다.
 - v2.3까지의 한계(GitHub 커넥터 미연결로 소스 본문을 못 봄, 2026-12-07 저장본 기준)는 v2.4에서 해소했다. 다만 성능·장시간·TCK 시험(B01)은 여전히 돌리지 않았으므로 해당 목표치는 미검증이다.
-- 통합 실기 확인 (2026-12-31, 계약 2.0 전환 뒤): `integration/check.sh --cmd` 통과 9 / 실패 0 (명령은 C04 `opcua` 명령 링크 경유), C15 수용 시험 PASS 177 / FAIL 0, 엣지 쌍 `WELD-EDGE-013`(등록 꾸러미, 번들 3.0.0, 수집 `opcua`, 명령 링크 `opcua`, `demo` 드라이버 무재시작 추가), 브리지 이중화 스모크 19/19, 사이트 콘솔 격리 e2e 46/46, 허브 서비스 단위 시험 + DB 스모크 30/30.
+- 통합 실기 확인 (2026-12-31, 계약 2.0 전환 뒤): `integration/check.sh --cmd` 통과 9 / 실패 0 (명령은 C04 `opcua` 명령 링크 경유), C15 수용 시험 PASS 177 / FAIL 0, 엣지 쌍 `WELD-EDGE-013`(등록 꾸러미 — 꾸러미 방식은 2027-01-02에 없앰, 번들 3.0.0, 수집 `opcua`, 명령 링크 `opcua`, `demo` 드라이버 무재시작 추가), 브리지 이중화 스모크 19/19, 사이트 콘솔 격리 e2e 46/46, 허브 서비스 단위 시험 + DB 스모크 30/30.
 - 점검 (v2.5): 2026-12-31 문서–구현 점검(`AUDIT-2026-12-31.md`)에서 찾은 보안·기능 결함과 문서 불일치를 같은 브랜치(`docs/final-specs-and-manuals`)에서 고쳤다. 항목별 결과는 그 보고서 §6, 요약은 §15 X31–X40이다. 점검 뒤 자동 시험: C15 수용 시험 PASS 202 / FAIL 0, 사이트 격리 e2e 52/52, 단위 시험(P3·P4·P5·허브) 통과. 통합 스택(`check.sh`)·엣지 쌍·연기 스크립트는 점검 뒤 다시 돌리지 않았으므로 위 통합 실기 수치는 점검 전 값이다 (보고서 §6.1).
 - 대화 근거: 프로젝트 내 대화 약 20건(부록 A). 대화에서 Claude가 낸 안은 사용자가 채택을 밝힌 경우만 [설계]로, 나머지는 [제안]으로 적었다.
 
@@ -167,12 +167,12 @@ flowchart BT
 | C03 | 업링크 에이전트 | L2 | Java, 계약 `SparkplugCodec`, SQLite 세그먼트 저널(jid·행 상태), 로컬 버스 PUBACK은 커밋 뒤, `data/ack`·샘플링·백필 | [구현] 단절 대응 / [부분] 혼잡 대응(단위 시험만) | `…/uplink/` |
 | C04 | 명령 에이전트 | L2 | Java 3.0.0, `G4Verifier`, 명령 링크 팩 적재(`cmdlink-host`), 프로토콜 중립 핸드셰이크. 공식 링크 팩 2.0.0 `opcua`·`modbus`·`demo` | [구현] (통합 확인은 `opcua` 링크) | `…/cmd-agent/`, `cmdlinks/`, `cmdlink-sdk/` |
 | C05 | 헬스·섀도 에이전트 | L2 | Java, `SysBuilder`, `ShadowPolicy`, 상태 파일 `edge-status.json`(5초) | [구현] | `…/health-agent/` |
-| C15 | 배포 에이전트 `iiot-agent` | L2 호스트 | Go 2.1.0, systemd, OCI 클라이언트·서명 검증 자체 구현, 팩 2종 검증·렌더링·롤백, 대시보드 `ui`, `preflight`·`enroll --pack`·`reenroll`·`unenroll` | [구현] (TPM 미구현, 운영 빌드로는 등록 불가) | `l2-edge/host/spec02-deploy-agent/` |
+| C15 | 배포 에이전트 `iiot-agent` | L2 호스트 | Go 2.1.0, systemd, OCI 클라이언트·서명 검증 자체 구현, 팩 2종 검증·렌더링·롤백, 대시보드 `ui`, `enroll`(등록 코드)·`reenroll`·`unenroll`·`preflight` | [구현] (TPM 미구현, 운영 빌드로는 등록 불가) | `l2-edge/host/spec02-deploy-agent/` |
 | C06 | 사이트 브로커 | L3.5 | 운영 EMQX Enterprise 가정, 개발 `emqx/emqx:5.8.3` | [부분] | `l35-dmz/spec04-site-stack/install/` |
 | C07 | 사이트 브리지 | L3.5 | Java, Spring Boot, Spring Kafka. `data/ack`·백필 허가, Compose 이중화(Kafka 컨슈머 그룹 리더 선출) | [구현] 단일 / [구현] Compose 이중화(스모크) / [설계] K8s Lease | `…/spec04-site-stack/bridge/` |
 | C08 | 예외 어댑터 | L3.5 | Java, `ext/v1/#` → 가상 엣지 `EXT-{이름}-01` | [구현] | `…/ext-adapter/` |
 | C20 | 인증서 등록 프록시 | L3.5 | Java, EST(RFC 7030) 중계, 갱신 1시간 3회 제한, 토큰 사용 기록 | [부분] `ra.mode: dev`만 검증 | `…/est-proxy/` |
-| — | 사이트 콘솔 + 간이 레지스트리 | L3.5 | Spring Boot + PostgreSQL 16 + Flyway, Vue 3. 등록 꾸러미·재발급·폐기, D11 팩 카탈로그, 팩 스키마 검증, v1→v2 변환, `iiot-site edge`·`cmdlink` CLI | [구현] (화면은 빌드·타입 검사까지, 브라우저 조작 미확인) | `…/console/`, `install/lib/edge_cli.py` |
+| — | 사이트 콘솔 + 간이 레지스트리 | L3.5 | Spring Boot + PostgreSQL 16 + Flyway, Vue 3. 등록 코드·재발급·폐기, D11 팩 카탈로그, 팩 스키마 검증, v1→v2 변환, `iiot-site edge`·`cmdlink` CLI | [구현] (화면은 빌드·타입 검사까지, 브라우저 조작 미확인) | `…/console/`, `install/lib/edge_cli.py` |
 | — | 사업부 Kafka | L4 | `apache/kafka:3.9.0` KRaft, mTLS, StandardAuthorizer | [구현] | `l4-it/spec05-kafka-area/` |
 | — | Kafka 콘솔 | L4 | Spring Boot 3 + PostgreSQL 16, Vue 3 | [구현] | `…/spec05-kafka-area/console/` |
 | C09 | 수집 서비스 | L4 | Spring Boot + Kafka 클라이언트. alias 복원, ts 시점 바인딩, `iiot.std` Protobuf, unmapped 자동 재처리 | [부분] 단위 시험 | `l4-it/hub-services/c09-ingest/` |
@@ -223,12 +223,12 @@ flowchart BT
 
 | 경로 | 흐름 | 상태 |
 |---|---|---|
-| 엣지 ID | 등록 → 등록 꾸러미(1회용 토큰 24시간 포함) → C15가 CSR(`CN={edge}`) 제출 → C20이 등록값으로 OU·SAN 채움 → 인증서 `CN=WELD-EDGE-012, OU=HHI-D01-P03`, `SAN URI:urn:iiot:HHI-D01-P03:WELD-EDGE-012` → C03이 인증서에서 `{G}`·`{E}` 읽음 | [구현] 개발 CA |
+| 엣지 ID | 등록 → 등록 코드 → C15가 코드를 내고 C20에서 등록 정보(1회용 토큰 24시간 포함)를 받음 → C15가 CSR(`CN={edge}`) 제출 → C20이 등록값으로 OU·SAN 채움 → 인증서 `CN=WELD-EDGE-012, OU=HHI-D01-P03`, `SAN URI:urn:iiot:HHI-D01-P03:WELD-EDGE-012` → C03이 인증서에서 `{G}`·`{E}` 읽음 | [구현] 개발 CA |
 | 브로커 ACL | EMQX가 DN의 CN·OU를 `client_attrs.edge`·`grp`로 뽑아 ACL 자리표시자에 씀. SAN은 쓰지 못해 OU로 대신함 | [구현] |
-| 접속 주소 | 엣지 설정 번들의 `brokerUrl` → C15가 `.env`의 `IIOT_BROKER_URL`로 렌더링. IP가 아닌 사이트 DNS 이름(`mqtts://mqtt.p03.local:8883`). 사이트 DNS가 없으면 꾸러미 `hosts`를 C15가 `/etc/hosts` 관리 구역에 씀 | [구현] |
+| 접속 주소 | 엣지 설정 번들의 `brokerUrl` → C15가 `.env`의 `IIOT_BROKER_URL`로 렌더링. IP가 아닌 사이트 DNS 이름(`mqtts://mqtt.p03.local:8883`). 사이트 DNS가 없으면 등록 정보의 `hosts`를 C15가 `/etc/hosts` 관리 구역에 씀 | [구현] |
 | 자산 키·UNS·AAS | C13(DB) → C09 바인딩 캐시(`/api/bindings/export`), `iiot.registry.change`로 갱신. UNS·AAS stub은 C13 export를 30초마다 읽음 | [부분] 단위 시험·DB 스모크 |
 
-- 엣지에 사람이 넣는 값은 사이트 주소와 **등록 코드**(8자 임시 번호)다. C15가 그 코드로 사이트에서 등록 꾸러미를 받는다 (§5.3). 코드 없이 쓸 때 사람이 넣는 값은 등록 꾸러미(`EnrollPack` JSON) 1개다 (엣지 ID, 사이트, 레지스트리 주소, 등록 프록시 주소, `raCaSha256`, 선택 `hosts`, 토큰). 예전 방식(4개 값을 따로 입력)도 남아 있다. [구현] 개발 경로 (골든 이미지·TPM 실기 미확인)
+- 엣지에 사람이 넣는 값은 사이트 주소와 **등록 코드**(8자 임시 번호)다. C15가 그 코드로 사이트에서 등록 정보(`EnrollPack` JSON: 엣지 ID, 사이트, 레지스트리 주소, 등록 프록시 주소, `raCaSha256`, 선택 `hosts`, 토큰)를 받는다 (§5.3). 등록 방법은 이것 하나다. 사람이 등록 꾸러미 JSON을 옮기는 방식과 예전 방식(4개 값을 따로 입력)은 2027-01-02에 없앴다. [구현] 개발 경로 (골든 이미지·TPM 실기 미확인)
 - 엣지는 자산 ID를 모른다. 데이터 표준이 바뀌어도 엣지 설정은 바뀌지 않는다.
 - 센서 고유번호는 기본적으로 엣지까지 올라오지 않는다. PLC는 I/O 주소로 센서를 구분하므로 센서 식별은 태그 매핑 설정으로 정한다. 주소 맵 변경은 변경 관리 대상이다.
 
@@ -288,9 +288,9 @@ sequenceDiagram
 
 1. 사이트 콘솔(또는 `iiot-site edge add`·`config put`·`publish`)에서 엣지를 등록하고 엣지 설정(`edge-config.yaml`, `iiot/v2`)을 작성·검증·게시한다. 콘솔은 미러에 있는 팩의 스키마로 설정을 검사한다.
 2. **등록 코드**를 발급한다 (콘솔 D4 `등록 코드`, `POST /api/edges/{edge}/code`, `iiot-site edge code`). 8자 임시 번호이고 24시간 유효, SHA-256 해시만 저장한다. 현장에는 코드와 사이트 주소만 전한다.
-3. 엣지 PC에서 `iiot-agent enroll --site {주소}` 를 실행하고 코드를 넣는다. C15가 C20의 `POST /.well-known/iiot/enroll-pack`에 코드를 내고 등록 꾸러미(`EnrollPack`: 엣지 ID, 주소, `raCaSha256`, `hosts`, 그때 만든 1회용 토큰)를 받아 메모리에서만 쓴다. 코드는 인증서가 발급되면 닫힌다 (그 전에는 5번까지 다시 사용). [구현] (2027-01-01, DinD 엣지 쌍에서 확인)
-   - 코드를 쓸 수 없으면 등록 꾸러미를 직접 넘긴다 (`POST /api/edges/{edge}/pack`, `iiot-site edge pack -o` → `iiot-agent preflight --pack -` → `enroll --pack -`. 꾸러미는 표준 입력 또는 파일, 파일이면 등록 직후 삭제).
-4. C15가 `raCaSha256`을 신뢰 앵커와 대조(토큰을 쓰기 전)하고, 키를 만들고 C20에 CSR을 낸다. 인증서의 CN·OU·SAN을 검증한다.
+3. 엣지 PC에서 `iiot-agent enroll --site {주소}` 를 실행하고 코드를 넣는다. C15가 C20의 `POST /.well-known/iiot/enroll-pack`에 코드를 내고 등록 정보(`EnrollPack`: 엣지 ID, 주소, `raCaSha256`, `hosts`, 그때 만든 1회용 토큰)를 받아 메모리에서만 쓴다. 코드는 인증서가 발급되면 닫힌다 (그 전에는 5번까지 다시 사용). [구현] (2027-01-01, DinD 엣지 쌍에서 확인)
+   - 등록 코드가 유일한 길이다. 등록 꾸러미를 직접 넘기는 길(`POST /api/edges/{edge}/pack`, `iiot-site edge pack`, `enroll --pack`·`preflight --pack`)과 토큰 직접 입력(`enroll --edge … --token`, `POST /api/edges/{edge}/tokens`)은 2027-01-02에 없앴다.
+4. C15가 `raCaSha256`을 신뢰 앵커와 대조(토큰을 쓰기 전)하고, 사전 점검을 스스로 한 뒤(FAIL이면 30으로 멈춤. 등록 전에 `preflight`를 따로 실행하지 않는다), 키를 만들고 C20에 CSR을 낸다. 인증서의 CN·OU·SAN을 검증한다.
 5. C15가 엣지 설정 번들과 공통 배포 번들(3.1.0)을 받고, 서명·정책(R1–R13)·`minAgentVer`·`contractVer 2.0`을 검사한다. 설정의 `drivers`·`commandLinks`가 가리키는 팩을 받아 드라이버 서명 키로 검증하고, 팩을 푼 뒤 설정을 팩 스키마로 검사한다.
 6. `.env`·커넥터 파일·`compose.drivers.yaml`·`compose.cmd.yaml`·로컬 버스 계정을 렌더링하고 `docker compose up -d --wait`로 기동한다.
 7. 헬스 게이트(기본 120초)를 통과하면 완료다. 이후 5분마다 동기화, 만료 30일 전 인증서 갱신.
@@ -301,13 +301,13 @@ sequenceDiagram
 |---|---|---|
 | 키 보관 | 운영 빌드는 TPM 키 공급자가 없어 등록이 멈춤 | 그대로. TPM 공급자는 자리만 있음 [설계] (B04) |
 | 골든 이미지 | 레시피만 있고 빌드한 적 없음 | 그대로. `packaging/golden-image/` 스크립트만, 빌드·실기 없음 [설계] (B07) |
-| 현장 입력값 | 4개를 따로 입력 | 사이트 주소 + 등록 코드 8자 (꾸러미는 C15가 사이트에서 받는다), 또는 등록 꾸러미 1개 [구현] (DinD에서 확인) |
-| 사전 점검 | 없음 | `iiot-agent preflight` [구현] (TPM·시각·DNS·RA·레지스트리·NIC·인바운드·디스크. `--dev`에서 일부 WARN) |
-| 재등록·해제 | 명령 없음, 409에서 막힘 | `reenroll`, `unenroll [--purge]`, 콘솔 `reissue`(폐기 + 새 꾸러미), 삭제 시 인증서 폐기 [구현] |
-| 사이트 쪽 조작 | 콘솔 화면·REST만 | `iiot-site edge add·config·validate·publish·pack·list·show·revoke·reissue·remove` [구현] (`--qr`, OIDC 장치 코드 흐름은 없음) |
+| 현장 입력값 | 4개를 따로 입력 | 사이트 주소 + 등록 코드 8자 (등록 정보는 C15가 사이트에서 받는다). 등록 꾸러미 파일·토큰 직접 입력은 2027-01-02에 없앰 [구현] (DinD에서 확인) |
+| 사전 점검 | 없음 | `enroll`이 인증서를 받기 직전에 스스로 점검 [구현] (TPM·시각·DNS·RA·레지스트리·NIC·인바운드·디스크. `--dev`에서 일부 WARN). `iiot-agent preflight [--json]`은 단독 진단용 |
+| 재등록·해제 | 명령 없음, 409에서 막힘 | `reenroll`, `unenroll [--purge]`, 콘솔 `reissue`(폐기 + 새 등록 코드 → 엣지 `reenroll --site`), 삭제 시 인증서 폐기 [구현] |
+| 사이트 쪽 조작 | 콘솔 화면·REST만 | `iiot-site edge add·config·validate·publish·code·list·show·revoke·reissue·remove` [구현] (`--qr`, OIDC 장치 코드 흐름은 없음) |
 | 폐기 | 브로커가 폐기 인증서를 만료 전까지 받음 | 개발 대체: 세션 강제 종료 + EMQX `banned`(엣지 ID 단위) [부분]. CRL·OCSP는 [설계] (§11.3) |
 
-- 사람이 들고 이동하는 비밀은 1회용 토큰뿐이다. 개인키는 엣지 TPM에서 만들고 밖으로 나가지 않는다. (MUST)
+- 사람이 들고 이동하는 비밀은 등록 코드뿐이다. 1회용 토큰은 엣지가 코드를 낼 때 C20이 만들어 엣지에만 준다. 개인키는 엣지 TPM에서 만들고 밖으로 나가지 않는다. (MUST)
 - 동기화(5분)와 인증서 갱신(만료 30일 전)은 자동 주기와 별개로 엣지 CLI에서 즉시 실행할 수 있다 (§6.9). 사이트 콘솔에서 원격으로 실행하는 경로는 두지 않는다. 계약 채널을 늘리지 않기 위해서다.
 - 용어: 엣지 정보를 바꾸는 곳은 사이트 브로커가 아니라 **사이트 콘솔**(간이 레지스트리 = 엣지 등록 원장)이다. **레지스트리 미러**는 번들·팩·이미지를 두는 OCI 저장소로, 간이 레지스트리와 다른 것이다 (표준 표기는 `../glossary.md`). 콘솔이 엣지 설정을 서명해 레지스트리 미러에 게시하고, 엣지의 C15가 그것을 가져간다. 브로커는 이 경로에 관여하지 않는다.
 
@@ -626,7 +626,7 @@ sequenceDiagram
 
 ### 7.7 사이트 콘솔
 
-- 화면 D1–D11: 설치 점검(마법사 6단계), 엣지 목록·상세(메시지 흐름 추적, 등록 대기·꾸러미·재발급·폐기), 브로커(설정 어긋남·retained·세션 큐·한도), 브리지, 인증서, 배포, 레지스트리 미러, 예외 소스, 경보·감사, D11 팩 카탈로그(수집 드라이버·명령 링크 탭, 서명·종류·스키마 표). 화면은 빌드·타입 검사까지만 했고 브라우저 조작은 미확인이다.
+- 화면 D1–D11: 설치 점검(마법사 6단계), 엣지 목록·상세(메시지 흐름 추적, 등록 대기·등록 코드·재발급·폐기), 브로커(설정 어긋남·retained·세션 큐·한도), 브리지, 인증서, 배포, 레지스트리 미러, 예외 소스, 경보·감사, D11 팩 카탈로그(수집 드라이버·명령 링크 탭, 서명·종류·스키마 표). 화면은 빌드·타입 검사까지만 했고 브라우저 조작은 미확인이다.
 - 엣지 설정은 `iiot/v2`만 게시한다. 검증은 `EdgeConfigValidator.check(yaml, edge, catalog)`이고 catalog는 미러에 있는 팩의 `schema/connector.schema.json`이다 (S4-26). 계약 1.x 때 저장한 설정은 읽히지만 게시를 거부하고 "2.0으로 변환"을 안내한다 (S4-27). [구현]
 - 같은 기능을 `iiot-site edge …`·`iiot-site cmdlink list|show` 명령으로도 한다 (콘솔 REST를 감쌈). [구현]
 - `site.yaml`이 설정 원본이다. 브로커를 제품 대시보드에서 직접 바꾸면 "설정 어긋남" 경보로 잡고 되돌린다.
@@ -874,7 +874,7 @@ v2.3까지 "결정 필요"였던 권고를 B02 구현에서 그대로 채택했�
 | 주체 | 수단 | 운영 | 개발 대체 |
 |---|---|---|---|
 | C03 → 브로커 | X.509 mTLS, CN = `edge_node_id` | 키는 TPM | PEM 파일 (`--dev`) |
-| C15 → C20 | 최초 1회용 토큰 + TLS, 갱신은 mTLS | 사내 PKI | 개발 CA |
+| C15 → C20 | 최초 등록 코드 → 1회용 토큰 + TLS, 갱신은 mTLS | 사내 PKI | 개발 CA |
 | C15 → 레지스트리 | 엣지 인증서 mTLS 또는 로봇 계정 | Harbor | `registry:2` 익명·Basic |
 | C07 → 브로커·Kafka | mTLS, CN `bridge-{site}` | 사내 PKI | 개발 CA |
 | 콘솔 사용자 | OIDC, 역할 `viewer`·`operator`·`admin` | Keycloak | 설정 파일 사용자 |
@@ -944,7 +944,7 @@ v2.3까지 "결정 필요"였던 권고를 B02 구현에서 그대로 채택했�
 | 조작 | 인증서 | 엣지 접속 금지 (`edge_ban` + EMQX `banned`) | 미사용 등록 토큰 |
 |---|---|---|---|
 | 엣지 `폐기` (D4·`iiot-site edge revoke`) | 그 엣지의 유효 인증서 전부 폐기 | 건다 | 무효 |
-| 엣지 `재발급` (`reissue`) | 전부 폐기 | 건다. 새 꾸러미로 등록하면 풀린다 | 이전 것 무효, 새 토큰 발급 |
+| 엣지 `재발급` (`reissue`) | 전부 폐기 | 건다. 새 등록 코드로 등록하면 풀린다 | 이전 것 무효. 새 토큰은 엣지가 새 코드를 낼 때 C20이 만든다 |
 | 인증서 한 장 폐기 (D7) | 그 인증서만 | 건다 (엣지 ID 단위라 그 엣지 전체가 막힌다. 풀려면 `재발급`) | 그대로 |
 | 엣지 삭제 | 전부 폐기 | 건다 | 무효 |
 
@@ -1067,7 +1067,7 @@ v2.1까지 (이미지 내장): 드라이버 코드가 수집 이미지에 들어
 
 ### 12.7 DinD 다중 엣지 개발 환경 [구현]
 
-- 구현 현황 (v2.4): `integration/edges.sh`로 쌍 `WELD-EDGE-013`을 올려 등록 꾸러미 등록, 번들 3.0.0 + 수집 `opcua` + 명령 링크 `opcua`, `ui`·`sync`·`renew`·갱신 제한, `stop`/`start`, `down`/`up`, `demo` 드라이버 무재시작 추가(S6-07), 스키마 위반 설정 거부(S3-33)를 확인했다. 2쌍 이상(`up-many`, S6-02·S6-04)과 `stop`/`start` 뒤 유실 0 판정(S6-03)은 돌리지 않았다.
+- 구현 현황 (v2.4): `integration/edges.sh`로 쌍 `WELD-EDGE-013`을 올려 등록 꾸러미 등록(꾸러미 방식은 2027-01-02에 없앰), 번들 3.0.0 + 수집 `opcua` + 명령 링크 `opcua`, `ui`·`sync`·`renew`·갱신 제한, `stop`/`start`, `down`/`up`, `demo` 드라이버 무재시작 추가(S6-07), 스키마 위반 설정 거부(S3-33)를 확인했다. 2쌍 이상(`up-many`, S6-02·S6-04)과 `stop`/`start` 뒤 유실 0 판정(S6-03)은 돌리지 않았다.
 
 - 개발·시험 전용이다. 바깥 컨테이너를 `privileged`로 돌리므로 운영 망에 두지 않는다. 엣지 **안쪽**에서 도는 번들에는 R1–R13이 그대로 적용된다.
 - 엣지 PC 1대와 설비 호스트 1대를 **한 쌍**으로 띄우고, 쌍마다 전용 설비망을 둔다. 쌍은 원하는 만큼 따로 띄우고 따로 내린다.
@@ -1100,7 +1100,7 @@ flowchart LR
 
 | 명령 | 동작 |
 |---|---|
-| `up {EDGE} [--ring …] [--org …] [--config FILE] [--sim-config PATH] [--cmd-enabled] [--no-sim] [--mem SIZE] [--force-enroll]` | 쌍 생성 → (번들·팩이 링에 없으면 CI로 게시) → 콘솔 등록·설정 게시 → 등록 코드 발급(`IIOT_ENROLL=pack`이면 등록 꾸러미) → `iiot-agent enroll --pack -` (꾸러미 API가 없는 콘솔이면 1회용 토큰 방식) |
+| `up {EDGE} [--ring …] [--org …] [--config FILE] [--sim-config PATH] [--cmd-enabled] [--no-sim] [--mem SIZE] [--force-enroll]` | 쌍 생성 → (번들·팩이 링에 없으면 CI로 게시) → 콘솔 등록·설정 게시 → 등록 코드 발급 → `iiot-agent enroll --site` (등록 코드로만 등록한다) |
 | `up-many {부서코드} {시작} {끝}` | 예: `WELD 13 15` → `WELD-EDGE-013`–`015` 3쌍을 차례로 |
 | `ls` | 쌍 목록, 컨테이너 상태, 설비망 주소, 시뮬레이터 화면 포트 |
 | `sh {EDGE}` / `exec {EDGE} -- 명령…` / `ps {EDGE}` | 엣지 PC에 들어가기 / 안에서 명령 실행 / 안쪽 컨테이너 목록 |
@@ -1240,7 +1240,7 @@ flowchart LR
 | O-16 | 발송 후 명령 취소 도입 여부 | 현장 안전 담당 | 3차 | 미결 |
 | O-17 | L3 명령 원격 허용 여부 | 현장 안전 담당 | 별도 | 미결 |
 | O-18 | R&R 확정, 데이터표준 담당 조직으로의 이관 시점 | 경영층 | — | 미결 |
-| O-19 | 등록 꾸러미 전달 수단과 현장 반입 절차, 골든 이미지 공용 범위 | 정보보안 조직, 플랫폼 개발·운영 조직 | 1.5차 | 미결. 꾸러미는 파일·표준 입력으로 구현, QR 없음. 2027-01-01 등록 코드(8자, 말이나 메모로 전달)를 더함 — 반입 절차 결정은 그대로 남음 |
+| O-19 | 등록 꾸러미 전달 수단과 현장 반입 절차, 골든 이미지 공용 범위 | 정보보안 조직, 플랫폼 개발·운영 조직 | 1.5차 | 미결. 2027-01-01 등록 코드(8자, 말이나 메모로 전달)를 더했고 2027-01-02에 꾸러미(파일·표준 입력)와 토큰 직접 입력을 없애 등록 코드가 유일한 전달 수단이다. QR 없음 — 반입 절차 결정은 그대로 남음 |
 | O-20 | 드라이버 검수 담당과 처리 기한, 벤더 제출물 범위(소스 필수 여부) | 플랫폼 개발·운영 조직, 정보보안 조직 | 1.5차 | 미결 |
 | O-21 | 명령 링크의 남는 위험(§6.5.2, 검수 통과 코드의 명령 영역 밖 쓰기) 수용 여부, L3 명령의 링크 제한 | 현장 안전 담당 | 1.5차 | **미결 (보류)**. 구조는 구현됨. 링크별 목적지 제한(X19)이 아직 없어 방어 ③이 빠진 상태로 판단해야 함 |
 | O-22 | 기존 3종(opcua·modbus·lora)을 드라이버 팩으로 옮기는 시점 | 플랫폼 개발·운영 조직 | 1.5차 | **종결**: v2.2에서 공식 팩으로 옮김, v2.3에서 2.0.0 |

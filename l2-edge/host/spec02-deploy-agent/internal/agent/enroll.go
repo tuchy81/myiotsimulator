@@ -22,13 +22,11 @@ var nodeIDRe = regexp.MustCompile(`^[A-Z0-9-]{1,32}$`)
 
 type EnrollOpts struct {
 	Edge, Token, Registry, RA string
-	// TokenSource 는 Token 이 비어 있을 때만, 실제로 토큰이 필요해진 시점에 부른다 (표준 입력).
-	TokenSource       func() (string, error)
-	PlainHTTP         bool // --dev 전용
-	Intervals         config.Intervals
-	HealthGateSeconds int
-	KeepReleases      int
-	SkipSync          bool
+	PlainHTTP                 bool // --dev 전용
+	Intervals                 config.Intervals
+	HealthGateSeconds         int
+	KeepReleases              int
+	SkipSync                  bool
 }
 
 func certPEM(c *x509.Certificate) []byte {
@@ -107,15 +105,8 @@ func (a *Agent) Enroll(ctx context.Context, o EnrollOpts) (already bool, err err
 		// 인증서는 받았는데 agent.yaml 을 쓰기 전에 끊긴 경우: 6단계부터 잇는다
 		cert = existing
 	} else {
-		if strings.TrimSpace(o.Token) == "" && o.TokenSource != nil {
-			t, err := o.TokenSource()
-			if err != nil {
-				return false, exitErr(ExitToken, "토큰을 읽지 못했다: %v", err)
-			}
-			o.Token = t
-		}
 		if strings.TrimSpace(o.Token) == "" {
-			return false, exitErr(ExitToken, "등록 토큰이 없다 (--token 또는 표준 입력)")
+			return false, exitErr(ExitToken, "등록 토큰이 없다")
 		}
 		// 3. CA 체인을 받아 골든 이미지의 루트로 검증
 		cas, err := cl.CACerts(ctx)
